@@ -1,0 +1,161 @@
+export const panels = {
+  joints: { title: "Robot Status", min: [306, 226] },
+  camera: { title: "Camera", min: [390, 236] },
+  motion: { title: "Motion Control", min: [228, 176] },
+  head: { title: "Head Control", min: [204, 176] },
+  battery: { title: "Battery History", min: [278, 156] },
+  temperatures: { title: "Joint Temperature History", min: [290, 156] },
+} as const;
+
+export type Panel = keyof typeof panels;
+type Axis = "row" | "column";
+export type Edge = "left" | "right" | "top" | "bottom";
+
+export type Layout =
+  | { kind: "panel"; id: Panel }
+  | { kind: "split"; axis: Axis; ratio: number; a: Layout; b: Layout };
+
+export type Split = Extract<Layout, { kind: "split" }>;
+export const gap = 6;
+export const panel = (id: Panel): Layout => ({ kind: "panel", id });
+export const split = (
+  axis: Axis,
+  ratio: number,
+  a: Layout,
+  b: Layout,
+): Split => ({
+  kind: "split",
+  axis,
+  ratio,
+  a,
+  b,
+});
+
+export const presets = [
+  {
+    label: "Booster Studio",
+    tree: split(
+      "column",
+      0.72,
+      split(
+        "row",
+        0.31,
+        panel("joints"),
+        split(
+          "column",
+          0.65,
+          panel("camera"),
+          split("row", 0.5, panel("motion"), panel("head")),
+        ),
+      ),
+      split("row", 0.5, panel("battery"), panel("temperatures")),
+    ),
+  },
+  {
+    label: "Камера и управление",
+    tree: split(
+      "row",
+      0.73,
+      panel("camera"),
+      split("column", 0.55, panel("motion"), panel("head")),
+    ),
+  },
+  {
+    label: "Диагностика",
+    tree: split(
+      "row",
+      0.48,
+      panel("joints"),
+      split("column", 0.45, panel("battery"), panel("temperatures")),
+    ),
+  },
+] as const;
+
+export const isPanel = (value: unknown): value is Panel =>
+  typeof value === "string" && Object.hasOwn(panels, value);
+
+export function minimum(node: Layout): [number, number] {
+  if (node.kind === "panel") return [...panels[node.id].min];
+  const [aw, ah] = minimum(node.a);
+  const [bw, bh] = minimum(node.b);
+  return node.axis === "row"
+    ? [aw + bw + gap, Math.max(ah, bh)]
+    : [Math.max(aw, bw), ah + bh + gap];
+}
+
+export function contains(node: Layout | null, id: Panel): boolean {
+  if (!node) return false;
+  return node.kind === "panel"
+    ? node.id === id
+    : contains(node.a, id) || contains(node.b, id);
+}
+
+export function remove(node: Layout, id: Panel): Layout | null {
+  if (node.kind === "panel") return node.id === id ? null : node;
+  const a = remove(node.a, id);
+  const b = remove(node.b, id);
+  return a && b ? split(node.axis, node.ratio, a, b) : (a ?? b);
+}
+
+export function dock(
+  node: Layout,
+  moving: Panel,
+  target: Panel,
+  edge: Edge,
+): Layout {
+  if (moving === target || !contains(node, moving) || !contains(node, target))
+    return node;
+  const rest = remove(node, moving);
+  if (!rest) return node;
+  const axis = edge === "left" || edge === "right" ? "row" : "column";
+  const first = edge === "left" || edge === "top";
+  const insert = (item: Layout): Layout => {
+    if (item.kind === "split")
+      return split(item.axis, item.ratio, insert(item.a), insert(item.b));
+    if (item.id !== target) return item;
+    return first
+      ? split(axis, 0.5, panel(moving), item)
+      : split(axis, 0.5, item, panel(moving));
+  };
+  return insert(rest);
+}
+
+export function resizePosition(
+  node: Split,
+  available: number,
+  requested: number,
+): number {
+  const dimension = node.axis === "row" ? 0 : 1;
+  const a = minimum(node.a)[dimension];
+  const b = minimum(node.b)[dimension];
+  if (available < a + b) return a;
+  return Math.min(available - b, Math.max(a, requested));
+}
+
+export function decode(value: unknown): Layout | null {
+  let total = 0;
+  const seen = new Set<Panel>();
+  const parse = (raw: unknown): Layout => {
+    if (
+      ++total > Object.keys(panels).length * 2 - 1 ||
+      typeof raw !== "object" ||
+      raw === null
+    )
+      throw new Error("Неверная сетка");
+    const v = raw as Record<string, unknown>;
+    if (v.kind === "panel" && isPanel(v.id) && !seen.has(v.id)) {
+      seen.add(v.id);
+      return panel(v.id);
+    }
+    if (
+      v.kind === "split" &&
+      (v.axis === "row" || v.axis === "column") &&
+      typeof v.ratio === "number" &&
+      v.ratio > 0 &&
+      v.ratio < 1
+    )
+      return split(v.axis, v.ratio, parse(v.a), parse(v.b));
+    throw new Error("Неверная сетка");
+  };
+  return value === null ? null : parse(value);
+}

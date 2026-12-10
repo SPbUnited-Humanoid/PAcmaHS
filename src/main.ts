@@ -1,1 +1,436 @@
-document.documentElement.style.colorScheme = "light dark";
+import "./workspace.css";
+import {
+  contains,
+  dock,
+  gap,
+  isPanel,
+  minimum,
+  panel,
+  panels,
+  presets,
+  remove,
+  resizePosition,
+  split,
+  type Edge,
+  type Layout,
+  type Panel,
+  type Split,
+} from "./layout";
+import {
+  loadWorkspace,
+  parseWorkspace,
+  saveWorkspace,
+  serialize,
+  type Workspace,
+} from "./layout-storage";
+import { panelContent, type StatusTab } from "./panels";
+
+document.body.innerHTML = `
+  <header class="titlebar"><strong>PAcmaHS</strong><span>HUMANOID FOOTBALL</span></header>
+  <div class="shell">
+    <aside class="sidebar"><span class="side-label">ROBOTS</span><button class="robot" id="robot">◈ <span>Booster K1<small>Штатный робот</small></span></button><span class="side-label">РАБОЧАЯ ОБЛАСТЬ</span><p>Перетащи заголовок панели к краю другой панели, чтобы изменить сетку.</p></aside>
+    <main>
+      <nav class="tabs" aria-label="Рабочая область"><button data-page="dashboard">Booster K1</button><button data-page="connection">Подключение</button></nav>
+      <section id="dashboard">
+        <header class="toolbar">
+          <label>Раскладка <select id="layouts" aria-label="Выбрать раскладку"></select></label>
+          <button id="save">Сохранить как…</button>
+          <button id="update" hidden>Обновить</button>
+          <button id="delete" hidden>Удалить раскладку</button>
+          <select id="add" aria-label="Добавить панель"></select>
+          <span class="space"></span>
+          <button id="demo" aria-pressed="false">Демо</button>
+          <details class="backup"><summary>Резервная копия</summary><div><button id="export">Экспорт JSON</button><button id="import">Импорт JSON</button></div></details>
+          <input type="file" id="file" accept=".json,application/json" hidden />
+        </header>
+        <div class="canvas" id="canvas"><div id="dock"></div></div>
+      </section>
+      <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Штатный K1 без изменений кода на роботе. Рабочий транспорт ещё не подключён к интерфейсу. Эта сборка не подключается к устройству и не отправляет команды.</p><button id="preview">Открыть панели в демо-режиме</button></div></section>
+    </main>
+  </div>
+  <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span></footer>
+  <dialog id="save-dialog"><form><h2>Сохранить раскладку</h2><label>Название<input id="name" maxlength="60" required autocomplete="off"></label><p id="save-error" role="status"></p><div><button type="button" id="cancel">Отмена</button><button class="primary">Сохранить</button></div></form></dialog>
+`;
+
+const element = <T extends HTMLElement>(id: string) =>
+  document.getElementById(id) as T;
+const canvas = element("dock");
+const picker = element<HTMLSelectElement>("layouts");
+const adder = element<HTMLSelectElement>("add");
+const demoButton = element<HTMLButtonElement>("demo");
+let workspace: Workspace = {
+  active: structuredClone(presets[0].tree),
+  saved: [],
+};
+let selection = "";
+let demo = false;
+let statusTab: StatusTab = "Joints";
+let moving: Panel | null = null;
+
+const notice = (message: string) => {
+  element("notice").textContent = message;
+};
+try {
+  workspace = loadWorkspace() ?? workspace;
+} catch {
+  notice("Не удалось прочитать сохранённые раскладки. Открыта стандартная.");
+}
+
+function persist(message?: string): void {
+  try {
+    saveWorkspace(workspace);
+    if (message) notice(message);
+  } catch {
+    notice("Не удалось сохранить раскладку. Экспортируй резервную копию.");
+  }
+}
+
+function syncControls(): void {
+  picker.replaceChildren(
+    new Option("Текущая", ""),
+    ...presets.map((p, i) => new Option(p.label, "p:" + i)),
+    ...workspace.saved.map((p, i) => new Option(p.name, "s:" + i)),
+  );
+  picker.value = selection;
+  for (const id of ["update", "delete"])
+    element(id).hidden = !selection.startsWith("s:");
+  const missing = (Object.keys(panels) as Panel[]).filter(
+    (id) => !contains(workspace.active, id),
+  );
+  adder.replaceChildren(
+    new Option(missing.length ? "+ Добавить панель" : "Все панели открыты", ""),
+  );
+  adder.disabled = !missing.length;
+  for (const id of missing) adder.add(new Option(panels[id].title, id));
+}
+
+function switchPage(page: string): void {
+  for (const id of ["dashboard", "connection"])
+    element(id).hidden = id !== page;
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "[data-page]",
+  )) {
+    button.setAttribute(
+      "aria-current",
+      button.dataset.page === page ? "page" : "false",
+    );
+  }
+}
+
+function setDemo(on: boolean): void {
+  demo = on;
+  demoButton.setAttribute("aria-pressed", String(on));
+  element("state").textContent = on
+    ? "Демо · команды отключены"
+    : "Нет подключения";
+  draw();
+}
+
+function nearestEdge(event: DragEvent, card: HTMLElement): Edge {
+  const box = card.getBoundingClientRect();
+  const x = (event.clientX - box.left) / box.width;
+  const y = (event.clientY - box.top) / box.height;
+  const edges: [number, Edge][] = [
+    [x, "left"],
+    [1 - x, "right"],
+    [y, "top"],
+    [1 - y, "bottom"],
+  ];
+  return edges.sort((a, b) => a[0] - b[0])[0][1];
+}
+
+function clearDrop(): void {
+  for (const card of canvas.querySelectorAll<HTMLElement>("[data-dock]"))
+    delete card.dataset.dock;
+}
+
+function renderPanel(id: Panel): HTMLElement {
+  const card = document.createElement("article");
+  card.className = "panel";
+  card.dataset.panel = id;
+  card.setAttribute("aria-label", panels[id].title);
+  card.innerHTML =
+    '<header class="panel-header"><span class="grip" aria-hidden="true">⠿</span><strong>' +
+    panels[id].title +
+    '</strong><button class="close" type="button" aria-label="Закрыть панель ' +
+    panels[id].title +
+    '">×</button></header><div class="panel-content">' +
+    panelContent(id, demo, statusTab) +
+    "</div>";
+  const handle = card.querySelector("header")!;
+  handle.draggable = true;
+  handle.title = "Перетащить панель к краю другой панели";
+  handle.addEventListener("dragstart", (event) => {
+    if (
+      !event.dataTransfer ||
+      (event.target as HTMLElement).closest("button")
+    ) {
+      event.preventDefault();
+      return;
+    }
+    moving = id;
+    event.dataTransfer.setData("text/plain", id);
+    event.dataTransfer.effectAllowed = "move";
+  });
+  handle.addEventListener("dragend", () => {
+    moving = null;
+    clearDrop();
+  });
+  card.addEventListener("dragover", (event) => {
+    if (!moving || moving === id) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    clearDrop();
+    card.dataset.dock = nearestEdge(event, card);
+  });
+  card.addEventListener("dragleave", (event) => {
+    if (
+      !(event.relatedTarget instanceof Node) ||
+      !card.contains(event.relatedTarget)
+    )
+      delete card.dataset.dock;
+  });
+  card.addEventListener("drop", (event) => {
+    if (!moving || !workspace.active || moving === id) return;
+    event.preventDefault();
+    workspace.active = dock(
+      workspace.active,
+      moving,
+      id,
+      nearestEdge(event, card),
+    );
+    moving = null;
+    draw();
+    persist("Панель перемещена");
+  });
+  card.querySelector("button.close")!.addEventListener("click", () => {
+    if (!workspace.active) return;
+    workspace.active = remove(workspace.active, id);
+    draw();
+    persist("Панель закрыта");
+  });
+  for (const button of card.querySelectorAll<HTMLButtonElement>(
+    "[data-status]",
+  )) {
+    button.addEventListener("click", () => {
+      statusTab = button.dataset.status as StatusTab;
+      draw();
+      canvas
+        .querySelector<HTMLButtonElement>('[data-status="' + statusTab + '"]')
+        ?.focus();
+    });
+  }
+  return card;
+}
+
+function renderSplit(node: Split): HTMLElement {
+  const root = document.createElement("div");
+  const horizontal = node.axis === "row";
+  root.className = "split " + node.axis;
+  const dim = horizontal ? 0 : 1;
+  const [aMin, bMin] = [minimum(node.a)[dim], minimum(node.b)[dim]];
+  const first = render(node.a);
+  const second = render(node.b);
+  const gutter = document.createElement("div");
+  gutter.className = "gutter";
+  gutter.tabIndex = 0;
+  gutter.setAttribute("role", "separator");
+  gutter.setAttribute(
+    "aria-orientation",
+    horizontal ? "vertical" : "horizontal",
+  );
+  gutter.setAttribute("aria-label", "Изменить размер панелей");
+  const grid = () => {
+    const value =
+      "minmax(" +
+      aMin +
+      "px, " +
+      node.ratio +
+      "fr) " +
+      gap +
+      "px minmax(" +
+      bMin +
+      "px, " +
+      (1 - node.ratio) +
+      "fr)";
+    if (horizontal) root.style.gridTemplateColumns = value;
+    else root.style.gridTemplateRows = value;
+    gutter.setAttribute("aria-valuenow", String(Math.round(node.ratio * 100)));
+  };
+  const measure = () => {
+    const box = root.getBoundingClientRect();
+    const child = first.getBoundingClientRect();
+    return {
+      available: (horizontal ? box.width : box.height) - gap,
+      a: horizontal ? child.width : child.height,
+    };
+  };
+  const change = (available: number, requested: number) => {
+    if (available <= aMin + bMin) return;
+    node.ratio = resizePosition(node, available, requested) / available;
+    grid();
+  };
+  gutter.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    const { available, a } = measure();
+    const start = horizontal ? event.clientX : event.clientY;
+    gutter.setPointerCapture(event.pointerId);
+    root.classList.add("resizing");
+    const move = (e: PointerEvent) =>
+      change(available, a + (horizontal ? e.clientX : e.clientY) - start);
+    gutter.addEventListener("pointermove", move);
+    gutter.addEventListener(
+      "lostpointercapture",
+      () => {
+        root.classList.remove("resizing");
+        gutter.removeEventListener("pointermove", move);
+        persist();
+      },
+      { once: true },
+    );
+    event.preventDefault();
+  });
+  gutter.addEventListener("keydown", (event) => {
+    const plus = horizontal ? "ArrowRight" : "ArrowDown";
+    const minus = horizontal ? "ArrowLeft" : "ArrowUp";
+    if (event.key !== plus && event.key !== minus) return;
+    const { available, a } = measure();
+    change(available, a + (event.key === plus ? 16 : -16));
+    persist();
+    event.preventDefault();
+  });
+  grid();
+  root.append(first, gutter, second);
+  return root;
+}
+
+function render(node: Layout): HTMLElement {
+  return node.kind === "panel" ? renderPanel(node.id) : renderSplit(node);
+}
+function draw(): void {
+  syncControls();
+  canvas.classList.toggle("empty", !workspace.active);
+  if (!workspace.active) {
+    canvas.style.minWidth = "";
+    canvas.style.minHeight = "";
+    canvas.textContent =
+      "Нет открытых панелей. Добавь панель или выбери готовую раскладку.";
+    return;
+  }
+  const [width, height] = minimum(workspace.active);
+  canvas.style.minWidth = width + "px";
+  canvas.style.minHeight = height + "px";
+  canvas.replaceChildren(render(workspace.active));
+}
+
+picker.addEventListener("change", () => {
+  const [kind, index] = picker.value.split(":");
+  if (!kind) return;
+  const source =
+    kind === "p" ? presets[Number(index)] : workspace.saved[Number(index)];
+  if (source) {
+    selection = picker.value;
+    workspace.active = structuredClone(source.tree);
+    draw();
+    persist("Раскладка открыта");
+  }
+});
+adder.addEventListener("change", () => {
+  if (!isPanel(adder.value) || contains(workspace.active, adder.value)) return;
+  const next = panel(adder.value);
+  workspace.active = workspace.active
+    ? split("column", 0.7, workspace.active, next)
+    : next;
+  draw();
+  persist("Панель добавлена");
+});
+
+const dialog = element<HTMLDialogElement>("save-dialog");
+const name = element<HTMLInputElement>("name");
+element("save").addEventListener("click", () => {
+  name.value = "";
+  element("save-error").textContent = "";
+  dialog.showModal();
+  name.focus();
+});
+element("cancel").addEventListener("click", () => dialog.close());
+dialog.querySelector("form")!.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const label = name.value.trim();
+  if (
+    !label ||
+    workspace.saved.some((s) => s.name === label) ||
+    workspace.saved.length >= 50
+  ) {
+    element("save-error").textContent =
+      "Нужно уникальное имя. Можно хранить до 50 раскладок.";
+    return;
+  }
+  workspace.saved.push({
+    name: label,
+    tree: structuredClone(workspace.active),
+  });
+  selection = "s:" + (workspace.saved.length - 1);
+  dialog.close();
+  draw();
+  persist("Раскладка «" + label + "» сохранена");
+});
+element("update").addEventListener("click", () => {
+  const saved = workspace.saved[Number(selection.slice(2))];
+  if (!selection.startsWith("s:") || !saved) return;
+  saved.tree = structuredClone(workspace.active);
+  persist("Раскладка «" + saved.name + "» обновлена");
+});
+element("delete").addEventListener("click", () => {
+  if (!selection.startsWith("s:")) return;
+  if (
+    !confirm("Удалить сохранённую раскладку? Текущая сетка останется открытой.")
+  )
+    return;
+  workspace.saved.splice(Number(selection.slice(2)), 1);
+  selection = "";
+  draw();
+  persist("Раскладка удалена");
+});
+element("export").addEventListener("click", () => {
+  const url = URL.createObjectURL(
+    new Blob([serialize(workspace)], { type: "application/json" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "PAcmaHS-layouts.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+const input = element<HTMLInputElement>("file");
+element("import").addEventListener("click", () => input.click());
+input.addEventListener("change", async () => {
+  const entry = input.files?.[0];
+  input.value = "";
+  if (!entry || entry.size > 200_000) {
+    if (entry) notice("Файл раскладок слишком большой.");
+    return;
+  }
+  try {
+    const imported = parseWorkspace(await entry.text());
+    if (!confirm("Заменить текущую сетку и сохранённые раскладки из файла?"))
+      return;
+    workspace = imported;
+    selection = "";
+    draw();
+    persist("Раскладки импортированы");
+  } catch {
+    notice("Не удалось прочитать файл раскладок.");
+  }
+});
+for (const tab of document.querySelectorAll<HTMLButtonElement>("[data-page]"))
+  tab.addEventListener("click", () => switchPage(tab.dataset.page!));
+element("robot").addEventListener("click", () => switchPage("dashboard"));
+demoButton.addEventListener("click", () => setDemo(!demo));
+element("preview").addEventListener("click", () => {
+  switchPage("dashboard");
+  setDemo(true);
+});
+
+switchPage("dashboard");
+draw();
