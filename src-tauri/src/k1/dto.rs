@@ -51,6 +51,7 @@ pub enum Reason {
     UnsupportedHost,
     InvalidHostIpv4,
     InvalidDomainId,
+    TargetIdentityUnverified,
     SdkReaderNotConfigured,
     SdkReaderStartFailed,
     SdkReaderExited,

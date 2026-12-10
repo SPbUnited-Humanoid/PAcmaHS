@@ -10,7 +10,7 @@ fn k1_get_snapshot(core: State<'_, K1Core>) -> K1Snapshot {
 
 #[tauri::command(async)]
 fn k1_connect(core: State<'_, K1Core>, request: ConnectRequest) -> K1Snapshot {
-    core.connect(request)
+    core.connect_from_ui(request)
 }
 
 #[tauri::command(async)]

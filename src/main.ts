@@ -1,4 +1,5 @@
 import "./workspace.css";
+import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
 import {
   contains,
   dock,
@@ -64,6 +65,7 @@ let workspace: Workspace = {
 };
 let selection = "";
 let demo = false;
+let snapshot: K1Snapshot | null = null;
 let statusTab: StatusTab = "Joints";
 let moving: Panel | null = null;
 
@@ -117,13 +119,29 @@ function switchPage(page: string): void {
   }
 }
 
-function setDemo(on: boolean): void {
-  demo = on;
-  demoButton.setAttribute("aria-pressed", String(on));
-  element("state").textContent = on
-    ? "Демо · команды отключены"
-    : "Нет подключения";
-  draw();
+async function setDemo(on: boolean): Promise<void> {
+  if (demoButton.disabled) return;
+  demoButton.disabled = true;
+  try {
+    snapshot = await switchFixture(on);
+    demo = on;
+    demoButton.setAttribute("aria-pressed", String(on));
+    const charge = valueOf(snapshot?.battery)?.percent;
+    element("state").textContent = on
+      ? snapshot
+        ? "Демо Rust · " +
+          (charge === undefined
+            ? "нет данных заряда"
+            : "заряд " + charge + "%") +
+          " · команды отключены"
+        : "Веб-превью · команды отключены"
+      : "Нет подключения";
+    draw();
+  } catch {
+    notice("Не удалось переключить демо K1.");
+  } finally {
+    demoButton.disabled = false;
+  }
 }
 
 function nearestEdge(event: DragEvent, card: HTMLElement): Edge {
@@ -155,7 +173,7 @@ function renderPanel(id: Panel): HTMLElement {
     '</strong><button class="close" type="button" aria-label="Закрыть панель ' +
     panels[id].title +
     '">×</button></header><div class="panel-content">' +
-    panelContent(id, demo, statusTab) +
+    panelContent(id, demo, statusTab, snapshot) +
     "</div>";
   const handle = card.querySelector("header")!;
   handle.draggable = true;

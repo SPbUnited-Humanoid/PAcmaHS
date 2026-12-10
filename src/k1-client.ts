@@ -1,0 +1,35 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+
+type Readout<T> =
+  | { status: "unavailable"; reason: string }
+  | {
+      status: "available" | "demo";
+      sample: { receivedAtMs: number; value: T };
+    };
+
+export type K1Snapshot = {
+  connection: { status: string };
+  joints: Readout<{ index: number; name: string }[]>;
+  temperatures: Readout<{ index: number; celsius: number }[]>;
+  battery: Readout<{ percent: number; voltageV: number; currentA: number }>;
+  head: { feedback: Readout<{ pitchRad: number; yawRad: number }> };
+  imu: Readout<{ rpy: number[]; gyro: number[]; acc: number[] }>;
+};
+
+export const valueOf = <T>(reading?: Readout<T>): T | undefined =>
+  reading && reading.status !== "unavailable"
+    ? reading.sample.value
+    : undefined;
+
+export async function switchFixture(
+  enabled: boolean,
+): Promise<K1Snapshot | null> {
+  if (!isTauri()) return null; // visual-only browser fallback
+  if (!enabled) return invoke<K1Snapshot>("k1_disconnect");
+  const snapshot = await invoke<K1Snapshot>("k1_connect", {
+    request: { source: "demo" },
+  });
+  if (snapshot.connection.status !== "demo")
+    throw new Error("K1 demo fixture unavailable");
+  return snapshot;
+}

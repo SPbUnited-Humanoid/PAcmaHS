@@ -132,3 +132,21 @@ fn unsupported_host_reports_unavailability_without_launching_a_reader() {
     assert_eq!(snapshot["connection"]["reason"], "unsupported_host");
     assert_eq!(snapshot["connection"]["sdkTarget"]["domainId"], 0);
 }
+
+#[test]
+fn desktop_bridge_rejects_live_subscription_without_robot_identity() {
+    use pacmahs::k1::{ConnectRequest, ConnectionStatus, K1Core, Reason};
+    let core = K1Core::default();
+    let demo = core.connect_from_ui(ConnectRequest::Demo {});
+    assert_eq!(demo.connection.status, ConnectionStatus::Demo);
+    let response = core.connect_from_ui(ConnectRequest::StockSdk {
+        host_ipv4: "192.0.2.1".into(),
+        domain_id: 0,
+    });
+    assert_eq!(response.connection.status, ConnectionStatus::Unavailable);
+    assert_eq!(
+        response.connection.reason,
+        Some(Reason::TargetIdentityUnverified)
+    );
+    assert!(response.connection.sdk_target.is_none());
+}

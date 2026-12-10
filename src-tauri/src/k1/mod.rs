@@ -41,6 +41,21 @@ impl K1Core {
         session.snapshot()
     }
 
+    // The legacy DDS adapter selects only a domain and a host interface. The UI
+    // must not start a subscription until a selected robot can be authenticated
+    // as the source of the incoming stream.
+    pub fn connect_from_ui(&self, request: ConnectRequest) -> K1Snapshot {
+        match request {
+            ConnectRequest::Demo {} => self.connect(request),
+            ConnectRequest::StockSdk { .. } => {
+                let mut session = self.session();
+                *session =
+                    Session::unavailable(Source::StockSdk, Reason::TargetIdentityUnverified, None);
+                session.snapshot()
+            }
+        }
+    }
+
     pub fn disconnect(&self) -> K1Snapshot {
         let mut session = self.session();
         *session = Session::disconnected(Reason::UserDisconnected);

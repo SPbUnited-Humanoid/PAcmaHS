@@ -1,4 +1,5 @@
 import type { Panel } from "./layout";
+import { valueOf, type K1Snapshot } from "./k1-client";
 
 export type StatusTab = "Joints" | "Sensors" | "Services";
 const jointNames = [
@@ -67,7 +68,16 @@ export function panelContent(
   id: Panel,
   demo: boolean,
   status: StatusTab,
+  snapshot: K1Snapshot | null,
 ): string {
+  const temp = new Map(
+    (valueOf(snapshot?.temperatures) ?? []).map((j) => [j.index, j.celsius]),
+  );
+  const joints =
+    valueOf(snapshot?.joints)?.map((j) =>
+      j.name.replace(/[^a-zA-Z0-9_ -]/g, ""),
+    ) ?? jointNames;
+  const angles = valueOf(snapshot?.head.feedback);
   if (id === "joints") {
     const tabs = (["Joints", "Sensors", "Services"] as const)
       .map(
@@ -86,17 +96,21 @@ export function panelContent(
     if (status === "Joints") {
       content =
         '<table><thead><tr><th>Joint</th><th aria-label="Состояние CAN">CAN</th><th>°C</th><th>Limit</th></tr></thead><tbody>' +
-        jointNames
+        joints
           .map(
             (name, i) =>
               "<tr><td>" +
               name +
               "</td><td>" +
-              (demo ? check : "—") +
+              (demo && !snapshot ? check : "—") +
               "</td><td>" +
-              (demo ? 35 + ((i * 7) % 13) : "—") +
+              (snapshot
+                ? (temp.get(i)?.toFixed(0) ?? "—")
+                : demo
+                  ? 35 + ((i * 7) % 13)
+                  : "—") +
               "</td><td>" +
-              (demo ? check : "—") +
+              (demo && !snapshot ? check : "—") +
               "</td></tr>",
           )
           .join("") +
@@ -142,7 +156,13 @@ export function panelContent(
             "<div><dt>" +
             name +
             "</dt><dd>" +
-            (demo ? "0.00" : "—") +
+            (demo
+              ? name === "PITCH" && angles
+                ? angles.pitchRad.toFixed(2) + " rad"
+                : name === "YAW" && angles
+                  ? angles.yawRad.toFixed(2) + " rad"
+                  : "0.00"
+              : "—") +
             "</dd></div>",
         )
         .join("") +
