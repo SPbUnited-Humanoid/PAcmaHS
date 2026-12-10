@@ -1,0 +1,335 @@
+mod dto;
+mod sdk;
+mod telemetry;
+
+pub use dto::*;
+pub use telemetry::{Battery, ImuReading, JointReading};
+
+use std::net::Ipv4Addr;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use sdk::{ReaderState, SdkReader};
+use telemetry::Telemetry;
+
+const FIRST_SAMPLE_TIMEOUT: Duration = Duration::from_secs(5);
+const LOW_STATE_TTL: Duration = Duration::from_secs(3);
+const BATTERY_TTL: Duration = Duration::from_secs(10);
+
+pub struct K1Core {
+    session: Mutex<Session>,
+}
+
+impl Default for K1Core {
+    fn default() -> Self {
+        Self {
+            session: Mutex::new(Session::disconnected(Reason::NotConnected)),
+        }
+    }
+}
+
+impl K1Core {
+    pub fn snapshot(&self) -> K1Snapshot {
+        self.session().snapshot()
+    }
+
+    pub fn connect(&self, request: ConnectRequest) -> K1Snapshot {
+        let mut session = self.session();
+        // Close any previous reader before opening a new participant.
+        *session = Session::disconnected(Reason::UserDisconnected);
+        *session = Session::connect(request);
+        session.snapshot()
+    }
+
+    pub fn disconnect(&self) -> K1Snapshot {
+        let mut session = self.session();
+        *session = Session::disconnected(Reason::UserDisconnected);
+        session.snapshot()
+    }
+
+    fn session(&self) -> MutexGuard<'_, Session> {
+        self.session.lock().expect("K1 session lock poisoned")
+    }
+}
+
+enum Session {
+    Inactive(Connection),
+    Demo(Telemetry),
+    Stock {
+        target: SdkTarget,
+        started: Instant,
+        reader: SdkReader,
+    },
+}
+
+impl Session {
+    fn disconnected(reason: Reason) -> Self {
+        Self::Inactive(Connection {
+            status: ConnectionStatus::Disconnected,
+            source: None,
+            reason: Some(reason),
+            sdk_target: None,
+        })
+    }
+
+    fn unavailable(source: Source, reason: Reason, sdk_target: Option<SdkTarget>) -> Self {
+        Self::Inactive(Connection {
+            status: ConnectionStatus::Unavailable,
+            source: Some(source),
+            reason: Some(reason),
+            sdk_target,
+        })
+    }
+
+    fn connect(request: ConnectRequest) -> Self {
+        let started = Instant::now();
+        match request {
+            ConnectRequest::Demo {} => match Telemetry::demo(started) {
+                Some(telemetry) => Self::Demo(telemetry),
+                None => Self::unavailable(Source::Demo, Reason::DemoFixtureInvalid, None),
+            },
+            ConnectRequest::StockSdk {
+                host_ipv4,
+                domain_id,
+            } => {
+                let target = match sdk_target(&host_ipv4, domain_id) {
+                    Ok(target) => target,
+                    Err(reason) => return Self::unavailable(Source::StockSdk, reason, None),
+                };
+                match SdkReader::start(target) {
+                    Ok(reader) => Self::Stock {
+                        target,
+                        started,
+                        reader,
+                    },
+                    Err(reason) => Self::unavailable(Source::StockSdk, reason, Some(target)),
+                }
+            }
+        }
+    }
+
+    fn snapshot(&mut self) -> K1Snapshot {
+        match self {
+            Self::Inactive(connection) => K1Snapshot::new(*connection),
+            Self::Demo(telemetry) => {
+                let connection = Connection {
+                    status: ConnectionStatus::Demo,
+                    source: Some(Source::Demo),
+                    reason: None,
+                    sdk_target: None,
+                };
+                readings(connection, Source::Demo, telemetry, None)
+            }
+            Self::Stock {
+                target,
+                started,
+                reader,
+            } => {
+                let snapshot = stock_snapshot(*target, *started, &reader.state(), Instant::now());
+                if snapshot.connection.status == ConnectionStatus::Disconnected {
+                    *self = Self::Inactive(snapshot.connection);
+                }
+                snapshot
+            }
+        }
+    }
+}
+
+fn sdk_target(host_ipv4: &str, domain_id: u16) -> Result<SdkTarget, Reason> {
+    let host_ipv4: Ipv4Addr = host_ipv4.parse().map_err(|_| Reason::InvalidHostIpv4)?;
+    if host_ipv4.is_unspecified() || host_ipv4.is_multicast() || host_ipv4.is_broadcast() {
+        return Err(Reason::InvalidHostIpv4);
+    }
+    if domain_id > 232 {
+        return Err(Reason::InvalidDomainId);
+    }
+    Ok(SdkTarget {
+        host_ipv4,
+        domain_id,
+    })
+}
+
+fn stock_snapshot(
+    target: SdkTarget,
+    started: Instant,
+    state: &ReaderState,
+    now: Instant,
+) -> K1Snapshot {
+    if let Some(reason) = state.stopped {
+        return stock_disconnected(target, reason);
+    }
+
+    let Some(low_state) = &state.telemetry.low_state else {
+        return if now.duration_since(started) < FIRST_SAMPLE_TIMEOUT {
+            K1Snapshot::new(Connection {
+                status: ConnectionStatus::Connecting,
+                source: Some(Source::StockSdk),
+                reason: Some(Reason::WaitingForLowState),
+                sdk_target: Some(target),
+            })
+        } else {
+            stock_disconnected(target, Reason::LowStateTimeout)
+        };
+    };
+
+    if now.duration_since(low_state.instant) >= LOW_STATE_TTL {
+        return stock_disconnected(target, Reason::LowStateStale);
+    }
+
+    readings(
+        Connection {
+            status: ConnectionStatus::Connected,
+            source: Some(Source::StockSdk),
+            reason: None,
+            sdk_target: Some(target),
+        },
+        Source::StockSdk,
+        &state.telemetry,
+        Some(now),
+    )
+}
+
+fn stock_disconnected(target: SdkTarget, reason: Reason) -> K1Snapshot {
+    K1Snapshot::new(Connection {
+        status: ConnectionStatus::Disconnected,
+        source: Some(Source::StockSdk),
+        reason: Some(reason),
+        sdk_target: Some(target),
+    })
+}
+
+fn readings(
+    connection: Connection,
+    source: Source,
+    telemetry: &Telemetry,
+    live_now: Option<Instant>,
+) -> K1Snapshot {
+    let mut snapshot = K1Snapshot::new(connection);
+
+    if let Some(received) = &telemetry.low_state {
+        let low_state = &received.value;
+        snapshot.joints = Readout::from_sample(source, received, low_state.joints());
+        snapshot.head.feedback = Readout::from_sample(source, received, low_state.head_angles());
+        snapshot.imu = Readout::from_sample(source, received, low_state.imu.clone());
+        snapshot.temperatures = match source {
+            Source::Demo => Readout::from_sample(source, received, low_state.demo_temperatures()),
+            Source::StockSdk => Readout::Unavailable {
+                reason: Reason::TemperatureMappingUnverified,
+            },
+        };
+    }
+
+    snapshot.battery = match &telemetry.battery {
+        Some(received)
+            if live_now.is_some_and(|now| now.duration_since(received.instant) >= BATTERY_TTL) =>
+        {
+            Readout::Unavailable {
+                reason: Reason::BatteryStale,
+            }
+        }
+        Some(received) => Readout::from_sample(source, received, received.value),
+        None => Readout::Unavailable {
+            reason: Reason::NoBatterySample,
+        },
+    };
+
+    snapshot
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use telemetry::{DEMO_FIXTURE, parse_frame};
+
+    fn target() -> SdkTarget {
+        sdk_target("192.0.2.10", 0).unwrap()
+    }
+
+    #[test]
+    fn live_connection_requires_a_fresh_low_state() {
+        let start = Instant::now();
+        let mut state = ReaderState::default();
+        let battery = DEMO_FIXTURE.lines().nth(1).unwrap();
+        state
+            .telemetry
+            .receive(parse_frame(battery.as_bytes()).unwrap(), start);
+
+        let snapshot = stock_snapshot(target(), start, &state, start);
+        assert_eq!(snapshot.connection.status, ConnectionStatus::Connecting);
+        assert!(matches!(snapshot.battery, Readout::Unavailable { .. }));
+        let snapshot = stock_snapshot(target(), start, &state, start + FIRST_SAMPLE_TIMEOUT);
+        assert_eq!(snapshot.connection.status, ConnectionStatus::Disconnected);
+        assert_eq!(snapshot.connection.reason, Some(Reason::LowStateTimeout));
+
+        let low_state = DEMO_FIXTURE.lines().next().unwrap();
+        state
+            .telemetry
+            .receive(parse_frame(low_state.as_bytes()).unwrap(), start);
+        let snapshot = stock_snapshot(target(), start, &state, start);
+        assert_eq!(snapshot.connection.status, ConnectionStatus::Connected);
+        assert!(matches!(snapshot.joints, Readout::Available { .. }));
+        assert!(matches!(snapshot.battery, Readout::Available { .. }));
+        assert!(matches!(
+            snapshot.temperatures,
+            Readout::Unavailable {
+                reason: Reason::TemperatureMappingUnverified
+            }
+        ));
+
+        let snapshot = stock_snapshot(target(), start, &state, start + LOW_STATE_TTL);
+        assert_eq!(snapshot.connection.status, ConnectionStatus::Disconnected);
+        assert_eq!(snapshot.connection.reason, Some(Reason::LowStateStale));
+        assert!(matches!(snapshot.joints, Readout::Unavailable { .. }));
+        assert!(matches!(snapshot.battery, Readout::Unavailable { .. }));
+    }
+
+    #[test]
+    fn missing_and_stale_battery_are_independent_of_joints() {
+        let start = Instant::now();
+        let mut state = ReaderState::default();
+        let low_state = DEMO_FIXTURE.lines().next().unwrap();
+        state.telemetry.receive(
+            parse_frame(low_state.as_bytes()).unwrap(),
+            start + BATTERY_TTL,
+        );
+
+        let snapshot = stock_snapshot(target(), start, &state, start + BATTERY_TTL);
+        assert!(matches!(
+            snapshot.battery,
+            Readout::Unavailable {
+                reason: Reason::NoBatterySample
+            }
+        ));
+
+        let battery = DEMO_FIXTURE.lines().nth(1).unwrap();
+        state
+            .telemetry
+            .receive(parse_frame(battery.as_bytes()).unwrap(), start);
+        let snapshot = stock_snapshot(target(), start, &state, start + BATTERY_TTL);
+        assert_eq!(snapshot.connection.status, ConnectionStatus::Connected);
+        assert!(matches!(snapshot.joints, Readout::Available { .. }));
+        assert!(matches!(
+            snapshot.battery,
+            Readout::Unavailable {
+                reason: Reason::BatteryStale
+            }
+        ));
+    }
+
+    #[test]
+    fn reader_exit_clears_all_live_readings_immediately() {
+        let now = Instant::now();
+        let state = ReaderState {
+            telemetry: Telemetry::demo(now).unwrap(),
+            stopped: Some(Reason::SdkReaderExited),
+        };
+        let snapshot = stock_snapshot(target(), now, &state, now);
+        assert_eq!(snapshot.connection.status, ConnectionStatus::Disconnected);
+        assert_eq!(snapshot.connection.reason, Some(Reason::SdkReaderExited));
+        assert!(matches!(snapshot.imu, Readout::Unavailable { .. }));
+        assert!(matches!(
+            snapshot.head.feedback,
+            Readout::Unavailable { .. }
+        ));
+    }
+}
