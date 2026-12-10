@@ -31,7 +31,7 @@ dev() {
         LC_ALL=C awk '{ gsub(/\033\[[0-9;]*[mK]/, ""); print; fflush() }' >&2; } 3>&1
 }
 
-# Keep the bundle kinds and installer patterns in sync with the desktop CI.
+# Keep the bundle kinds and installer patterns in sync with .github/workflows/desktop-ci.yml.
 case $(uname -s) in
     MSYS_NT-*) platform=windows; target_suffix=pc-windows-msvc; bundle_kind=nsis; installer_pattern='*-setup.exe' ;;
     Linux)    platform=linux;   target_suffix=unknown-linux-gnu; bundle_kind=deb; installer_pattern='*.deb' ;;
