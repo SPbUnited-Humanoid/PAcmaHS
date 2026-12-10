@@ -129,6 +129,23 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: Preflight · check platform toolchain
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          node -e 'if (process.versions.node.split(".")[0] !== "24") throw new Error("Expected Node.js 24")'
+          rustc --version
+          cargo --version
+          rustup target list --installed | grep -Fx "$TARGET"
+          case "$RUNNER_OS" in
+            Linux) pkg-config --exists webkit2gtk-4.1 ;;
+            macOS) xcrun --find clang; command -v hdiutil ;;
+            Windows) test "$TARGET" = x86_64-pc-windows-msvc ;;
+            *) echo "::error::Unsupported runner: $RUNNER_OS"; exit 1 ;;
+          esac
+
       - name: Build installer
         run: >-
           npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json
