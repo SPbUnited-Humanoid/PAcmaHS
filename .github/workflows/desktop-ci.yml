@@ -77,9 +77,9 @@ jobs:
 
   desktop:
     needs: code
-    name: Build package · ${{ matrix.platform }}
+    name: ${{ matrix.platform }} · Check, build, verify
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 52
     strategy:
       fail-fast: false
       matrix:
@@ -151,63 +151,45 @@ jobs:
           npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json
           --target ${{ matrix.target }} --bundles ${{ matrix.bundle }} --no-sign --ci -- --locked
 
-      - name: Upload installer
+      - name: Install Linux smoke-test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 \
+            libayatana-appindicator3-1 librsvg2-common xvfb xauth
+
+      - name: Verify packaged app launches
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          PACKAGE_DIR: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}
+        run: bash scripts/ci-smoke-package.sh "$PACKAGE_DIR"
+
+      - name: Verify packaged app launches
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PACKAGE_DIR: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}
+        run: ./scripts/ci-smoke-package.ps1 $env:PACKAGE_DIR
+
+      - name: Upload verified installer
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.artifact }}
           path: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}/${{ matrix.installer }}
           if-no-files-found: error
+          overwrite: true
 
-  smoke:
-    name: Launch package · ${{ matrix.platform }}
-    needs: desktop
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: Windows x64
-            runner: windows-2022
-            artifact: PAcmaHS-windows-x64-nsis
-          - platform: Ubuntu x64
-            runner: ubuntu-24.04
-            artifact: PAcmaHS-ubuntu-x64-deb
-          - platform: macOS arm64
-            runner: macos-15
-            artifact: PAcmaHS-macos-arm64-dmg
-    steps:
-      - name: Check out verification scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-
-      - name: Download the package from this run
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: ${{ matrix.artifact }}
-          path: release-package
-
-      - name: Install Linux runtime dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 \
-            libayatana-appindicator3-1 librsvg2-common xvfb xauth
-
-      - name: Check launch on Ubuntu and macOS
-        if: runner.os != 'Windows'
-        run: bash scripts/ci-smoke-package.sh release-package
-
-      - name: Check launch on Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/ci-smoke-package.ps1 release-package
+      - name: Link the verified installer
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: printf '### %s\n\n[Download verified installer](%s)\n' "$PLATFORM" "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
 
   tag:
     name: Tag verified commit
-    needs: smoke
+    needs: desktop
     if: github.ref == 'refs/heads/main' && success()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
