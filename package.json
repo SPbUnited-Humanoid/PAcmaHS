@@ -1,0 +1,25 @@
+{
+  "name": "pacmahs",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  },
+  "scripts": {
+    "dev": "tauri dev",
+    "dev:frontend": "vite",
+    "format": "prettier --write . && cargo fmt --manifest-path src-tauri/Cargo.toml",
+    "format:check": "prettier --check . && cargo fmt --manifest-path src-tauri/Cargo.toml -- --check",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && cargo check --locked --manifest-path src-tauri/Cargo.toml",
+    "build": "tauri build -- --locked",
+    "build:frontend": "npm run typecheck && vite build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "prettier": "^3.10.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}
