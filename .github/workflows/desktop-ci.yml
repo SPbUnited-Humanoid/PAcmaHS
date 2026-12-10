@@ -71,9 +71,13 @@ jobs:
             exit 1
           fi
 
-  desktop:
+  code:
     needs: prepare
-    name: ${{ matrix.platform }}
+    uses: ./.github/workflows/code-tests.yml
+
+  desktop:
+    needs: code
+    name: Build package · ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
@@ -125,12 +129,6 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Check formatting
-        run: npm run format:check
-
-      - name: Check TypeScript and Rust
-        run: npm run check
-
       - name: Build installer
         run: >-
           npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json
@@ -143,9 +141,56 @@ jobs:
           path: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}/${{ matrix.installer }}
           if-no-files-found: error
 
+  smoke:
+    name: Launch package · ${{ matrix.platform }}
+    needs: desktop
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows x64
+            runner: windows-2022
+            artifact: PAcmaHS-windows-x64-nsis
+          - platform: Ubuntu x64
+            runner: ubuntu-24.04
+            artifact: PAcmaHS-ubuntu-x64-deb
+          - platform: macOS arm64
+            runner: macos-15
+            artifact: PAcmaHS-macos-arm64-dmg
+    steps:
+      - name: Check out verification scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download the package from this run
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: release-package
+
+      - name: Install Linux runtime dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 \
+            libayatana-appindicator3-1 librsvg2-common xvfb xauth
+
+      - name: Check launch on Ubuntu and macOS
+        if: runner.os != 'Windows'
+        run: bash scripts/ci-smoke-package.sh release-package
+
+      - name: Check launch on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci-smoke-package.ps1 release-package
+
   tag:
     name: Tag verified commit
-    needs: desktop
+    needs: smoke
     if: github.ref == 'refs/heads/main' && success()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
