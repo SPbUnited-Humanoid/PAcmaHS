@@ -57,10 +57,6 @@ PROMPTS.md
 *.prompt
 *.prompt.*
 
-# Keep the project skill in Git
+# Track project skills; keep other agent state local.
 /.agents/*
 !/.agents/skills/
-/.agents/skills/*
-!/.agents/skills/pacmshs-desktop-release/
-/.agents/skills/pacmshs-desktop-release/*
-!/.agents/skills/pacmshs-desktop-release/SKILL.md
