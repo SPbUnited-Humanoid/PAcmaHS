@@ -1,0 +1,34 @@
+// Wire layouts confirmed against the official Booster Robotics C++ SDK,
+// commit b002d9ecd261edc9ed6f98e3da4320694b8a474c. Keep this order for XCDR1.
+module booster_interface {
+  module msg {
+    module dds_ {
+      @final struct ImuState_ {
+        float rpy[3];
+        float gyro[3];
+        float acc[3];
+      };
+      @final struct MotorState_ {
+        octet mode;
+        float q;
+        float dq;
+        float ddq;
+        float tau_est;
+        octet temperature;
+        unsigned long lost;
+        unsigned long reserve[2];
+      };
+      @final struct LowState_ {
+        ImuState_ imu_state;
+        sequence<MotorState_> motor_state_parallel;
+        sequence<MotorState_> motor_state_serial;
+      };
+      @final struct BatteryState_ {
+        float voltage;
+        float current;
+        float soc;
+        float average_voltage;
+      };
+    };
+  };
+};
