@@ -1,0 +1,166 @@
+use serde::{Deserialize, Serialize};
+use std::net::Ipv4Addr;
+
+use super::telemetry::{Battery, ImuReading, JointReading, Received};
+
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "source",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ConnectRequest {
+    Demo {},
+    StockSdk {
+        host_ipv4: String,
+        #[serde(default)]
+        domain_id: u16,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SdkTarget {
+    pub host_ipv4: Ipv4Addr,
+    pub domain_id: u16,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Demo,
+    StockSdk,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionStatus {
+    Disconnected,
+    Unavailable,
+    Connecting,
+    Connected,
+    Demo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    NotConnected,
+    UserDisconnected,
+    UnsupportedHost,
+    InvalidHostIpv4,
+    InvalidDomainId,
+    SdkReaderNotConfigured,
+    SdkReaderStartFailed,
+    SdkReaderExited,
+    SdkReaderOutputInvalid,
+    WaitingForLowState,
+    LowStateTimeout,
+    LowStateStale,
+    NoBatterySample,
+    BatteryStale,
+    TemperatureMappingUnverified,
+    CameraTransportUnverified,
+    WriteDisabled,
+    DemoFixtureInvalid,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connection {
+    pub status: ConnectionStatus,
+    pub source: Option<Source>,
+    pub reason: Option<Reason>,
+    pub sdk_target: Option<SdkTarget>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sample<T> {
+    pub received_at_ms: u64,
+    pub value: T,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Readout<T> {
+    Unavailable { reason: Reason },
+    Available { sample: Sample<T> },
+    Demo { sample: Sample<T> },
+}
+
+impl<T> Readout<T> {
+    pub(super) fn from_sample<U>(source: Source, received: &Received<U>, value: T) -> Self {
+        let sample = Sample {
+            received_at_ms: received.received_at_ms,
+            value,
+        };
+        match source {
+            Source::Demo => Self::Demo { sample },
+            Source::StockSdk => Self::Available { sample },
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Unavailable {
+    Unavailable { reason: Reason },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeadAngles {
+    pub yaw_rad: f32,
+    pub pitch_rad: f32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HeadModule {
+    pub feedback: Readout<HeadAngles>,
+    pub control: Unavailable,
+}
+
+#[derive(Debug, Serialize)]
+pub struct JointTemperature {
+    pub index: usize,
+    pub celsius: u8,
+}
+
+#[derive(Debug, Serialize)]
+pub struct K1Snapshot {
+    pub connection: Connection,
+    pub joints: Readout<Vec<JointReading>>,
+    pub camera: Unavailable,
+    pub motion: Unavailable,
+    pub head: HeadModule,
+    pub battery: Readout<Battery>,
+    pub temperatures: Readout<Vec<JointTemperature>>,
+    pub imu: Readout<ImuReading>,
+}
+
+impl K1Snapshot {
+    pub(super) fn new(connection: Connection) -> Self {
+        let reason = connection.reason.unwrap_or(Reason::WaitingForLowState);
+        Self {
+            connection,
+            joints: Readout::Unavailable { reason },
+            camera: Unavailable::Unavailable {
+                reason: Reason::CameraTransportUnverified,
+            },
+            motion: Unavailable::Unavailable {
+                reason: Reason::WriteDisabled,
+            },
+            head: HeadModule {
+                feedback: Readout::Unavailable { reason },
+                control: Unavailable::Unavailable {
+                    reason: Reason::WriteDisabled,
+                },
+            },
+            battery: Readout::Unavailable { reason },
+            temperatures: Readout::Unavailable { reason },
+            imu: Readout::Unavailable { reason },
+        }
+    }
+}
