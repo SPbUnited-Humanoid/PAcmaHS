@@ -12,7 +12,21 @@ It emits protocol v1 NDJSON for the Rust layer. The process exits on stdin EOF.
 
 ## Develop and test on Apple Silicon
 
-Build [Cyclone DDS 0.10.5](https://github.com/eclipse-cyclonedds/cyclonedds/tree/0.10.5)
+To build a standalone macOS arm64 sidecar, point the build script at a clean
+[Cyclone DDS 0.10.5 checkout](https://github.com/eclipse-cyclonedds/cyclonedds/tree/2cdd114cbd18340c606573b4cc8dc20cc161ec5a)
+and use a build directory outside the repository:
+
+```sh
+src-tauri/k1-native-reader/build-macos.sh "$CYCLONEDDS_SOURCE" /tmp/pacmahs-k1-mac
+/tmp/pacmahs-k1-mac/reader/pacmahs-k1-sdk-reader --protocol-version
+```
+
+The command prints `1`. The sidecar includes the DDS runtime and does not
+require installing a DDS dylib. Distribute the Cyclone DDS license with the
+binary. This script builds the helper, not a PAcmaHS installer.
+
+To run the smoke test, set `CYCLONE_PREFIX=/tmp/pacmahs-k1-mac/prefix` from the
+build above, or build [Cyclone DDS 0.10.5](https://github.com/eclipse-cyclonedds/cyclonedds/tree/0.10.5)
 for arm64 and install it into a local developer prefix. With that prefix set as
 `CYCLONE_PREFIX`, run from the project root:
 
@@ -29,6 +43,26 @@ from the chosen publisher, that battery is omitted without a target, and that
 closing stdin stops all helpers. The fixture binary is for tests only. A
 distributable sidecar build must set `BUILD_TESTING=OFF` and package or link the
 matching arm64 DDS runtime rather than depending on a machine-local prefix.
+
+## Check compatibility with Fast DDS
+
+The optional test runs the same two-writer test against a separate implementation.
+The writer uses [Fast DDS 2.14.6](https://github.com/eProsima/Fast-DDS/tree/v2.14.6)
+and [Fast CDR 2.3.0](https://github.com/eProsima/Fast-CDR/tree/v2.3.0); it does not
+use Cyclone's generated serializer. With both libraries built in
+`FAST_DDS_PREFIX` (on macOS, they can be built with TLS and security disabled),
+run:
+
+```sh
+cmake -S src-tauri/k1-native-reader -B /tmp/pacmahs-k1-interop \
+  -DCMAKE_PREFIX_PATH="$CYCLONE_PREFIX;$FAST_DDS_PREFIX" -DK1_TEST_FAST_DDS=ON
+cmake --build /tmp/pacmahs-k1-interop
+ctest --test-dir /tmp/pacmahs-k1-interop --output-on-failure
+```
+
+This checks local CDR/RTPS interoperability with known test samples. It does
+not prove compatibility with the actual K1 firmware, its peer discovery, or
+macOS local-network access for a signed app.
 
 ## Target selection is not discovery
 
