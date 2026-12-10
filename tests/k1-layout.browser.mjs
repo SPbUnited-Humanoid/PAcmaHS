@@ -137,3 +137,53 @@ test("resizing narrow and back restores the original grid", async () => {
     await page.close();
   }
 });
+
+test("every nested split fills its track during continuous window resizing", async () => {
+  const page = await browser.newPage({ viewport: sizes[0] });
+  const errors = [];
+  try {
+    await page.goto(url);
+    await page.waitForFunction(
+      () => document.querySelectorAll("article").length === 6,
+    );
+    for (const [width, height] of [
+      [1440, 900],
+      [1280, 600],
+      [1100, 690],
+      [1000, 720],
+      [960, 820],
+      [940, 610],
+      [930, 610],
+      [924, 680],
+      [920, 680],
+      [900, 680],
+      [800, 600],
+      [640, 560],
+      [480, 520],
+      [930, 610],
+      [1440, 900],
+    ]) {
+      await page.setViewportSize({ width, height });
+      const whitespace = await page.evaluate(async () => {
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+        return Array.from(document.querySelectorAll("#dock .split"))
+          .map((split) => {
+            const row = split.classList.contains("row");
+            const boundary = row ? "right" : "bottom";
+            const space =
+              split.getBoundingClientRect()[boundary] -
+              split.lastElementChild.getBoundingClientRect()[boundary];
+            return { axis: row ? "row" : "column", space };
+          })
+          .filter(({ space }) => Math.abs(space) > 1);
+      });
+      for (const { axis, space } of whitespace)
+        errors.push(width + "×" + height + " " + axis + ": " + space + "px");
+    }
+    assert.deepEqual(errors, [], "split tracks must fill the available space");
+  } finally {
+    await page.close();
+  }
+});

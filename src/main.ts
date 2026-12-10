@@ -268,18 +268,11 @@ function renderSplit(node: Split): HTMLElement {
   );
   gutter.setAttribute("aria-label", "Изменить размер панелей");
   const grid = () => {
-    const value =
-      "minmax(" +
-      aMin +
-      "px, " +
-      node.ratio +
-      "fr) " +
-      gap +
-      "px minmax(" +
-      bMin +
-      "px, " +
-      (1 - node.ratio) +
-      "fr)";
+    // Keep the requested ratio until a pane reaches its minimum. The
+    // other pane must then consume all remaining space, not a fraction of it.
+    const preferred = `calc(${node.ratio * 100}% - ${node.ratio * gap}px)`;
+    const firstTrack = `clamp(${aMin}px, ${preferred}, calc(100% - ${gap + bMin}px))`;
+    const value = `${firstTrack} ${gap}px minmax(${bMin}px, 1fr)`;
     if (horizontal) root.style.gridTemplateColumns = value;
     else root.style.gridTemplateRows = value;
     gutter.setAttribute("aria-valuenow", String(Math.round(node.ratio * 100)));
