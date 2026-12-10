@@ -20,7 +20,6 @@ target/
 Thumbs.db
 .idea/
 .vscode/
-/.agents/
 /.codex/
 *.local
 *.local.*
@@ -57,3 +56,11 @@ PROMPT.md
 PROMPTS.md
 *.prompt
 *.prompt.*
+
+# Keep the project skill in Git
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/pacmshs-desktop-release/
+/.agents/skills/pacmshs-desktop-release/*
+!/.agents/skills/pacmshs-desktop-release/SKILL.md
