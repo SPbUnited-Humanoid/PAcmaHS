@@ -30,7 +30,11 @@ jobs:
       - run: npm ci
       - run: npm run format:check
       - run: npm run check
-      - name: Run existing layout tests
+      - name: Run layout unit tests
         run: node --test tests/*.test.mjs
+      - name: Install Chromium for layout checks
+        run: npm exec --no -- playwright install --with-deps chromium
+      - name: Check dashboard at different window sizes
+        run: npm run test:ui
       - name: Run Rust tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
