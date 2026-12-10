@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "externalBin": ["target/k1-windows-stage/pacmahs-k1-sdk-reader"],
+    "resources": {
+      "target/k1-windows-stage/cyclonedds-LICENSE": "licenses/cyclonedds-LICENSE",
+      "target/k1-windows-stage/cyclonedds-NOTICE.md": "licenses/cyclonedds-NOTICE.md"
+    }
+  }
+}

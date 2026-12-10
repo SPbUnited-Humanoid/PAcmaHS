@@ -4,6 +4,12 @@ project(pacmahs_k1_native_reader LANGUAGES C CXX)
 find_package(CycloneDDS 0.10.5 CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 idlc_generate(TARGET k1_wire FILES "${CMAKE_CURRENT_SOURCE_DIR}/telemetry.idl")
+if(WIN32)
+    # Cyclone DDS 0.10.5 omits ddsrt's platform deps from the installed
+    # static ddsc target, since it links ddsrt as a BUILD_INTERFACE item.
+    target_link_libraries(k1_wire INTERFACE ws2_32 iphlpapi bcrypt)
+endif()
+
 
 add_executable(pacmahs-k1-sdk-reader reader.cpp)
 target_compile_features(pacmahs-k1-sdk-reader PRIVATE cxx_std_17)
