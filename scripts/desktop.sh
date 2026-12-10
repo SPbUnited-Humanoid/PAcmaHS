@@ -98,11 +98,55 @@ has_webview2() {
 }
 
 doctor() {
-    local missing=0 package
-    probe 'Node.js недоступен. Установите Node.js 24 LTS и проверьте PATH.' node --version
-    probe 'npm недоступен. Установите Node.js 24 LTS с npm и проверьте PATH.' npm --version
-    probe 'Rust недоступен. Установите Rust 1.92 или новее через rustup и проверьте PATH.' rustc --version
-    probe 'Cargo недоступен. Установите набор инструментов stable через rustup и проверьте PATH.' cargo --version
+    local missing=0 package node_version npm_version rust_version cargo_version rust_min
+    local major minor min_major min_minor
+    # Match the Node engines in package.json and read the Rust minimum from Cargo.toml.
+    rust_min=$(sed -nE 's/^rust-version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+)".*/\1/p' src-tauri/Cargo.toml)
+    [[ $rust_min =~ ^([0-9]+)\.([0-9]+)$ ]] || fail 'Не удалось прочитать минимальную версию Rust из Cargo.toml.'
+    min_major=${BASH_REMATCH[1]}
+    min_minor=${BASH_REMATCH[2]}
+
+    if node_version=$(node --version 2>/dev/null) && [[ $node_version =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
+        major=${BASH_REMATCH[1]}
+        minor=${BASH_REMATCH[2]}
+        if (( 10#$major >= 24 || (10#$major == 22 && 10#$minor >= 12) )); then
+            message 'Инфо' 36 "Node.js $node_version."
+        else
+            message 'Ошибка' 31 "Node.js $node_version не подходит. Поддерживаются 22.12+ в ветке 22 или 24+. Рекомендуется Node.js 24 LTS." >&2
+            missing=1
+        fi
+    else
+        message 'Ошибка' 31 'Не удалось определить версию Node.js. Установите Node.js 24 LTS и проверьте PATH.' >&2
+        missing=1
+    fi
+
+    if npm_version=$(npm --version 2>/dev/null); then
+        message 'Инфо' 36 "npm $npm_version."
+    else
+        message 'Ошибка' 31 'npm недоступен. Установите Node.js с npm и проверьте PATH.' >&2
+        missing=1
+    fi
+
+    if rust_version=$(rustc --version 2>/dev/null) && [[ $rust_version =~ ^rustc[[:space:]]+([0-9]+)\.([0-9]+)\.[0-9]+([[:space:]]|$) ]]; then
+        major=${BASH_REMATCH[1]}
+        minor=${BASH_REMATCH[2]}
+        if (( 10#$major > 10#$min_major || (10#$major == 10#$min_major && 10#$minor >= 10#$min_minor) )); then
+            message 'Инфо' 36 "$rust_version."
+        else
+            message 'Ошибка' 31 "Найден $rust_version. Требуется Rust $rust_min или новее." >&2
+            missing=1
+        fi
+    else
+        message 'Ошибка' 31 "Не удалось определить версию стабильного Rust. Требуется Rust $rust_min или новее." >&2
+        missing=1
+    fi
+
+    if cargo_version=$(cargo --version 2>/dev/null); then
+        message 'Инфо' 36 "$cargo_version."
+    else
+        message 'Ошибка' 31 'Cargo недоступен. Установите набор инструментов stable через rustup и проверьте PATH.' >&2
+        missing=1
+    fi
     if cargo --version >/dev/null 2>&1; then
         probe 'rustfmt недоступен. Выполните rustup component add rustfmt.' cargo fmt --version
     fi
