@@ -17,7 +17,10 @@ test("all 22 CAD drives are reachable independently by keyboard, offline means n
   withPanel({ width: 1240, height: 820 }, async (page) => {
     const calls = page.locator(".mi-call");
     assert.equal(await calls.count(), 22);
-    assert.equal(await page.locator(".mi-zones path").count(), 22);
+    assert.equal(
+      await page.locator(".mi-map .mi-model-parts path").count(),
+      22,
+    );
     for (const call of await calls.all()) {
       await call.focus();
       await page.keyboard.press("Enter");
@@ -35,52 +38,49 @@ test("all 22 CAD drives are reachable independently by keyboard, offline means n
     );
     assert.equal(await page.locator(".mi-minitag").count(), 0);
     assert.equal(await page.locator("[data-parameter]").count(), 0);
-    await page.locator('.mi-zones path[data-mi-id="19"]').click();
+    await page.locator('.mi-map .mi-model-parts path[data-mi-id="19"]').click();
     assert.match(await page.locator(".mi-detail h3").innerText(), /19/);
   }));
-test("the new front SVG and all motor markers stay aligned and clickable", () =>
-  withPanel({ width: 1240, height: 820 }, async (page) => {
-    const image = page.locator(".mi-map image");
-    const markup = await image.evaluate(async (el) => {
+test("the front SVG and 22 contours share one vector frame and all compact targets are keyboard-selectable", () =>
+  withPanel({ width: 510, height: 700 }, async (page) => {
+    const graphic = page.locator(".mi-mini");
+    const markup = await graphic.locator("image").evaluate(async (el) => {
       const href = el.getAttribute("href");
       return (await fetch(href)).text();
     });
-    assert.match(markup, /shoulders opened by 0.12 rad/);
-    const markers = page.locator(".mi-zones path");
-    assert.equal(await markers.count(), 22);
-    await page.locator("#demo").click();
+    assert.match(markup, /viewBox="0 0 1482 2236"/);
+    assert.doesNotMatch(markup, /<image[\s>]/);
+    assert.equal(
+      await graphic.locator('[data-model-part="external"]').count(),
+      2,
+    );
+    assert.equal(
+      await graphic.locator('[data-model-part="estimated"]').count(),
+      16,
+    );
+    assert.equal(
+      await graphic.locator('[data-model-part="under-shell"]').count(),
+      4,
+    );
     for (let id = 0; id < 22; id++) {
-      const marker = markers.nth(id);
-      assert.equal(await marker.getAttribute("data-geometry"), "axis");
-      await marker.click();
-      assert.equal(await marker.getAttribute("data-active"), "true");
-      assert.match(
-        await page.locator(".mi-detail h3").innerText(),
-        new RegExp("#" + String(id).padStart(2, "0")),
+      const shape = graphic.locator(
+        'path[data-model-part][data-mi-id="' + id + '"]',
+      );
+      await shape.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await shape.getAttribute("aria-pressed"), "true");
+      assert.equal(
+        await shape.evaluate((e) => e === document.activeElement),
+        true,
       );
     }
-    assert.equal(await page.locator(".mi-mini-zones path").count(), 22);
-    for (const map of [".mi-map", ".mi-mini"]) {
-      const outlines = page.locator(map + " .mi-model-parts path");
-      assert.deepEqual(
-        await outlines.evaluateAll((es) =>
-          es.map((e) => Number(e.dataset.miId)),
-        ),
-        [3, 7, 14, 15, 20, 21],
-      );
-      assert.equal(
-        await page.locator(map + ' [data-model-part="external"]').count(),
-        2,
-      );
-      assert.equal(
-        await page.locator(map + ' [data-model-part="under-shell"]').count(),
-        4,
-      );
-    }
-    await page
-      .locator('.mi-map [data-model-part="under-shell"][data-mi-id="14"]')
+    await graphic
+      .locator('[data-model-part="under-shell"][data-mi-id="14"]')
       .click();
-    assert.match(await page.locator(".mi-detail h3").innerText(), /#14/);
+    assert.match(
+      await page.locator(".mi-compact-detail h3").innerText(),
+      /#14/,
+    );
   }));
 
 test("pin settings persist; temperature alerts survive velocity-only mode and both threshold boundaries", () =>
@@ -343,7 +343,10 @@ test("only measured detail fields render, and a valid zero is large in a single-
     ]);
     await page.locator("[data-mi-mode]").selectOption("velocity");
     assert.equal(await page.locator(".mi-call rect, .mi-rowbtn").count(), 0);
-    assert.equal(await page.locator(".mi-zones path").count(), 22);
+    assert.equal(
+      await page.locator(".mi-map .mi-model-parts path").count(),
+      22,
+    );
   }));
 
 test("retired mode and pins are migrated in storage without losing thresholds or other pins", () =>

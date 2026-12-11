@@ -45,25 +45,26 @@ const columns = [
   [1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15],
 ];
 type DriveLocation = { x: number; y: number; joint: string };
-type DrivePart = {
-  id: number;
-  pathSvg: string;
-  description: string;
-  visibility: "external" | "under-shell";
-};
 const zones: DriveLocation[] = atlas.motors;
 const modelScale = atlas.image.height / atlas.viewBox[3];
-function motorAxis({ x, y }: DriveLocation): string {
-  return `M${x - 4},${y}h8M${x},${y - 4}v8`;
-}
 const modelImage = `<image href="${meshUrl}" x="${atlas.image.x}" y="${atlas.image.y}" width="${atlas.image.width}" height="${atlas.image.height}" />`;
-const driveParts = verifiedParts.parts as DrivePart[];
-function modelParts(selected: number, states: string[]): string {
+const driveParts = verifiedParts.parts;
+function labelAnchor(id: number): [number, number] {
+  const part = driveParts.find((p) => p.id === id);
+  if (!part) return [zones[id].x, zones[id].y];
+  const [u, v] = part.labelPointSvg;
+  return [atlas.image.x + u * modelScale, atlas.image.y + v * modelScale];
+}
+function modelParts(
+  selected: number,
+  states: string[],
+  compact = false,
+): string {
   const transform = `translate(${atlas.image.x} ${atlas.image.y}) scale(${modelScale})`;
   const shapes = driveParts
     .map(
       (p) =>
-        `<path d="${p.pathSvg}" data-mi-id="${p.id}" data-model-part="${p.visibility}" data-level="${states[p.id]}" data-active="${p.id === selected}" vector-effect="non-scaling-stroke"><title>${p.description}</title></path>`,
+        `<path d="${p.pathSvg}" data-mi-id="${p.id}" data-model-part="${p.visibility}" ${compact ? `tabindex="0" role="button" aria-label="Привод ${p.id}: ${labels[p.id]}" aria-pressed="${p.id === selected}"` : ""} data-level="${states[p.id]}" data-active="${p.id === selected}" vector-effect="non-scaling-stroke"><title>${p.description}</title></path>`,
     )
     .join("");
   return `<g class="mi-model-parts" transform="${transform}">${shapes}</g>`;
@@ -132,12 +133,12 @@ export function bindMotors(
   root.innerHTML = `<div class="mi-head"><div><small>K1 / ДИАГНОСТИКА</small><b>Карта приводов</b></div><span class="mi-source">${demo ? "ДЕМО" : source?.connection.status === "connected" ? "ТЕЛЕМЕТРИЯ" : "НЕТ ПОДКЛЮЧЕНИЯ"}</span></div>
   <div class="mi-alarms" aria-label="Температурные предупреждения и ошибки"></div>
   <div class="mi-scroll">
-  <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Температура физических приводов"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div><div class="mi-caption">ВИД СПЕРЕДИ · + ОСЬ · ПУНКТИР: ПОД ОБШИВКОЙ</div></section>
+  <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Температура физических приводов"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div><div class="mi-caption">ВИД СПЕРЕДИ · ТОЧКИ: ОЦЕНКА ФОРМЫ · ШТРИХ: ПОД ОБШИВКОЙ</div></section>
   <aside class="mi-rail"><div class="mi-controls"><label class="mi-field">ПАРАМЕТР НА КАРТЕ<select data-mi-mode>${keys.map((k) => `<option value="${k}">${metrics[k].label}</option>`).join("")}</select></label>
   <details class="mi-options"><summary>Отображать всегда</summary><div>${keys.map((k) => `<label><input type="checkbox" data-mi-pin="${k}"/>${metrics[k].label}</label>`).join("")}</div></details>
   <details class="mi-options"><summary>Пороги температуры</summary><form class="mi-limits"><small>Общие для 22 моторов. Только для отображения, не заводские пределы.</small><label>Предупреждение, °C<input name="warning" type="number" min="0" max="255" step="any" required /></label><label>Ошибка, °C<input name="error" type="number" min="0" max="255" step="any" required /></label><button type="submit">Применить</button><small role="status" data-mi-note></small></form></details></div>
   <section class="mi-detail" aria-label="Выбранный привод"></section></aside></div>
-  <details class="mi-origin"><summary>О модели и источниках</summary><p>Booster K1 Professional · 22 привода. Фронтальная проекция модели NUSim из официальных STL Booster Robotics. Крест обозначает ось привода, а не его габариты. Сплошной контур показывает крышку, пунктир — деталь под обшивкой. Ни один контур не обозначает целый мотор. Каталожные номера приводов по суставам не подтверждены. Координаты анатомические, не текущая поза.</p><p>Для приводов стопы нужен физический parallel feedback; углы виртуальной стопы не подставляются. Raw температура не используется для сигнализации без подтверждённых °C.</p><p>Booster Robotics · booster_assets · BSD-3-Clause; <a href="https://github.com/NUbots/NUSim/blob/37f2b3fd806308291facc4d465dce45d39e10810/mujoco/models/k1/VENDORED.md" target="_blank" rel="noopener noreferrer">источник модели NUSim</a></p><pre></pre></details></div>`;
+  <details class="mi-origin"><summary>О модели и источниках</summary><p>Booster K1 Professional · 22 привода. Фронтальная проекция модели NUSim из официальных STL Booster Robotics. Форма каждого привода показана отдельным контуром. Сплошная линия показывает крышку из модели, штриховая — деталь из модели под обшивкой. Точечные контуры построены по сочленениям и показывают приблизительные габариты, а не заводской чертёж. Каталожные номера приводов по суставам не подтверждены. Координаты анатомические, не текущая поза.</p><p>Для приводов стопы нужен физический parallel feedback; углы виртуальной стопы не подставляются. Raw температура не используется для сигнализации без подтверждённых °C.</p><p>Booster Robotics · booster_assets · BSD-3-Clause; <a href="https://github.com/NUbots/NUSim/blob/37f2b3fd806308291facc4d465dce45d39e10810/mujoco/models/k1/VENDORED.md" target="_blank" rel="noopener noreferrer">источник модели NUSim</a></p><pre></pre></details></div>`;
   root.querySelector("pre")!.textContent =
     `${licenseText.trim()}\n\n${simLicenseText.trim()}`;
   root.querySelector<HTMLSelectElement>("[data-mi-mode]")!.value = pref.mode;
@@ -190,7 +191,7 @@ export function bindMotors(
       callouts: string[] = [];
     columns.forEach((column, side) =>
       column.forEach((i, row) => {
-        const z = zones[i],
+        const [anchorX, anchorY] = labelAnchor(i),
           state = states[i],
           fields = lineKeys[i];
         const y = (height - rowH * 11) / 2 + rowH * row + 2;
@@ -199,7 +200,7 @@ export function bindMotors(
         const ly = y + 16,
           mid = side ? 445 : 35;
         connectors.push(
-          `<path class="mi-wire" data-active="${i === selected}" d="M${z.x},${z.y + dy} L${mid},${ly} H${end}" />`,
+          `<path class="mi-wire" data-active="${i === selected}" d="M${anchorX},${anchorY + dy} L${mid},${ly} H${end}" />`,
         );
         // A missing measurement never gets a card. The unboxed ID is still a
         // keyboard/pointer target for inspecting this physical drive.
@@ -212,7 +213,7 @@ export function bindMotors(
         );
       }),
     );
-    map.innerHTML = `<g transform="translate(0 ${dy})">${modelImage}${modelParts(selected, states)}<g class="mi-zones">${zones.map((z, i) => `<path d="${motorAxis(z)}" data-geometry="axis" data-mi-id="${i}" data-level="${states[i]}" data-active="${i === selected}"><title>${pad(i)} · ${labels[i]} · ось привода</title></path>`).join("")}</g></g>${connectors.join("")}${callouts.join("")}`;
+    map.innerHTML = `<g transform="translate(0 ${dy})">${modelImage}${modelParts(selected, states)}</g>${connectors.join("")}${callouts.join("")}`;
     const mini = root.querySelector<SVGSVGElement>(".mi-mini")!;
     const tags: string[] = [],
       leaders: string[] = [];
@@ -220,18 +221,18 @@ export function bindMotors(
       column.forEach((i, row) => {
         if (values[i].temperature === undefined) return;
         const temperature = numeric(i, "temperature");
-        const z = zones[i],
+        const [anchorX, anchorY] = labelAnchor(i),
           x = side ? 430 : 50,
           y = 134 + row * 44;
         leaders.push(
-          `<path class="mi-wire" data-active="${i === selected}" d="M${z.x},${z.y} L${side ? 414 : 66},${y + 10} H${x}"/>`,
+          `<path class="mi-wire" data-active="${i === selected}" d="M${anchorX},${anchorY} L${side ? 414 : 66},${y + 10} H${x}"/>`,
         );
         tags.push(
           `<button type="button" class="mi-minitag" data-mi-id="${i}" data-level="${states[i]}" aria-pressed="${i === selected}" aria-label="Привод ${i}: ${labels[i]}, ${temperature}, ${statusText[states[i]]}" style="left:${((x + 40) * 100) / 560}%;top:${((y + 10 - 100) * 100) / 520}%">${temperature}</button>`,
         );
       }),
     );
-    mini.innerHTML = `${modelImage}${modelParts(selected, states)}<g class="mi-mini-zones">${zones.map((z, i) => `<path d="${motorAxis(z)}" data-geometry="axis" data-mi-id="${i}" data-level="${states[i]}" data-active="${i === selected}"><title>${pad(i)} · ${labels[i]} · ось привода</title></path>`).join("")}</g>${leaders.join("")}`;
+    mini.innerHTML = `${modelImage}${modelParts(selected, states, true)}${leaders.join("")}`;
     root.querySelector(".mi-mini-tags")!.innerHTML = tags.join("");
     root.querySelector(".mi-rows")!.innerHTML = lineKeys
       .map((fields, i) =>
@@ -283,11 +284,16 @@ export function bindMotors(
     const choice = target.closest<HTMLElement | SVGElement>("[data-mi-id]");
     if (!choice) return;
     selected = Number(choice.dataset.miId);
+    const klass = keyboard
+      ? [
+          ".mi-call",
+          ".mi-minitag",
+          ".mi-rowbtn",
+          ".mi-mini .mi-model-parts path",
+        ].find((c) => choice.matches(c))
+      : undefined;
     render();
     if (keyboard) {
-      const klass = [".mi-call", ".mi-minitag", ".mi-rowbtn"].find((c) =>
-        choice.matches(c),
-      );
       const selectors = [klass, ".mi-rowbtn", ".mi-minitag", ".mi-call"].filter(
         Boolean,
       );
@@ -306,7 +312,7 @@ export function bindMotors(
   root.addEventListener("keydown", (e) => {
     if (
       e.target instanceof Element &&
-      e.target.closest(".mi-call") &&
+      e.target.closest(".mi-call, .mi-mini .mi-model-parts path") &&
       (e.key === "Enter" || e.key === " ")
     ) {
       e.preventDefault();
