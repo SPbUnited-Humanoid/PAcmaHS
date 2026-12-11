@@ -45,7 +45,7 @@ Name: "{userprograms}\PAcmaHS"; Filename: "{app}\pacmahs.exe"
 Name: "{userdesktop}\PAcmaHS"; Filename: "{app}\pacmahs.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\pacmahs.exe"; Description: "{cm:LaunchProgram,PAcmaHS}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\pacmahs.exe"; Description: "{cm:LaunchProgram,PAcmaHS}"; Flags: nowait postinstall skipifsilent; Check: CanLaunchApp
 
 [Code]
 const
@@ -54,6 +54,19 @@ const
 
 var
   LegacyUninstaller: String;
+  LegacyRemovalFailed: Boolean;
+
+function CanLaunchApp: Boolean;
+begin
+  Result := not LegacyRemovalFailed;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  { Inno treats ssPostInstall exceptions as nonfatal. }
+  if LegacyRemovalFailed then Result := 100
+  else Result := 0;
+end;
 
 function RuntimeVersionExists(Root: Integer): Boolean;
 var
@@ -106,12 +119,30 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ExitCode: Integer;
+  LegacyDir, TemporaryUninstaller, Failure: String;
 begin
   if (CurStep <> ssPostInstall) or (LegacyUninstaller = '') then Exit;
-  { Omit /DELETEAPPDATA so the existing WebView profile and layouts survive. }
-  if not Exec(LegacyUninstaller, '/S', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or
-    (ExitCode <> 0) or RegKeyExists(HKCU, LegacyKey) then
-    RaiseException(CustomMessage('LegacyFailed'));
+  LegacyDir := ExtractFileDir(LegacyUninstaller);
+  TemporaryUninstaller := ExpandConstant('{tmp}\pacmahs-legacy-uninstall.exe');
+  { NSIS normally forks a temporary copy. Run our own copy so Exec waits for
+    the actual uninstall. The final _?= path is unquoted, even with spaces.
+    Without /DELETEAPPDATA the WebView profile survives. }
+  Failure := '';
+  if not CopyFile(LegacyUninstaller, TemporaryUninstaller, True) then
+    Failure := 'Could not copy the legacy uninstaller.'
+  else if not Exec(TemporaryUninstaller, '/S _?=' + LegacyDir, '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    Failure := 'Could not start the legacy uninstaller: ' + SysErrorMessage(ExitCode)
+  else if ExitCode <> 0 then
+    Failure := Format('Legacy uninstaller exited with code %d.', [ExitCode])
+  else if RegKeyExists(HKCU, LegacyKey) or FileExists(LegacyUninstaller) or
+    FileExists(AddBackslash(LegacyDir) + 'pacmahs.exe') then
+    Failure := 'The legacy installation still has files or an uninstall entry.';
+
+  if Failure <> '' then begin
+    LegacyRemovalFailed := True;
+    Log(Failure);
+    SuppressibleMsgBox(CustomMessage('LegacyFailed'), mbError, MB_OK, IDOK);
+  end;
 end;
 
 procedure RegisterExtraCloseApplicationsResources;

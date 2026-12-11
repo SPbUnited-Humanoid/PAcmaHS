@@ -13,6 +13,31 @@ function Assert-Signature($Path) {
     }
 }
 
+function Test-InstalledLayout($Path, $Mode) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    try {
+        $port = $listener.LocalEndpoint.Port
+    } finally {
+        $listener.Stop()
+    }
+    $app = Start-Process -FilePath $Path -WorkingDirectory (Split-Path $Path) -PassThru -Environment @{
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"
+    }
+    try {
+        node (Join-Path $PSScriptRoot 'installers/windows-layout-smoke.mjs') $port $Mode
+        if ($LASTEXITCODE -ne 0) { throw "Installed layout check ($Mode) failed with $LASTEXITCODE." }
+        $app.Refresh()
+        if ($app.HasExited) { throw "App exited early with $($app.ExitCode)." }
+    } finally {
+        $app.Refresh()
+        if (-not $app.HasExited -and (-not $app.CloseMainWindow() -or -not $app.WaitForExit(5000))) {
+            Stop-Process -Id $app.Id
+            if (-not $app.WaitForExit(5000)) { throw 'The smoke-test app did not stop.' }
+        }
+    }
+}
+
 $installers = @(Get-ChildItem -LiteralPath $PackageDir -File -Filter '*-setup.exe')
 if ($installers.Count -ne 1) { throw 'Expected exactly one Inno Setup installer.' }
 $installer = $installers[0].FullName
@@ -25,11 +50,13 @@ if ((Test-Path $legacyKey) -or (Test-Path $innoKey)) { throw 'Use a clean Window
 
 $scratch = Join-Path $env:RUNNER_TEMP 'pacmahs-installer-check'
 $currentDir = Join-Path $scratch 'inno'
-$legacyDir = Join-Path $scratch 'nsis'
+$legacyDir = Join-Path $scratch 'Legacy NSIS'
 $legacy = Join-Path $scratch 'legacy.exe'
+$legacyBinary = Join-Path $legacyDir 'pacmahs.exe'
 $profilePath = Join-Path $env:LOCALAPPDATA 'local.pacmahs.desktop'
 $profileMarker = Join-Path $profilePath 'installer-smoke-marker.txt'
-New-Item -ItemType Directory -Force $scratch, $profilePath | Out-Null
+if (Test-Path -LiteralPath $profilePath) { throw 'Use a clean WebView profile for the installer smoke test.' }
+New-Item -ItemType Directory -Force $scratch | Out-Null
 
 Invoke-WebRequest 'https://github.com/SPbUnited-Humanoid/PAcmaHS/releases/download/v0.2.0/PAcmaHS_0.2.0_x64-setup.exe' -UseBasicParsing -OutFile $legacy
 if ((Get-FileHash $legacy).Hash -ne 'e0f48d7f49ea231c7de1ebc5db96793ec0d9dd30c8aa1aefaac1ca84794883fe') {
@@ -37,15 +64,23 @@ if ((Get-FileHash $legacy).Hash -ne 'e0f48d7f49ea231c7de1ebc5db96793ec0d9dd30c8a
 }
 Invoke-Installer $legacy "/S /D=$legacyDir"
 if (-not (Test-Path $legacyKey)) { throw 'The public NSIS installer did not register the application.' }
+Test-InstalledLayout $legacyBinary 'seed'
 Set-Content -LiteralPath $profileMarker -Value 'preserve-layout-profile' -NoNewline
 
 $argsForSetup = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$currentDir`" /LOG=`"$scratch\setup.log`""
 try {
     Invoke-Installer $installer $argsForSetup
-    if ((Test-Path $legacyKey) -or (Test-Path (Join-Path $legacyDir 'pacmahs.exe'))) {
+    if ((Test-Path $legacyKey) -or (Test-Path -LiteralPath $legacyBinary) -or
+        (Test-Path -LiteralPath (Join-Path $legacyDir 'uninstall.exe'))) {
         throw 'Migration left the previous NSIS installation registered or installed.'
     }
-    if (-not (Test-Path $innoKey)) { throw 'The installer did not register PAcmaHS.' }
+    $entries = @(Get-ChildItem -LiteralPath $registry | Where-Object { $_.GetValue('DisplayName') -match '^PAcmaHS\b' })
+    if ($entries.Count -ne 1 -or $entries[0].PSChildName -ne 'local.pacmahs.desktop_is1') {
+        throw 'Migration did not leave exactly one Inno Setup uninstall entry.'
+    }
+    if (Select-String -LiteralPath (Join-Path $scratch 'setup.log') -Pattern 'CurStepChanged raised an exception' -SimpleMatch -Quiet) {
+        throw 'Setup logged an error during migration.'
+    }
 
     $binary = Join-Path $currentDir 'pacmahs.exe'
     $reader = Join-Path $currentDir 'pacmahs-k1-sdk-reader.exe'
@@ -55,20 +90,9 @@ try {
     if ($RequireSignature) { Assert-Signature $binary; Assert-Signature $reader }
     if ((& $reader --protocol-version) -ne '1' -or $LASTEXITCODE -ne 0) { throw 'The installed K1 helper did not report protocol v1.' }
 
-    $app = Start-Process -FilePath $binary -WorkingDirectory $currentDir -PassThru
-    try {
-        Start-Sleep -Seconds 5
-        $app.Refresh()
-        if ($app.HasExited) { throw "App exited early with $($app.ExitCode)." }
-        Write-Output 'Packaged PAcmaHS started without Vite.'
-    } finally {
-        $app.Refresh()
-        if (-not $app.HasExited) {
-            if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(5000)) { Stop-Process -Id $app.Id }
-        }
-    }
-
+    Test-InstalledLayout $binary 'verify'
     Invoke-Installer $installer $argsForSetup
+    Test-InstalledLayout $binary 'verify'
     if ((Get-Content -LiteralPath $profileMarker -Raw) -ne 'preserve-layout-profile') { throw 'Update changed the existing profile.' }
 
     $uninstaller = (Get-ItemProperty -LiteralPath $innoKey -Name UninstallString).UninstallString.Trim('"')
