@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { chromium, webkit } from "playwright";
+import { createServer } from "vite";
+
+const sizes = [
+  { width: 1440, height: 900, wide: true },
+  { width: 1100, height: 690, wide: true },
+  // Well above the switch, even with an always-visible vertical scrollbar.
+  { width: 970, height: 610, wide: true },
+  { width: 800, height: 600, wide: false },
+  { width: 640, height: 560, wide: false },
+  { width: 480, height: 520, wide: false },
+];
+
+let server, browser, url;
+
+before(async () => {
+  server = await createServer({
+    configFile: false,
+    server: { host: "127.0.0.1", port: 0 },
+  });
+  await server.listen();
+  url = "http://127.0.0.1:" + server.httpServer.address().port;
+  const engine = process.env.PACMAHS_BROWSER === "webkit" ? webkit : chromium;
+  browser = await engine.launch({
+    ...(process.env.PACMAHS_CHROMIUM_PATH && engine === chromium
+      ? { executablePath: process.env.PACMAHS_CHROMIUM_PATH }
+      : {}),
+  });
+});
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+async function geometry(page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector("#canvas");
+    const dock = document.querySelector("#dock");
+    const pane = [...dock.querySelectorAll("article")].map((p) => ({
+      id: p.dataset.panel,
+      box: p.getBoundingClientRect().toJSON(),
+      titleWidth: p.querySelector("strong").clientWidth,
+    }));
+    return {
+      canvas: canvas.getBoundingClientRect().toJSON(),
+      scrollWidth: canvas.scrollWidth,
+      clientWidth: canvas.clientWidth,
+      dock: dock.getBoundingClientRect().toJSON(),
+      panel: pane,
+    };
+  });
+}
+
+function assertGeometry(result, size) {
+  assert.equal(result.panel.length, 6);
+  assert(
+    result.scrollWidth - result.clientWidth <= 1,
+    "standard layout must not overflow horizontally",
+  );
+  assert(
+    Math.abs(result.dock.right - result.canvas.right) < 26,
+    "layout fills width without a blank strip",
+  );
+  for (const p of result.panel) {
+    assert(
+      p.box.left >= result.dock.left && p.box.right <= result.dock.right + 1,
+      p.id,
+    );
+    assert(
+      p.box.width >= 200 && p.box.height >= 140 && p.titleWidth >= 100,
+      p.id,
+    );
+  }
+  const get = (id) => result.panel.find((p) => p.id === id).box;
+  if (size.wide) {
+    assert(
+      get("joints").right < get("camera").left,
+      "desktop places status left of camera",
+    );
+    assert(
+      get("motion").right < get("head").left,
+      "desktop places controls side by side",
+    );
+  } else {
+    assert(
+      get("joints").bottom < get("camera").top,
+      "compact layout stacks status above camera",
+    );
+    for (const p of result.panel)
+      assert(
+        Math.abs(p.box.left - result.dock.left) < 2 &&
+          Math.abs(p.box.right - result.dock.right) < 2,
+        p.id + " should fill the compact grid",
+      );
+  }
+}
+
+for (const size of sizes) {
+  test("Studio preset at " + size.width + "×" + size.height, async () => {
+    const page = await browser.newPage({ viewport: size });
+    try {
+      await page.goto(url);
+      await page.waitForFunction(
+        () => document.querySelectorAll("article").length === 6,
+      );
+      if (process.env.PACMAHS_LAYOUT_SHOTS)
+        await page.screenshot({
+          path:
+            process.env.PACMAHS_LAYOUT_SHOTS + "/layout-" + size.width + ".png",
+        });
+      assertGeometry(await geometry(page), size);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+test("resizing narrow and back restores the original grid", async () => {
+  const page = await browser.newPage({ viewport: sizes[0] });
+  try {
+    await page.goto(url);
+    await page.waitForFunction(
+      () => document.querySelectorAll("article").length === 6,
+    );
+    await page.setViewportSize(sizes[3]);
+    await page.waitForFunction(
+      () => document.querySelector("#dock").dataset.compact === "true",
+    );
+    assertGeometry(await geometry(page), sizes[3]);
+    await page.setViewportSize(sizes[0]);
+    await page.waitForFunction(
+      () => document.querySelector("#dock").dataset.compact === "false",
+    );
+    assertGeometry(await geometry(page), sizes[0]);
+  } finally {
+    await page.close();
+  }
+});
+
+test("every nested split fills its track during continuous window resizing", async () => {
+  const page = await browser.newPage({ viewport: sizes[0] });
+  const errors = [];
+  try {
+    await page.goto(url);
+    await page.waitForFunction(
+      () => document.querySelectorAll("article").length === 6,
+    );
+    for (const [width, height] of [
+      [1440, 900],
+      [1280, 600],
+      [1100, 690],
+      [1000, 720],
+      [960, 820],
+      [940, 610],
+      [930, 610],
+      [924, 680],
+      [920, 680],
+      [900, 680],
+      [800, 600],
+      [640, 560],
+      [480, 520],
+      [930, 610],
+      [1440, 900],
+    ]) {
+      await page.setViewportSize({ width, height });
+      const whitespace = await page.evaluate(async () => {
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+        return Array.from(document.querySelectorAll("#dock .split"))
+          .map((split) => {
+            const row = split.classList.contains("row");
+            const boundary = row ? "right" : "bottom";
+            const space =
+              split.getBoundingClientRect()[boundary] -
+              split.lastElementChild.getBoundingClientRect()[boundary];
+            return { axis: row ? "row" : "column", space };
+          })
+          .filter(({ space }) => Math.abs(space) > 1);
+      });
+      for (const { axis, space } of whitespace)
+        errors.push(width + "×" + height + " " + axis + ": " + space + "px");
+    }
+    assert.deepEqual(errors, [], "split tracks must fill the available space");
+  } finally {
+    await page.close();
+  }
+});

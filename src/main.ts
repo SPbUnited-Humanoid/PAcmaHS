@@ -1,6 +1,7 @@
 import "./workspace.css";
 import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
 import {
+  compactLayout,
   contains,
   dock,
   gap,
@@ -56,6 +57,7 @@ document.body.innerHTML = `
 const element = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const canvas = element("dock");
+const viewport = element("canvas");
 const picker = element<HTMLSelectElement>("layouts");
 const adder = element<HTMLSelectElement>("add");
 const demoButton = element<HTMLButtonElement>("demo");
@@ -68,6 +70,12 @@ let demo = false;
 let snapshot: K1Snapshot | null = null;
 let statusTab: StatusTab = "Joints";
 let moving: Panel | null = null;
+let compactSource: Layout | null = null;
+let compactTree: Layout | null = null;
+const shouldCompact = () =>
+  workspace.active !== null &&
+  viewport.clientWidth > 0 &&
+  minimum(workspace.active)[0] > viewport.clientWidth - 8;
 
 const notice = (message: string) => {
   element("notice").textContent = message;
@@ -148,6 +156,7 @@ function nearestEdge(event: DragEvent, card: HTMLElement): Edge {
   const box = card.getBoundingClientRect();
   const x = (event.clientX - box.left) / box.width;
   const y = (event.clientY - box.top) / box.height;
+  if (canvas.dataset.compact === "true") return y < 0.5 ? "top" : "bottom";
   const edges: [number, Edge][] = [
     [x, "left"],
     [1 - x, "right"],
@@ -259,18 +268,11 @@ function renderSplit(node: Split): HTMLElement {
   );
   gutter.setAttribute("aria-label", "Изменить размер панелей");
   const grid = () => {
-    const value =
-      "minmax(" +
-      aMin +
-      "px, " +
-      node.ratio +
-      "fr) " +
-      gap +
-      "px minmax(" +
-      bMin +
-      "px, " +
-      (1 - node.ratio) +
-      "fr)";
+    // Keep the requested ratio until a pane reaches its minimum. The
+    // other pane must then consume all remaining space, not a fraction of it.
+    const preferred = `calc(${node.ratio * 100}% - ${node.ratio * gap}px)`;
+    const firstTrack = `clamp(${aMin}px, ${preferred}, calc(100% - ${gap + bMin}px))`;
+    const value = `${firstTrack} ${gap}px minmax(${bMin}px, 1fr)`;
     if (horizontal) root.style.gridTemplateColumns = value;
     else root.style.gridTemplateRows = value;
     gutter.setAttribute("aria-valuenow", String(Math.round(node.ratio * 100)));
@@ -327,6 +329,8 @@ function render(node: Layout): HTMLElement {
 }
 function draw(): void {
   syncControls();
+  const compact = shouldCompact();
+  canvas.dataset.compact = String(compact);
   canvas.classList.toggle("empty", !workspace.active);
   if (!workspace.active) {
     canvas.style.minWidth = "";
@@ -335,10 +339,15 @@ function draw(): void {
       "Нет открытых панелей. Добавь панель или выбери готовую раскладку.";
     return;
   }
-  const [width, height] = minimum(workspace.active);
+  if (compact && compactSource !== workspace.active) {
+    compactSource = workspace.active;
+    compactTree = compactLayout(workspace.active);
+  }
+  const visible = compact && compactTree ? compactTree : workspace.active;
+  const [width, height] = minimum(visible);
   canvas.style.minWidth = width + "px";
-  canvas.style.minHeight = height + "px";
-  canvas.replaceChildren(render(workspace.active));
+  canvas.style.minHeight = height + (compact ? 180 : 0) + "px";
+  canvas.replaceChildren(render(visible));
 }
 
 picker.addEventListener("change", () => {
@@ -452,3 +461,11 @@ element("preview").addEventListener("click", () => {
 
 switchPage("dashboard");
 draw();
+
+new ResizeObserver(() => {
+  if (
+    viewport.clientWidth > 0 &&
+    canvas.dataset.compact !== String(shouldCompact())
+  )
+    draw();
+}).observe(viewport);

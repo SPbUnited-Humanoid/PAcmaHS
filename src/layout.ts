@@ -83,6 +83,30 @@ export function minimum(node: Layout): [number, number] {
     : [Math.max(aw, bw), ah + bh + gap];
 }
 
+function orderedPanels(node: Layout): Panel[] {
+  return node.kind === "panel"
+    ? [node.id]
+    : [...orderedPanels(node.a), ...orderedPanels(node.b)];
+}
+
+export function compactLayout(node: Layout): Layout {
+  const ids = orderedPanels(node);
+  const stack = (at: number): Layout => {
+    const current = panel(ids[at]);
+    if (at === ids.length - 1) return current;
+    const rest = stack(at + 1);
+    const firstHeight = minimum(current)[1] + 30;
+    const restHeight = minimum(rest)[1] + 30 * (ids.length - at - 1);
+    return split(
+      "column",
+      firstHeight / (firstHeight + restHeight),
+      current,
+      rest,
+    );
+  };
+  return stack(0);
+}
+
 export function contains(node: Layout | null, id: Panel): boolean {
   if (!node) return false;
   return node.kind === "panel"
