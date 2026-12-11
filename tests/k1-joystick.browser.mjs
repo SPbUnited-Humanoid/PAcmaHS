@@ -169,13 +169,29 @@ test("every spring release animates from the rendered handle, including quick re
           bounds.x + bounds.width * (0.5 + 0.3 * direction),
           bounds.y + bounds.height * 0.5,
         );
+        // A CI runner can wait longer than the 160 ms effect before evaluate
+        // reaches the page. Capture and pause it in the same pointerup task.
+        await pad.evaluate((pad) => {
+          const knob = pad.querySelector("i");
+          delete knob.springRelease;
+          pad.addEventListener(
+            "pointerup",
+            () => {
+              const animation = knob.getAnimations()[0];
+              if (animation) {
+                animation.pause();
+                knob.springRelease = animation;
+              }
+            },
+            { once: true },
+          );
+        });
         // No intermediate layout read or wait between down and up.
         await page.mouse.down();
         await page.mouse.up();
         const values = await pad.locator("i").evaluate((knob) => {
-          const animation = knob.getAnimations()[0];
+          const animation = knob.springRelease;
           if (!animation) return null;
-          animation.pause();
           const positions = [0, 60, 160].map((time) => {
             animation.currentTime = time;
             return (
