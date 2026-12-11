@@ -305,10 +305,9 @@ jobs:
           )
 
           inspect_publication() {
-            ref="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" \
-              --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100" > "$RUNNER_TEMP/tags.json"
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
-            state="$(node scripts/release-publication.mjs "$ref" "$RUNNER_TEMP/releases.json" \
+            state="$(node scripts/release-publication.mjs "$RUNNER_TEMP/tags.json" "$RUNNER_TEMP/releases.json" \
               "release-files/$win" "release-files/$linux" "release-files/$mac" \
               release-files/SHA256SUMS.txt "${updater_assets[@]}")"
           }

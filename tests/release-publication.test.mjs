@@ -33,22 +33,28 @@ const check = (releases, overrides = {}) =>
   publicationState({
     tag,
     sha,
-    ref: sha,
+    tags: [{ name: tag, commit: { sha } }],
     prerelease: false,
     releases,
     ...overrides,
   });
 
 test("prepare a missing tag or resume after tag creation, never modify a mismatched tag or draft", () => {
-  assert.equal(check([], { ref: "" }), "create-tag");
+  assert.equal(check([], { tags: [] }), "create-tag");
   assert.equal(
     check([{ ...published, tag_name: tag + "0" }]),
     "create-release",
   );
-  assert.throws(() => check([published], { ref: "b".repeat(40) }), /commit/);
-  assert.throws(() => check([published], { ref: "" }), /commit/);
   assert.throws(
-    () => check([{ ...published, draft: true, assets: [] }], { ref: "" }),
+    () =>
+      check([published], {
+        tags: [{ name: tag, commit: { sha: "b".repeat(40) } }],
+      }),
+    /commit/,
+  );
+  assert.throws(() => check([published], { tags: [] }), /commit/);
+  assert.throws(
+    () => check([{ ...published, draft: true, assets: [] }], { tags: [] }),
     /draft/,
   );
   assert.throws(
@@ -92,4 +98,17 @@ test("a retry accepts only the expected uploaded files with identical bytes", (t
   }
   writeFileSync(files[5], "tampered!!");
   assert.throws(() => retry(assets), /app.tar.gz/);
+});
+
+test("a tag added after preparation still prevents publishing another version at this SHA", () => {
+  const tags = [
+    { name: "v1.2.0", commit: { sha: "b".repeat(40) } },
+    { name: "v2.0.0-rc.1", commit: { sha } },
+    { name: "nightly", commit: { sha } },
+  ];
+  assert.equal(check([], { tags }), "create-tag");
+  tags.push({ name: "v1.4.0", commit: { sha } });
+  assert.throws(() => check([], { tags }), /v1\.4\.0/);
+  tags.push({ name: tag, commit: { sha } });
+  assert.throws(() => check([], { tags }), /v1\.4\.0/);
 });

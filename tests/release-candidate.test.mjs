@@ -147,3 +147,26 @@ test("prerelease numbers remain reserved but comparisons start at a published st
   const first = releaseCandidate(pr, ["v1.3.0"], "", repository, history);
   assert.doesNotMatch(first.notes, /compare/);
 });
+
+test("editing a merged PR cannot mint a second numeric tag for a released commit", () => {
+  const rerun = (edits, current) =>
+    releaseCandidate(
+      { ...pr, ...edits },
+      tags,
+      "",
+      repository,
+      tags.map(stable),
+      current,
+    );
+  const current = ["ci-checkpoint", "v2.0.0-rc.2", "v1.4.11"];
+  assert.equal(rerun({}, current).version, "1.4.11");
+  assert.throws(
+    () => rerun({ labels: [{ name: "minor" }] }, current),
+    /v1\.4\.11/,
+  );
+  assert.throws(
+    () => rerun({ title: "major: New runtime" }, current),
+    /v1\.4\.11/,
+  );
+  assert.throws(() => rerun({}, [...current, "v2.0.0"]), /v2\.0\.0/);
+});

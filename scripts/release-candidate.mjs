@@ -37,9 +37,29 @@ function changelogBase(versions, releases, next) {
   return last;
 }
 
-export function releaseCandidate(pr, tags, changelog, repository, releases) {
+const isReleaseTag = (tag) =>
+  tag.startsWith("v") && versionPattern.test(tag.slice(1));
+
+// Re-run at publication as well: a failed-job retry can skip preparation.
+export function checkCommitTags(expected, currentTags) {
+  for (const tag of currentTags) {
+    if (isReleaseTag(tag) && tag !== expected)
+      throw new Error(
+        `This commit already has release tag ${tag}. Refusing to publish ${expected}; check the merged PR's version and labels.`,
+      );
+  }
+}
+
+export function releaseCandidate(
+  pr,
+  tags,
+  changelog,
+  repository,
+  releases,
+  currentTags = [],
+) {
   const versions = tags
-    .filter((tag) => tag.startsWith("v") && versionPattern.test(tag.slice(1)))
+    .filter(isReleaseTag)
     .map((tag) => numbers(tag.slice(1)))
     .sort(compare);
   const old = versions.at(-1) ?? [0, 0, 0];
@@ -69,6 +89,7 @@ export function releaseCandidate(pr, tags, changelog, repository, releases) {
       );
   }
   const version = candidates[change].join(".");
+  checkCommitTags("v" + version, currentTags);
   const prerelease = labels.has("prerelease") || /\(prerelease\)$/i.test(title);
   let notes;
   if (changelog.split(/\r?\n/).includes("## " + version)) {
@@ -161,6 +182,7 @@ if (
         read("CHANGELOG.md"),
         repo,
         JSON.parse(read(process.argv[3])).flat(),
+        current,
       );
       if (
         tagList("--list", "v" + version).includes("v" + version) &&

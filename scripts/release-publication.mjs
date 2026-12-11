@@ -2,16 +2,22 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
+import { checkCommitTags } from "./release-candidate.mjs";
 
 // The write-scoped releases API includes interrupted drafts, unlike a public tag lookup.
 export function publicationState({
   tag,
   sha,
-  ref,
+  tags,
   prerelease,
   releases,
   files,
 }) {
+  const ref = tags.find(({ name }) => name === tag)?.commit.sha;
+  checkCommitTags(
+    tag,
+    tags.filter(({ commit }) => commit.sha === sha).map(({ name }) => name),
+  );
   const matches = releases.filter((item) => item.tag_name === tag);
   if (matches.length > 1)
     throw new Error(
@@ -59,13 +65,13 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const [, , ref, metadata, ...files] = process.argv;
+  const [, , tags, metadata, ...files] = process.argv;
   const { VERSION, RELEASE_SHA, PRERELEASE } = process.env;
   console.log(
     publicationState({
       tag: "v" + VERSION,
       sha: RELEASE_SHA,
-      ref,
+      tags: JSON.parse(readFileSync(tags, "utf8")).flat(),
       prerelease: PRERELEASE === "true",
       releases: JSON.parse(readFileSync(metadata, "utf8")).flat(),
       files,
