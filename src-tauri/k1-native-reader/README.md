@@ -73,8 +73,7 @@ separate confirmed GUID for battery. It discards data whose matched writer
 cannot be bound to that participant. DDS GUIDs are not authentication and may
 change when a participant restarts.
 
-The app must first establish a verified mapping from its selected robot to
-publisher identities. That mapping is not implemented here. Do not select the
+The desktop app consumes externally verified pins from the [local profile file](../../docs/k1-workspace.md#выбор-робота). It does not infer a mapping from discovery. To stage the helper and run the two-writer check on the current release platform, use `node scripts/stage-k1-reader.mjs` from the repository root. Do not select the
 first visible writer, reuse the LowState GUID as proof of the battery emitter,
 or treat loopback as a stock-firmware or physical-network pass.
 
