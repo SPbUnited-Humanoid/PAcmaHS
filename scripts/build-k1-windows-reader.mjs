@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFile,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -70,6 +71,10 @@ async function main(args) {
     const ddsBuild = join(work, "dds-build");
     const ddsInstall = join(work, "dds-install");
     const readerBuild = join(work, "reader-build");
+    // Hosted Windows checkouts can be on D: with TEMP on C:. Keep the
+    // IDL input and idlc working/output directories on the same volume.
+    const localReaderSource = join(work, "reader-source");
+    await cp(readerSource, localReaderSource, { recursive: true });
     const response = await fetch(
       `https://codeload.github.com/eclipse-cyclonedds/cyclonedds/tar.gz/${revision}`,
       {
@@ -122,7 +127,7 @@ async function main(args) {
 
     cmake(
       "-S",
-      readerSource,
+      localReaderSource,
       "-B",
       readerBuild,
       ...generator,
