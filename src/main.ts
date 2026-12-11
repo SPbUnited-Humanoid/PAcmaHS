@@ -2,10 +2,21 @@ import "./workspace.css";
 import { startAppUpdates } from "./app-update";
 import { dualSenseIndicator, watchDualSense } from "./dualsense";
 import { exportLayout } from "./layout-export";
-import { bindJoystick, finishJoystickGestures } from "./joystick";
+import {
+  bindJoystick,
+  finishJoystickGestures,
+  formatHeadFeedback,
+} from "./joystick";
 import { bindMotors } from "./motors/panel";
 import { createLayoutMenu } from "./layout-menu";
-import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
+import {
+  availableK1Profiles,
+  connectK1Profile,
+  currentK1Snapshot,
+  switchFixture,
+  valueOf,
+  type K1Snapshot,
+} from "./k1-client";
 import {
   compactLayout,
   compactRatios,
@@ -58,7 +69,7 @@ document.body.innerHTML = `
         </header>
         <div class="canvas" id="canvas"><div id="dock"></div></div>
       </section>
-      <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Штатный K1 без изменений кода на роботе. Рабочий транспорт ещё не подключён к интерфейсу. Эта сборка не подключается к устройству и не отправляет команды.</p><button id="preview">Открыть панели в демо-режиме</button></div></section>
+      <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Только чтение телеметрии. Приложение не отправляет команды на робота.</p><p id="k1-profile-message" role="status"></p><form id="k1-profile-form" hidden><label>Робот <select id="k1-profile" required></select></label> <button type="submit" class="primary">Подключиться</button></form><button id="k1-stop" type="button" hidden>Отключиться</button> <button id="preview">Открыть панели в демо-режиме</button></div></section>
     </main>
   </div>
   <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span>${dualSenseIndicator}</footer>
@@ -82,6 +93,13 @@ let workspace: Workspace = {
 let selection = "";
 let demo = false;
 let snapshot: K1Snapshot | null = null;
+let liveLabel: string | null = null;
+let liveEpoch = 0;
+let liveTimer: number | undefined;
+const motorsView = new WeakMap<
+  HTMLElement,
+  (snapshot: K1Snapshot | null) => void
+>();
 let statusTab: StatusTab = "Joints";
 let compactSource: Layout | null = null;
 let compactTree: Layout | null = null;
@@ -287,8 +305,154 @@ function syncControls(forceMenu = false): void {
   for (const id of missing) adder.add(new Option(panels[id].title, id));
 }
 
+const profile = element<HTMLSelectElement>("k1-profile");
+const profileForm = element<HTMLFormElement>("k1-profile-form");
+const disconnect = element<HTMLButtonElement>("k1-stop");
+
+async function loadK1Profiles(): Promise<void> {
+  if (liveLabel) return;
+  const hint = element("k1-profile-message");
+  const previously = profile.value;
+  try {
+    const list = await availableK1Profiles();
+    profile.replaceChildren(
+      ...(list?.profiles ?? []).map(({ id, label }) => new Option(label, id)),
+    );
+    if (Array.from(profile.options).some((o) => o.value === previously))
+      profile.value = previously;
+    profileForm.hidden = !list?.readerAvailable || !list.profiles.length;
+    hint.textContent = !list
+      ? "Подключение доступно только в настольном приложении."
+      : !list.readerAvailable
+        ? "В этой сборке нет подписчика K1."
+        : !list.profiles.length
+          ? "Нет локальных профилей с подтверждённым источником K1."
+          : "Выбери K1 из локальных профилей. Автоподключения нет.";
+  } catch (error) {
+    profileForm.hidden = true;
+    hint.textContent =
+      typeof error === "string" ? error : "Не удалось прочитать профили K1.";
+  }
+}
+
+function cancelLivePoll(): void {
+  liveEpoch++;
+  clearTimeout(liveTimer);
+  liveLabel = null;
+  disconnect.hidden = true;
+}
+
+function applyLive(next: K1Snapshot | null): void {
+  snapshot = next;
+  const joints = panelElements.get("joints")?.querySelector("tbody");
+  if (joints && statusTab === "Joints") {
+    const updated = document.createElement("template");
+    updated.innerHTML = panelContent("joints", false, statusTab, next);
+    const rows = updated.content.querySelector("tbody");
+    if (rows && joints.innerHTML !== rows.innerHTML)
+      joints.replaceChildren(...rows.childNodes);
+  }
+  const motors = panelElements.get("motors");
+  if (motors) motorsView.get(motors)?.(next);
+  const head = panelElements
+    .get("head")
+    ?.querySelector<HTMLElement>("[data-head-feedback]");
+  const feedback = valueOf(next?.head.feedback);
+  if (head) {
+    head.hidden = !feedback;
+    head.textContent = feedback ? formatHeadFeedback(feedback) : "";
+  }
+}
+
+function showLiveStatus(next: K1Snapshot): void {
+  const status = next.connection.status;
+  const charge = valueOf(next.battery)?.percent;
+  const reasons: Record<string, string> = {
+    target_identity_unverified: "Источник K1 не подтверждён",
+    sdk_reader_not_configured: "В сборке нет подписчика K1",
+    sdk_reader_start_failed: "Не удалось запустить подписчик K1",
+    sdk_reader_exited: "Подписчик K1 завершился",
+    sdk_reader_output_invalid: "Подписчик вернул неверные данные",
+    low_state_timeout: "Выбранный K1 не прислал данные",
+    low_state_stale: "Данные выбранного K1 перестали поступать",
+  };
+  const msg =
+    status === "connected"
+      ? (liveLabel ?? "Booster K1") +
+        " · только чтение" +
+        (charge === undefined ? "" : ` · заряд ${charge}%`)
+      : status === "connecting"
+        ? "Ожидаем данные выбранного K1…"
+        : (next.connection.reason && reasons[next.connection.reason]) ||
+          "Нет подключения";
+  element("state").textContent = msg;
+  element("k1-profile-message").textContent = msg;
+}
+
+async function pollLive(epoch: number): Promise<void> {
+  if (epoch !== liveEpoch) return;
+  try {
+    const next = await currentK1Snapshot();
+    if (epoch !== liveEpoch) return;
+    applyLive(next);
+    showLiveStatus(next);
+    if (["connecting", "connected"].includes(next.connection.status)) {
+      liveTimer = window.setTimeout(() => void pollLive(epoch), 500);
+    } else cancelLivePoll();
+  } catch {
+    if (epoch !== liveEpoch) return;
+    applyLive(null);
+    element("state").textContent = "Нет свежих данных K1";
+    // Keep an explicit Disconnect available to stop a possibly live backend.
+    notice("Не удалось получить состояние K1. Отключись перед новой попыткой.");
+  }
+}
+
+profileForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (demoButton.disabled || !profile.value) return;
+  const id = profile.value;
+  const label = profile.selectedOptions[0].text;
+  cancelLivePoll();
+  demoButton.disabled = true;
+  try {
+    const next = await connectK1Profile(id);
+    const wasDemo = demo;
+    demo = false;
+    demoButton.setAttribute("aria-pressed", "false");
+    liveLabel = label;
+    if (wasDemo) {
+      panelElements.clear();
+      snapshot = next;
+      draw();
+    } else {
+      applyLive(next);
+    }
+    showLiveStatus(next);
+    if (["connecting", "connected"].includes(next.connection.status)) {
+      disconnect.hidden = false;
+      switchPage("dashboard");
+      liveTimer = window.setTimeout(() => void pollLive(liveEpoch), 500);
+    } else cancelLivePoll();
+  } catch (error) {
+    applyLive(null);
+    element("state").textContent = "Нет свежих данных K1";
+    disconnect.hidden = false;
+    notice(typeof error === "string" ? error : "Не удалось подключиться к K1.");
+  } finally {
+    demoButton.disabled = false;
+  }
+});
+
+disconnect.addEventListener("click", async () => {
+  await setDemo(false);
+  if (!liveLabel)
+    element("k1-profile-message").textContent = "Нет подключения.";
+});
+
 function switchPage(page: string): void {
   cancelDockDrag?.();
+  if (page === "connection") void loadK1Profiles();
   for (const id of ["dashboard", "connection"])
     element(id).hidden = id !== page;
   for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -305,7 +469,9 @@ async function setDemo(on: boolean): Promise<void> {
   if (demoButton.disabled) return;
   demoButton.disabled = true;
   try {
-    snapshot = await switchFixture(on);
+    const next = await switchFixture(on);
+    cancelLivePoll();
+    snapshot = on ? next : null;
     demo = on;
     panelElements.clear(); // A source change invalidates every data-bearing panel.
     demoButton.setAttribute("aria-pressed", String(on));
@@ -407,7 +573,10 @@ function renderPanel(id: Panel): HTMLElement {
     panelContent(id, demo, statusTab, snapshot) +
     "</div>";
   if (id === "motors")
-    bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot);
+    motorsView.set(
+      card,
+      bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot),
+    );
   bindJoystick(card);
   const handle = card.querySelector("header")!;
   handle.title = "Перетащить панель к краю другой панели";

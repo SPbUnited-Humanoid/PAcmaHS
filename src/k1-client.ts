@@ -18,7 +18,7 @@ export type JointReading = {
 };
 
 export type K1Snapshot = {
-  connection: { status: string };
+  connection: { status: string; reason?: string | null };
   joints: Readout<JointReading[]>;
   temperatures: Readout<{ index: number; celsius: number }[]>;
   battery: Readout<{ percent: number; voltageV: number; currentA: number }>;
@@ -43,3 +43,15 @@ export async function switchFixture(
     throw new Error("K1 demo fixture unavailable");
   return snapshot;
 }
+
+export type K1Profiles = {
+  profiles: { id: string; label: string }[];
+  readerAvailable: boolean;
+};
+
+export const availableK1Profiles = (): Promise<K1Profiles | null> =>
+  isTauri() ? invoke("k1_list_profiles") : Promise.resolve(null);
+export const connectK1Profile = (robotId: string): Promise<K1Snapshot> =>
+  invoke("k1_connect_pinned", { robotId });
+export const currentK1Snapshot = (): Promise<K1Snapshot> =>
+  invoke("k1_get_snapshot");

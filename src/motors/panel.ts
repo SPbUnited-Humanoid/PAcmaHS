@@ -107,7 +107,7 @@ export function bindMotors(
   root: HTMLElement,
   demo: boolean,
   snapshot: K1Snapshot | null,
-): void {
+): (snapshot: K1Snapshot | null) => void {
   let pref = decodeSettings(null);
   try {
     const saved = JSON.parse(localStorage.getItem(prefKey) ?? "null");
@@ -125,7 +125,7 @@ export function bindMotors(
   }
   let selected = 0;
   const source = snapshot ?? (demo ? browserDemo() : null);
-  const values = zones.map((_, i) => motorValues(i, demo, source));
+  let values = zones.map((_, i) => motorValues(i, demo, source));
   const numeric = (n: number, k: Metric) => formatValue(k, values[n][k]);
   root.innerHTML = `<div class="mi-alarms" hidden aria-label="Температурные предупреждения и ошибки"></div>
   <div class="mi-scroll">
@@ -307,4 +307,29 @@ export function bindMotors(
     }
   });
   render();
+  return (snapshot) => {
+    const next = zones.map((_, i) => motorValues(i, demo, snapshot));
+    if (JSON.stringify(next) === JSON.stringify(values)) return;
+    const focus = document.activeElement;
+    const variant =
+      focus instanceof Element && root.contains(focus)
+        ? [
+            ".mi-call",
+            ".mi-minitag",
+            ".mi-rowbtn",
+            ".mi-mini .mi-model-parts path",
+            "[data-alert]",
+          ].find((selector) => focus.matches(selector))
+        : undefined;
+    const driveId = variant && focus?.getAttribute("data-mi-id");
+    values = next;
+    render();
+    if (variant && driveId !== null && driveId !== undefined) {
+      root
+        .querySelector<HTMLElement | SVGElement>(
+          `${variant}[data-mi-id="${driveId}"]`,
+        )
+        ?.focus({ preventScroll: true });
+    }
+  };
 }
