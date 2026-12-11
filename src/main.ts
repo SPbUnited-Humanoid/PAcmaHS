@@ -50,10 +50,10 @@ document.body.innerHTML = `
           <button data-web-layout-menu id="save">Сохранить как…</button>
           <button data-web-layout-menu id="update" hidden>Обновить</button>
           <button data-web-layout-menu id="delete" hidden>Удалить раскладку</button>
-          <select id="add" aria-label="Добавить панель"></select>
+          <select data-web-layout-menu id="add" aria-label="Добавить панель"></select>
           <span class="space"></span>
-          <button id="demo" aria-pressed="false">Демо</button>
-          <details class="backup"><summary>Резервная копия</summary><div><button id="export">Экспорт JSON</button><button id="import">Импорт JSON</button><select id="raw-copies" aria-label="Исходный файл раскладок" hidden></select><button id="export-raw" hidden>Скачать исходник</button></div></details>
+          <button data-web-layout-menu id="demo" aria-pressed="false">Демо</button>
+          <details class="backup" id="backup"><summary>Резервная копия</summary><div><button data-web-layout-menu id="export">Экспорт JSON</button><button data-web-layout-menu id="import">Импорт JSON</button><select id="raw-copies" aria-label="Исходный файл раскладок" hidden></select><button id="export-raw" hidden>Скачать исходник</button></div></details>
           <input type="file" id="file" accept=".json,application/json" hidden />
         </header>
         <div class="canvas" id="canvas"><div id="dock"></div></div>
@@ -63,6 +63,7 @@ document.body.innerHTML = `
   </div>
   <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span>${dualSenseIndicator}</footer>
   <dialog id="confirm-dialog" aria-labelledby="confirm-label"><form method="dialog"><p id="confirm-label"></p><div><button value="cancel" autofocus>Отмена</button><button value="accept" class="primary">Подтвердить</button></div></form></dialog>
+  <dialog id="import-dialog" aria-labelledby="import-title"><form method="dialog"><h2 id="import-title">Импорт раскладок</h2><p>Выбери ранее сохранённый JSON.</p><div><button value="cancel">Отмена</button><button type="button" class="primary" id="choose-import">Выбрать файл…</button></div></form></dialog>
   <dialog id="save-dialog"><form><h2>Сохранить раскладку</h2><label>Название<input id="name" maxlength="60" required autocomplete="off"></label><p id="save-error" role="status"></p><div><button type="button" id="cancel">Отмена</button><button class="primary">Сохранить</button></div></form></dialog>
 `;
 
@@ -104,6 +105,7 @@ function syncRecovery(): void {
   }
   copies.replaceChildren(...ids.map((id) => new Option(recoveryLabel(id), id)));
   copies.hidden = element("export-raw").hidden = !ids.length;
+  element("backup").toggleAttribute("data-has-recovery", ids.length > 0);
 }
 try {
   workspace = loadWorkspace() ?? workspace;
@@ -188,15 +190,43 @@ function restoreSelection(): void {
   selection = pos < 0 ? "" : "s:" + pos;
 }
 const nativeLayouts = createLayoutMenu((action) => {
-  if (confirmationPending || document.querySelector("dialog[open]")) return;
-  if (action === "save" || action === "update" || action === "delete") {
+  if (action === "link-error") {
+    notice("Не удалось открыть ссылку GitHub.");
+    return;
+  }
+  if (confirmationPending || document.querySelector("dialog[open]")) {
+    syncControls(true);
+    return;
+  }
+  if (action === "connection") {
+    switchPage("connection");
+  } else if (action === "demo") {
+    switchPage("dashboard");
+    void setDemo(!demo).finally(() => syncControls(true));
+  } else if (action.startsWith("add:")) {
+    const id = action.slice(4);
+    if (!isPanel(id)) return;
+    switchPage("dashboard");
+    addPanel(id);
+  } else if (action === "import") {
+    switchPage("dashboard");
+    element<HTMLDialogElement>("import-dialog").showModal();
+  } else if (
+    action === "export" ||
+    action === "save" ||
+    action === "update" ||
+    action === "delete"
+  ) {
+    if (action !== "export") switchPage("dashboard");
     element(action).click();
   } else if (action === "select:current") {
     switchPage("dashboard");
     selectLayout("");
+    syncControls(true);
   } else if (/^select:p:\d+$/.test(action)) {
     switchPage("dashboard");
     selectLayout(action.slice(7));
+    syncControls(true);
   } else if (action.startsWith("select:s:")) {
     const index = workspace.saved.findIndex(
       (entry) => entry.name === action.slice(9),
@@ -204,37 +234,47 @@ const nativeLayouts = createLayoutMenu((action) => {
     if (index >= 0) {
       switchPage("dashboard");
       selectLayout("s:" + index);
+      syncControls(true);
     }
   }
 });
 
-function syncControls(): void {
+function syncControls(forceMenu = false): void {
   picker.replaceChildren(
     new Option("Текущая", ""),
     ...presets.map((p, i) => new Option(p.label, "p:" + i)),
     ...workspace.saved.map((p, i) => new Option(p.name, "s:" + i)),
   );
   picker.value = selection;
-  nativeLayouts.sync({
-    entries: [
-      {
-        choice: "select:current",
-        label: "Текущая",
-        selected: selection === "",
-      },
-      ...presets.map((preset, i) => ({
-        choice: "select:p:" + i,
-        label: preset.label,
-        selected: selection === "p:" + i,
+  nativeLayouts.sync(
+    {
+      entries: [
+        {
+          choice: "select:current",
+          label: "Текущая",
+          selected: selection === "",
+        },
+        ...presets.map((preset, i) => ({
+          choice: "select:p:" + i,
+          label: preset.label,
+          selected: selection === "p:" + i,
+        })),
+        ...workspace.saved.map((entry, i) => ({
+          choice: "select:s:" + entry.name,
+          label: entry.name,
+          selected: selection === "s:" + i,
+        })),
+      ],
+      hasSavedSelection: selection.startsWith("s:"),
+      panels: (Object.keys(panels) as Panel[]).map((id) => ({
+        id,
+        label: panels[id].title,
+        opened: contains(workspace.active, id),
       })),
-      ...workspace.saved.map((entry, i) => ({
-        choice: "select:s:" + entry.name,
-        label: entry.name,
-        selected: selection === "s:" + i,
-      })),
-    ],
-    hasSavedSelection: selection.startsWith("s:"),
-  });
+      demo,
+    },
+    forceMenu,
+  );
   for (const id of ["update", "delete"])
     element(id).hidden = !selection.startsWith("s:");
   const missing = (Object.keys(panels) as Panel[]).filter(
@@ -634,15 +674,18 @@ function selectLayout(value: string): void {
   }
 }
 picker.addEventListener("change", () => selectLayout(picker.value));
-adder.addEventListener("change", () => {
-  if (!isPanel(adder.value) || contains(workspace.active, adder.value)) return;
-  const next = panel(adder.value);
+function addPanel(id: Panel): void {
+  if (contains(workspace.active, id)) return;
+  const next = panel(id);
   delete workspace.compact;
   workspace.active = workspace.active
     ? split("column", 0.7, workspace.active, next)
     : next;
   draw();
   persist("Панель добавлена");
+}
+adder.addEventListener("change", () => {
+  if (isPanel(adder.value)) addPanel(adder.value);
 });
 
 const dialog = element<HTMLDialogElement>("save-dialog");
@@ -712,6 +755,10 @@ element("export").addEventListener("click", () =>
 );
 const input = element<HTMLInputElement>("file");
 element("import").addEventListener("click", () => input.click());
+element("choose-import").addEventListener("click", () => {
+  element<HTMLDialogElement>("import-dialog").close();
+  input.click();
+});
 input.addEventListener("change", async () => {
   const entry = input.files?.[0];
   input.value = "";

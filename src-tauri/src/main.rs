@@ -63,7 +63,6 @@ fn main() {
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
             layout_menu::install(app)?;
-            app_update::install_menu(app)?;
             app.state::<DualSense>().start();
             Ok(())
         })

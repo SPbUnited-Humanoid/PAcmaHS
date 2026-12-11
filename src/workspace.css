@@ -167,6 +167,9 @@ main {
   gap: 6px;
   color: var(--muted);
 }
+[data-native-layouts]
+  .toolbar:not(:has(#backup[data-has-recovery], #repair-storage:not([hidden]))),
+[data-native-layouts] #backup:not([data-has-recovery]),
 [data-native-layouts] [data-web-layout-menu] {
   display: none;
 }

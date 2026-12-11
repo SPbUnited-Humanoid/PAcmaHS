@@ -8,7 +8,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const RELEASES: &str = "https://github.com/SPbUnited-Humanoid/PAcmaHS/releases";
-const CHECK_MENU: &str = "check-app-update";
+pub const CHECK_MENU: &str = "check-app-update";
 const UPDATES_NOT_CONFIGURED: &str = "Эта сборка не настроена для автоматических обновлений.";
 
 #[derive(Default)]
@@ -37,21 +37,6 @@ struct Progress {
     received: u64,
     total: Option<u64>,
     bytes_per_second: Option<u64>,
-}
-
-pub fn install_menu(app: &mut tauri::App) -> tauri::Result<()> {
-    use tauri::menu::{MenuItem, Submenu};
-    let menu = app.menu().expect("application menu installed");
-    let help = Submenu::new(app, "Обновления", true)?;
-    help.append(&MenuItem::with_id(
-        app,
-        CHECK_MENU,
-        "Проверить обновления…",
-        true,
-        None::<&str>,
-    )?)?;
-    menu.append(&help)?;
-    Ok(())
 }
 
 pub fn dispatch(app: &AppHandle, id: &str) {
