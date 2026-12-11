@@ -1,8 +1,10 @@
 import "./workspace.css";
-import { bindJoystick } from "./joystick";
+import { exportLayout } from "./layout-export";
+import { bindJoystick, finishJoystickGestures } from "./joystick";
 import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
 import {
   compactLayout,
+  compactRatios,
   contains,
   dock,
   gap,
@@ -21,6 +23,10 @@ import {
 } from "./layout";
 import {
   loadWorkspace,
+  recoveryCopies,
+  recoveryLabel,
+  rawCopy,
+  replaceUnreadable,
   parseWorkspace,
   saveWorkspace,
   serialize,
@@ -37,13 +43,14 @@ document.body.innerHTML = `
       <section id="dashboard">
         <header class="toolbar">
           <label>Раскладка <select id="layouts" aria-label="Выбрать раскладку"></select></label>
+          <button id="repair-storage" hidden>Восстановить сохранение…</button>
           <button id="save">Сохранить как…</button>
           <button id="update" hidden>Обновить</button>
           <button id="delete" hidden>Удалить раскладку</button>
           <select id="add" aria-label="Добавить панель"></select>
           <span class="space"></span>
           <button id="demo" aria-pressed="false">Демо</button>
-          <details class="backup"><summary>Резервная копия</summary><div><button id="export">Экспорт JSON</button><button id="import">Импорт JSON</button></div></details>
+          <details class="backup"><summary>Резервная копия</summary><div><button id="export">Экспорт JSON</button><button id="import">Импорт JSON</button><select id="raw-copies" aria-label="Исходный файл раскладок" hidden></select><button id="export-raw" hidden>Скачать исходник</button></div></details>
           <input type="file" id="file" accept=".json,application/json" hidden />
         </header>
         <div class="canvas" id="canvas"><div id="dock"></div></div>
@@ -52,6 +59,7 @@ document.body.innerHTML = `
     </main>
   </div>
   <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span></footer>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-label"><form method="dialog"><p id="confirm-label"></p><div><button value="cancel" autofocus>Отмена</button><button value="accept" class="primary">Подтвердить</button></div></form></dialog>
   <dialog id="save-dialog"><form><h2>Сохранить раскладку</h2><label>Название<input id="name" maxlength="60" required autocomplete="off"></label><p id="save-error" role="status"></p><div><button type="button" id="cancel">Отмена</button><button class="primary">Сохранить</button></div></form></dialog>
 `;
 
@@ -80,13 +88,67 @@ const shouldCompact = () =>
 const notice = (message: string) => {
   element("notice").textContent = message;
 };
+let storageBlocked = false;
+function syncRecovery(): void {
+  element("repair-storage").hidden = !storageBlocked;
+  const copies = element<HTMLSelectElement>("raw-copies");
+  const ids = storageBlocked ? ["current"] : [];
+  try {
+    ids.push(...recoveryCopies());
+  } catch {
+    /* Browser storage itself may be disabled. */
+  }
+  copies.replaceChildren(...ids.map((id) => new Option(recoveryLabel(id), id)));
+  copies.hidden = element("export-raw").hidden = !ids.length;
+}
 try {
   workspace = loadWorkspace() ?? workspace;
+  restoreSelection();
 } catch {
-  notice("Не удалось прочитать сохранённые раскладки. Открыта стандартная.");
+  storageBlocked = true;
+  notice(
+    "Исходные раскладки сохранены без изменений. Автосохранение отключено.",
+  );
 }
+syncRecovery();
+element("repair-storage").addEventListener("click", async () => {
+  if (
+    !storageBlocked ||
+    !(await confirmChange(
+      "Сохранить текущую сетку вместо нечитаемых данных? Исходный файл останется в резервных копиях.",
+    ))
+  )
+    return;
+  try {
+    replaceUnreadable(workspace);
+    storageBlocked = false;
+    syncRecovery();
+    notice(
+      "Сохранение восстановлено. Исходный файл доступен в резервных копиях.",
+    );
+  } catch {
+    notice(
+      "Исходник не заменён. Скачай его из резервных копий и проверь свободное место.",
+    );
+  }
+});
+element("export-raw").addEventListener("click", () => {
+  try {
+    const raw = rawCopy(element<HTMLSelectElement>("raw-copies").value);
+    if (raw === null) throw new Error();
+    void writeExport(raw, true);
+  } catch {
+    notice("Не удалось прочитать исходный файл.");
+  }
+});
 
 function persist(message?: string): void {
+  if (storageBlocked) {
+    notice(
+      "Изменения только в этом окне: исходные данные защищены. Выбери «Восстановить сохранение…».",
+    );
+    return;
+  }
   try {
     saveWorkspace(workspace);
     if (message) notice(message);
@@ -95,6 +157,27 @@ function persist(message?: string): void {
   }
 }
 
+function confirmChange(message: string): Promise<boolean> {
+  const confirmDialog = element<HTMLDialogElement>("confirm-dialog");
+  if (confirmDialog.open) return Promise.resolve(false);
+  element("confirm-label").textContent = message;
+  confirmDialog.returnValue = "cancel";
+  return new Promise((resolve) => {
+    confirmDialog.addEventListener(
+      "close",
+      () => resolve(confirmDialog.returnValue === "accept"),
+      { once: true },
+    );
+    confirmDialog.showModal();
+  });
+}
+
+function restoreSelection(): void {
+  const pos = workspace.saved.findIndex(
+    (entry) => entry.name === workspace.selectedName,
+  );
+  selection = pos < 0 ? "" : "s:" + pos;
+}
 function syncControls(): void {
   picker.replaceChildren(
     new Option("Текущая", ""),
@@ -133,6 +216,7 @@ async function setDemo(on: boolean): Promise<void> {
   try {
     snapshot = await switchFixture(on);
     demo = on;
+    panelElements.clear(); // A source change invalidates every data-bearing panel.
     demoButton.setAttribute("aria-pressed", String(on));
     const charge = valueOf(snapshot?.battery)?.percent;
     element("state").textContent = on
@@ -171,7 +255,12 @@ function clearDrop(): void {
     delete card.dataset.dock;
 }
 
+const panelElements = new Map<Panel, HTMLElement>();
+let cancelDockDrag: (() => void) | undefined;
+
 function renderPanel(id: Panel): HTMLElement {
+  const existing = panelElements.get(id);
+  if (existing) return existing;
   const card = document.createElement("article");
   card.className = "panel";
   card.dataset.panel = id;
@@ -195,6 +284,7 @@ function renderPanel(id: Panel): HTMLElement {
     )
       return;
 
+    cancelDockDrag?.();
     const pointer = start.pointerId;
     let dragging = false;
     const targetAt = (event: PointerEvent) => {
@@ -205,7 +295,16 @@ function renderPanel(id: Panel): HTMLElement {
         ? target
         : null;
     };
+    const keydown = (key: KeyboardEvent) => {
+      if (key.key === "Escape") {
+        key.preventDefault();
+        cleanup();
+      }
+    };
     const cleanup = () => {
+      if (cancelDockDrag === cleanup) cancelDockDrag = undefined;
+      document.removeEventListener("keydown", keydown, true);
+      window.removeEventListener("blur", cleanup);
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", finish);
       handle.removeEventListener("pointercancel", cancel);
@@ -241,6 +340,7 @@ function renderPanel(id: Panel): HTMLElement {
       const targetId = target?.dataset.panel;
       cleanup();
       if (!target || !isPanel(targetId) || !workspace.active) return;
+      delete workspace.compact;
       workspace.active = dock(
         workspace.active,
         id,
@@ -251,6 +351,9 @@ function renderPanel(id: Panel): HTMLElement {
       persist("Панель перемещена");
     };
     handle.setPointerCapture(pointer);
+    cancelDockDrag = cleanup;
+    document.addEventListener("keydown", keydown, true);
+    window.addEventListener("blur", cleanup);
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", finish);
     handle.addEventListener("pointercancel", cancel);
@@ -258,6 +361,7 @@ function renderPanel(id: Panel): HTMLElement {
   });
   card.querySelector("button.close")!.addEventListener("click", () => {
     if (!workspace.active) return;
+    delete workspace.compact;
     workspace.active = remove(workspace.active, id);
     draw();
     persist("Панель закрыта");
@@ -266,13 +370,17 @@ function renderPanel(id: Panel): HTMLElement {
     "[data-status]",
   )) {
     button.addEventListener("click", () => {
-      statusTab = button.dataset.status as StatusTab;
-      draw();
+      const next = button.dataset.status as StatusTab;
+      if (next === statusTab) return;
+      statusTab = next;
+      panelElements.delete("joints");
+      card.replaceWith(renderPanel("joints"));
       canvas
         .querySelector<HTMLButtonElement>('[data-status="' + statusTab + '"]')
         ?.focus();
     });
   }
+  panelElements.set(id, card);
   return card;
 }
 
@@ -314,6 +422,8 @@ function renderSplit(node: Split): HTMLElement {
   const change = (available: number, requested: number) => {
     if (available <= aMin + bMin) return;
     node.ratio = resizePosition(node, available, requested) / available;
+    if (canvas.dataset.compact === "true" && compactTree)
+      workspace.compact = compactRatios(compactTree);
     grid();
   };
   gutter.addEventListener("pointerdown", (event) => {
@@ -354,12 +464,15 @@ function render(node: Layout): HTMLElement {
   return node.kind === "panel" ? renderPanel(node.id) : renderSplit(node);
 }
 function draw(): void {
+  cancelDockDrag?.();
+  finishJoystickGestures(canvas);
   delete canvas.dataset.dragging;
   syncControls();
   const compact = shouldCompact();
   canvas.dataset.compact = String(compact);
   canvas.classList.toggle("empty", !workspace.active);
   if (!workspace.active) {
+    panelElements.clear();
     canvas.style.minWidth = "";
     canvas.style.minHeight = "";
     canvas.textContent =
@@ -368,23 +481,51 @@ function draw(): void {
   }
   if (compact && compactSource !== workspace.active) {
     compactSource = workspace.active;
-    compactTree = compactLayout(workspace.active);
+    compactTree = compactLayout(workspace.active, workspace.compact);
   }
   const visible = compact && compactTree ? compactTree : workspace.active;
   const [width, height] = minimum(visible);
   canvas.style.minWidth = width + "px";
   canvas.style.minHeight = height + (compact ? 180 : 0) + "px";
+  const focused = document.activeElement;
+  // Reparent only the panel shells. Preserve transient DOM state across the
+  // detach/attach step (WebKit may reset both focus and inner scroll offsets).
+  const scrollers = [
+    ...canvas.querySelectorAll<HTMLElement>(".table-scroll"),
+  ].map((el) => [el, el.scrollTop, el.scrollLeft] as const);
   canvas.replaceChildren(render(visible));
+  for (const [id, card] of panelElements)
+    if (!canvas.contains(card)) panelElements.delete(id);
+  for (const [el, top, left] of scrollers)
+    if (el.isConnected) el.scrollTo(left, top);
+  if (
+    focused instanceof HTMLElement &&
+    canvas.contains(focused) &&
+    focused !== document.activeElement
+  )
+    focused.focus({ preventScroll: true });
 }
 
 picker.addEventListener("change", () => {
   const [kind, index] = picker.value.split(":");
-  if (!kind) return;
+  if (!kind) {
+    selection = "";
+    delete workspace.selectedName;
+    syncControls();
+    persist();
+    return;
+  }
   const source =
     kind === "p" ? presets[Number(index)] : workspace.saved[Number(index)];
   if (source) {
     selection = picker.value;
+    workspace.selectedName =
+      kind === "s" ? workspace.saved[Number(index)].name : undefined;
     workspace.active = structuredClone(source.tree);
+    workspace.compact =
+      kind === "s"
+        ? workspace.saved[Number(index)]?.compact?.slice()
+        : undefined;
     draw();
     persist("Раскладка открыта");
   }
@@ -392,6 +533,7 @@ picker.addEventListener("change", () => {
 adder.addEventListener("change", () => {
   if (!isPanel(adder.value) || contains(workspace.active, adder.value)) return;
   const next = panel(adder.value);
+  delete workspace.compact;
   workspace.active = workspace.active
     ? split("column", 0.7, workspace.active, next)
     : next;
@@ -423,7 +565,9 @@ dialog.querySelector("form")!.addEventListener("submit", (event) => {
   workspace.saved.push({
     name: label,
     tree: structuredClone(workspace.active),
+    compact: workspace.compact?.slice(),
   });
+  workspace.selectedName = label;
   selection = "s:" + (workspace.saved.length - 1);
   dialog.close();
   draw();
@@ -433,29 +577,35 @@ element("update").addEventListener("click", () => {
   const saved = workspace.saved[Number(selection.slice(2))];
   if (!selection.startsWith("s:") || !saved) return;
   saved.tree = structuredClone(workspace.active);
+  saved.compact = workspace.compact?.slice();
   persist("Раскладка «" + saved.name + "» обновлена");
 });
-element("delete").addEventListener("click", () => {
+element("delete").addEventListener("click", async () => {
   if (!selection.startsWith("s:")) return;
   if (
-    !confirm("Удалить сохранённую раскладку? Текущая сетка останется открытой.")
+    !(await confirmChange(
+      "Удалить сохранённую раскладку? Текущая сетка останется открытой.",
+    ))
   )
     return;
   workspace.saved.splice(Number(selection.slice(2)), 1);
+  delete workspace.selectedName;
   selection = "";
   draw();
   persist("Раскладка удалена");
 });
-element("export").addEventListener("click", () => {
-  const url = URL.createObjectURL(
-    new Blob([serialize(workspace)], { type: "application/json" }),
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "PAcmaHS-layouts.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
+async function writeExport(contents: string, recovery = false): Promise<void> {
+  try {
+    notice(await exportLayout(contents, recovery));
+  } catch {
+    notice(
+      "Не удалось сохранить файл. Проверь папку загрузок и свободное место.",
+    );
+  }
+}
+element("export").addEventListener("click", () =>
+  writeExport(serialize(workspace)),
+);
 const input = element<HTMLInputElement>("file");
 element("import").addEventListener("click", () => input.click());
 input.addEventListener("change", async () => {
@@ -467,10 +617,19 @@ input.addEventListener("change", async () => {
   }
   try {
     const imported = parseWorkspace(await entry.text());
-    if (!confirm("Заменить текущую сетку и сохранённые раскладки из файла?"))
+    if (
+      !(await confirmChange(
+        "Заменить текущую сетку и сохранённые раскладки из файла?",
+      ))
+    )
       return;
+    if (storageBlocked) {
+      replaceUnreadable(imported);
+      storageBlocked = false;
+      syncRecovery();
+    }
     workspace = imported;
-    selection = "";
+    restoreSelection();
     draw();
     persist("Раскладки импортированы");
   } catch {

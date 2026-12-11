@@ -9,7 +9,9 @@ const definitions = {
     unit: "%",
     high: 100,
     low: 0,
-    series: [[31, 31, 34, 34, 36, 36, 41, 41, 46, 46]],
+    series: [
+      { label: "Заряд", samples: [31, 31, 34, 34, 36, 36, 41, 41, 46, 46] },
+    ],
   },
   temperature: {
     title: "Температура приводов",
@@ -17,10 +19,10 @@ const definitions = {
     high: 55,
     low: 35,
     series: [
-      [66, 64, 42, 43, 24, 21, 21, 36, 42, 48],
-      [78, 71, 66, 50, 36, 36, 30, 42, 45, 50],
-      [92, 82, 82, 66, 66, 55, 55, 52, 48, 47],
-      [104, 100, 91, 91, 82, 72, 81, 69, 78, 75],
+      { label: "Демо 1", samples: [66, 64, 42, 43, 24, 21, 21, 36, 42, 48] },
+      { label: "Демо 2", samples: [78, 71, 66, 50, 36, 36, 30, 42, 45, 50] },
+      { label: "Демо 3", samples: [92, 82, 82, 66, 66, 55, 55, 52, 48, 47] },
+      { label: "Демо 4", samples: [104, 100, 91, 91, 82, 72, 81, 69, 78, 75] },
     ],
   },
 };
@@ -86,12 +88,14 @@ class ChartPlot extends HTMLElement {
       overlay.hidden = false;
       line.style.left = Math.min(x, plotWidth - 1) + "px";
       const values = markers.map(({ dot, label }, i) => {
-        const sample = interpolate(series[i], progress);
+        const sample = interpolate(series[i].samples, progress);
         const y = (sample / height) * plotHeight;
         dot.style.left = x + "px";
         dot.style.top = y + "px";
         label.hidden = false;
-        label.textContent = valueLabel(kind, sample);
+        label.textContent =
+          (kind === "temperature" ? series[i].label + ": " : "") +
+          valueLabel(kind, sample);
         return { label, y };
       });
       const boxes = values
@@ -145,7 +149,7 @@ class ChartPlot extends HTMLElement {
         clear();
         return;
       }
-      const step = 1 / (series[0].length - 1);
+      const step = 1 / (series[0].samples.length - 1);
       switch (event.key) {
         case "ArrowLeft":
           progress = clamp(progress - step, 0, 1);
@@ -195,7 +199,7 @@ export function chart(kind: Kind, demo: boolean): string {
       '<svg viewBox="0 0 270 120" preserveAspectRatio="none" aria-hidden="true">' +
       series
         .map(
-          (samples, i) =>
+          ({ samples }, i) =>
             '<polyline class="series series-' +
             i +
             '" points="' +
@@ -207,11 +211,27 @@ export function chart(kind: Kind, demo: boolean): string {
         .join("") +
       "</svg></k1-chart-plot>"
     : '<div class="plot"><span class="no-series">Нет телеметрии</span></div>';
+  const legend =
+    demo && kind === "temperature"
+      ? '<div class="chart-legend" aria-label="Демонстрационные ряды температур">' +
+        series
+          .map(
+            (s, i) =>
+              '<span class="chart-key chart-ink-' +
+              i +
+              '"><i aria-hidden="true"></i>' +
+              s.label +
+              "</span>",
+          )
+          .join("") +
+        "</div>"
+      : "";
   return (
     '<div class="chart"><div class="chart-axis">' +
     axis +
     "</div>" +
     plot +
-    '<div class="chart-time"><span>−5 мин</span><span>−2 мин</span><span>Сейчас</span></div></div>'
+    '<div class="chart-time"><span>−5 мин</span><span>−2 мин</span><span>Сейчас</span></div></div>' +
+    legend
   );
 }

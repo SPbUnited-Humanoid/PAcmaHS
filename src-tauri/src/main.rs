@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod layout_export;
+
 use pacmahs::k1::{ConnectRequest, K1Core, K1Snapshot};
 use tauri::{Manager, RunEvent, State};
 
@@ -18,13 +20,26 @@ fn k1_disconnect(core: State<'_, K1Core>) -> K1Snapshot {
     core.disconnect()
 }
 
+#[tauri::command(async)]
+fn export_layout_backup(
+    app: tauri::AppHandle,
+    contents: String,
+    recovery: bool,
+) -> Result<String, String> {
+    let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+    layout_export::write_backup(&dir, &contents, recovery)
+        .map(|p| p.display().to_string())
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(K1Core::default())
         .invoke_handler(tauri::generate_handler![
             k1_get_snapshot,
             k1_connect,
-            k1_disconnect
+            k1_disconnect,
+            export_layout_backup
         ])
         .build(tauri::generate_context!())
         .expect("failed to build PAcmaHS")

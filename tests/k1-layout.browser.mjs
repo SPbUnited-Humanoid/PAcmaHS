@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
-import { chromium, webkit } from "playwright";
-import { createServer } from "vite";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { workspaceBrowser } from "./browser-fixture.mjs";
 
 const sizes = [
   { width: 1440, height: 900, wide: true },
@@ -13,26 +13,7 @@ const sizes = [
   { width: 480, height: 520, wide: false },
 ];
 
-let server, browser, url;
-
-before(async () => {
-  server = await createServer({
-    configFile: false,
-    server: { host: "127.0.0.1", port: 0 },
-  });
-  await server.listen();
-  url = "http://127.0.0.1:" + server.httpServer.address().port;
-  const engine = process.env.PACMAHS_BROWSER === "webkit" ? webkit : chromium;
-  browser = await engine.launch({
-    ...(process.env.PACMAHS_CHROMIUM_PATH && engine === chromium
-      ? { executablePath: process.env.PACMAHS_CHROMIUM_PATH }
-      : {}),
-  });
-});
-after(async () => {
-  await browser?.close();
-  await server?.close();
-});
+const fixture = workspaceBrowser();
 
 async function geometry(page) {
   return page.evaluate(() => {
@@ -99,9 +80,9 @@ function assertGeometry(result, size) {
 
 for (const size of sizes) {
   test("Studio preset at " + size.width + "×" + size.height, async () => {
-    const page = await browser.newPage({ viewport: size });
+    const page = await fixture.browser.newPage({ viewport: size });
     try {
-      await page.goto(url);
+      await page.goto(fixture.url);
       await page.waitForFunction(
         () => document.querySelectorAll("article").length === 6,
       );
@@ -118,9 +99,9 @@ for (const size of sizes) {
 }
 
 test("resizing narrow and back restores the original grid", async () => {
-  const page = await browser.newPage({ viewport: sizes[0] });
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     await page.waitForFunction(
       () => document.querySelectorAll("article").length === 6,
     );
@@ -140,10 +121,10 @@ test("resizing narrow and back restores the original grid", async () => {
 });
 
 test("every nested split fills its track during continuous window resizing", async () => {
-  const page = await browser.newPage({ viewport: sizes[0] });
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
   const errors = [];
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     await page.waitForFunction(
       () => document.querySelectorAll("article").length === 6,
     );
@@ -190,9 +171,9 @@ test("every nested split fills its track during continuous window resizing", asy
 });
 
 test("dragging a panel by its header previews and persists the new placement", async () => {
-  const page = await browser.newPage({ viewport: sizes[0] });
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     const battery = page.locator('[data-panel="battery"]');
     const camera = page.locator('[data-panel="camera"]');
     const header = await battery.locator(".panel-header").boundingBox();
@@ -226,9 +207,9 @@ test("dragging a panel by its header previews and persists the new placement", a
 });
 
 test("hovering a status row highlights only that row", async () => {
-  const page = await browser.newPage({ viewport: sizes[0] });
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     const rows = page.locator('[data-panel="joints"] tbody tr');
     const initial = await rows
       .first()
@@ -255,9 +236,9 @@ test("hovering a status row highlights only that row", async () => {
 });
 
 test("releasing a dragged panel outside the dock leaves the layout unchanged", async () => {
-  const page = await browser.newPage({ viewport: sizes[0] });
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     const dock = page.locator("#dock");
     const header = await dock
       .locator('[data-panel="battery"] .panel-header')
@@ -271,6 +252,134 @@ test("releasing a dragged panel outside the dock leaves the layout unchanged", a
     await page.mouse.up();
     assert.equal(await dock.getAttribute("data-dragging"), null);
     assert.deepEqual(await geometry(page), initial);
+  } finally {
+    await page.close();
+  }
+});
+
+test("Escape cancels a docking preview without committing on subsequent release", async () => {
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
+  try {
+    await page.goto(fixture.url);
+    await page.locator("#dock article").first().waitFor();
+    const before = await geometry(page);
+    const head = await page
+      .locator('[data-panel="battery"] .panel-header')
+      .boundingBox();
+    const target = await page.locator('[data-panel="camera"]').boundingBox();
+    await page.mouse.move(head.x + head.width / 2, head.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(
+      target.x + target.width - 6,
+      target.y + target.height / 2,
+      { steps: 10 },
+    );
+    assert.equal(
+      await page.locator("#dock").getAttribute("data-dragging"),
+      "true",
+    );
+    await page.keyboard.press("Escape");
+    assert.equal(
+      await page.locator("#dock").getAttribute("data-dragging"),
+      null,
+    );
+    await page.mouse.up();
+    assert.deepEqual(await geometry(page), before);
+    assert.equal(
+      await page.evaluate(() =>
+        localStorage.getItem("pacmahs.workspace.layouts"),
+      ),
+      null,
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test("unrelated layout and tab changes preserve mounted panels, inner scroll and keyboard focus", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 1250, height: 840 },
+  });
+  try {
+    await page.goto(fixture.url);
+    const list = page.locator('[data-panel="joints"] .table-scroll');
+    const before = await list.evaluate((el) => {
+      el.scrollTop = 75;
+      return el.scrollTop;
+    });
+    assert(before > 0);
+    const ref = await page
+      .locator('[data-controller="motion"] select')
+      .elementHandle();
+    await page.locator('[data-panel="head"] button.close').click();
+    assert.equal(await list.evaluate((el) => el.scrollTop), before);
+    await page.locator('[data-status="Sensors"]').click();
+    assert(await ref.evaluate((el) => el.isConnected));
+    await page.locator('[data-controller="motion"] select').focus();
+    await page.setViewportSize({ width: 580, height: 680 });
+    await page.waitForFunction(
+      () => document.querySelector("#dock").dataset.compact === "true",
+    );
+    assert(await ref.evaluate((el) => el === document.activeElement));
+  } finally {
+    await page.close();
+  }
+});
+
+test("the native minimum supports the full toolbar and a scrollable default dashboard", async () => {
+  const { app } = JSON.parse(
+    readFileSync(
+      new URL("../src-tauri/tauri.conf.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const { minWidth: width, minHeight: height } = app.windows[0];
+  assert.deepEqual({ width, height }, { width: 480, height: 520 });
+  const page = await fixture.browser.newPage({ viewport: { width, height } });
+  try {
+    await page.goto(fixture.url);
+    await page.locator("#dock article").first().waitFor();
+    await page.locator("#save").click();
+    await page
+      .locator("#name")
+      .fill("Длинное имя рабочей раскладки даже в узком окне");
+    await page.locator("#save-dialog .primary").click();
+    const geometry = await page.evaluate(() => {
+      const area = document.querySelector("#canvas"),
+        toolbar = document.querySelector(".toolbar");
+      const visible = [
+        ...toolbar.querySelectorAll("button, select, summary"),
+      ].filter(
+        (el) => el.offsetWidth > 0 && !el.closest("details:not([open]) div"),
+      );
+      return {
+        height: area.clientHeight,
+        overflow: area.scrollWidth - area.clientWidth,
+        scroll: area.scrollHeight > area.clientHeight,
+        buttons: visible.map((el) => {
+          const b = el.getBoundingClientRect();
+          return {
+            id: el.id || el.tagName,
+            left: b.left,
+            right: b.right,
+            top: b.top,
+            bottom: b.bottom,
+            fits:
+              b.left >= 0 &&
+              b.right <= innerWidth + 1 &&
+              b.top >= 0 &&
+              b.bottom < innerHeight,
+          };
+        }),
+      };
+    });
+    assert(geometry.height >= 140);
+    assert(geometry.overflow <= 1);
+    assert(geometry.scroll);
+    assert.deepEqual(
+      geometry.buttons.filter((b) => !b.fits),
+      [],
+    );
   } finally {
     await page.close();
   }

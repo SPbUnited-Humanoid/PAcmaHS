@@ -1,28 +1,8 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
-import { chromium, webkit } from "playwright";
-import { createServer } from "vite";
+import { test } from "node:test";
+import { workspaceBrowser } from "./browser-fixture.mjs";
 
-let server, browser, url;
-
-before(async () => {
-  server = await createServer({
-    configFile: false,
-    server: { host: "127.0.0.1", port: 0 },
-  });
-  await server.listen();
-  url = "http://127.0.0.1:" + server.httpServer.address().port;
-  const engine = process.env.PACMAHS_BROWSER === "webkit" ? webkit : chromium;
-  browser = await engine.launch({
-    ...(process.env.PACMAHS_CHROMIUM_PATH && engine === chromium
-      ? { executablePath: process.env.PACMAHS_CHROMIUM_PATH }
-      : {}),
-  });
-});
-after(async () => {
-  await browser?.close();
-  await server?.close();
-});
+const fixture = workspaceBrowser();
 
 const axis = (root, name) =>
   root.locator(`[data-axis="${name}"]`).textContent();
@@ -44,11 +24,11 @@ async function drag(page, pad) {
 }
 
 test("motion pad tracks the pointer, springs back, and supports a fixed setting", async () => {
-  const page = await browser.newPage({
+  const page = await fixture.browser.newPage({
     viewport: { width: 1100, height: 690 },
   });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     const root = page.locator('[data-controller="motion"]');
     const pad = root.locator('[data-joystick-pad="xy"]');
     const mode = root.locator("select");
@@ -84,9 +64,11 @@ test("motion pad tracks the pointer, springs back, and supports a fixed setting"
 });
 
 test("head pad works in compact layout, with cancellation and keyboard input", async () => {
-  const page = await browser.newPage({ viewport: { width: 690, height: 560 } });
+  const page = await fixture.browser.newPage({
+    viewport: { width: 690, height: 560 },
+  });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     const root = page.locator('[data-controller="head"]');
     const pad = root.locator('[data-joystick-pad="xy"]');
     await pad.evaluate((element) => {
@@ -115,6 +97,51 @@ test("head pad works in compact layout, with cancellation and keyboard input", a
     assert.equal(await axis(root, "PITCH"), "0.10");
     await pad.press("Escape");
     assert.equal(await axis(root, "YAW"), "0.00");
+  } finally {
+    await page.close();
+  }
+});
+
+test("Escape cancels a held fixed joystick without replay on release", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 1250, height: 840 },
+  });
+  try {
+    await page.goto(fixture.url);
+    const root = page.locator('[data-controller="motion"]');
+    await root.locator("select").selectOption("fixed");
+    const pad = root.locator('[data-joystick-pad="xy"]');
+    await drag(page, pad);
+    assert(Number(await axis(root, "X")) > 0.5);
+    await page.keyboard.press("Escape");
+    assert.equal(await axis(root, "X"), "0.00");
+    await page.mouse.up();
+    assert.equal(await axis(root, "X"), "0.00");
+    assert.equal(await axis(root, "Y"), "0.00");
+  } finally {
+    await page.close();
+  }
+});
+
+test("reparenting a captured spring pad centers it and preserves later input", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 1250, height: 840 },
+  });
+  try {
+    await page.goto(fixture.url);
+    const root = page.locator('[data-controller="motion"]');
+    const pad = root.locator('[data-joystick-pad="xy"]');
+    await drag(page, pad);
+    assert(Number(await axis(root, "X")) > 0.5);
+    await page.setViewportSize({ width: 600, height: 620 });
+    await page.waitForFunction(
+      () => document.querySelector("#dock").dataset.compact === "true",
+    );
+    await page.mouse.up();
+    assert.equal(await axis(root, "X"), "0.00");
+    await drag(page, pad);
+    assert(Number(await axis(root, "X")) > 0.5);
+    await page.mouse.up();
   } finally {
     await page.close();
   }
