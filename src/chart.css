@@ -59,3 +59,25 @@ k1-chart-plot:focus-visible {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 0 6px 4px 40px;
+  line-height: 1.15;
+}
+.chart-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+}
+.chart-key i {
+  width: 9px;
+  height: 2px;
+  background: currentColor;
+}
+.chart-ink-0 {
+  color: #8abf88;
+}
