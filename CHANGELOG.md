@@ -9,12 +9,15 @@
 - PAcmaHS checks for stable releases and offers an in-app update. The download card shows the transferred volume and speed.
 - The release workflow can package signed updates for Windows x64, Ubuntu x64, and macOS arm64 once signing is configured.
 
+- Added preview installers: an Inno Setup wizard for Windows and a drag-to-Applications DMG for Apple Silicon. They include the K1 telemetry helper. The Windows preview downloads WebView2 only if it is missing, and CI checks layout preservation when migrating from NSIS. Official installers and in-app updates are unchanged.
+
 ### Русский
 
 **Ограничения по платформам:** Для обновления из приложения нужны подписанные пакеты. Полный переход между версиями и системные уведомления ещё не проверены на всех трёх платформах. Для системного пакета Ubuntu может потребоваться подтверждение прав.
 
 - PAcmaHS проверяет стабильные релизы и предлагает обновление из приложения. Карточка загрузки показывает объём и скорость.
 - После настройки подписи релизный процесс может собирать подписанные обновления для Windows x64, Ubuntu x64 и macOS arm64.
+- Добавлены тестовые установщики: мастер Inno Setup для Windows и DMG с переносом в «Программы» для Apple Silicon. В оба входит помощник телеметрии K1. Установщик Windows скачивает WebView2 только при его отсутствии. CI проверяет сохранение раскладок при переходе с NSIS. Официальные установщики и обновление из приложения не изменились.
 
 ## 0.2.0
 
