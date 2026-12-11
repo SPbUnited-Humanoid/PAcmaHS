@@ -2,14 +2,31 @@ name: PR Check
 
 on:
   pull_request:
+    branches: [dev, main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-check-${{ github.event.pull_request.number }}
+  group: pr-check-${{ github.event.pull_request.number }}-${{ github.event.action == 'edited' && 'metadata' || 'checks' }}
   cancel-in-progress: true
 
 jobs:
+  release-metadata:
+    name: Validate release PR metadata
+    if: >-
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.ref == 'dev' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.title, 'Release ')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: node scripts/release-candidate.mjs --preview
+
   check:
+    if: github.event.action != 'edited'
     uses: ./.github/workflows/code-tests.yml

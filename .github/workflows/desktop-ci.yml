@@ -1,17 +1,9 @@
 name: Desktop Release
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version without v (must match the project version)"
-        required: true
-        type: string
-      prerelease:
-        description: "Mark this GitHub Release as a prerelease"
-        required: false
-        default: false
-        type: boolean
+  pull_request:
+    branches: [main]
+    types: [closed]
 
 permissions:
   contents: read
@@ -23,57 +15,51 @@ concurrency:
 jobs:
   prepare:
     name: Validate release candidate
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.ref == 'dev' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.ref == 'refs/heads/main' &&
+      startsWith(github.event.pull_request.title, 'Release ')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      version: ${{ steps.candidate.outputs.version }}
+      prerelease: ${{ steps.candidate.outputs.prerelease }}
+      sha: ${{ steps.candidate.outputs.sha }}
     steps:
-      - name: Check out the exact candidate
+      - name: Check out the exact merged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
           persist-credentials: false
 
-      - name: Check version and tag
+      - name: Validate release metadata and check tag
+        id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: |
           set -euo pipefail
-          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Use a version like 0.1.0, without v."
-            exit 1
-          fi
-          node <<'NODE'
-          const fs = require('node:fs');
-          const version = process.env.VERSION;
-          const files = ['package.json', 'package-lock.json', 'src-tauri/tauri.conf.json'];
-          for (const file of files) {
-            if (JSON.parse(fs.readFileSync(file, 'utf8')).version !== version) {
-              console.error(file + ': version must match ' + version);
-              process.exit(1);
-            }
-          }
-          const cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
-          const packageSection = cargo.split(/\n\[/)[0];
-          const rustVersion = packageSection.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-          if (rustVersion !== version) {
-            console.error('src-tauri/Cargo.toml: version must match ' + version);
-            process.exit(1);
-          }
-          NODE
-          node scripts/release-notes.mjs "$VERSION" >/dev/null
-          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .ref")"
-          if [[ -n "$existing" ]]; then
-            echo "::error::Tag v$VERSION already exists. It will not be overwritten."
+          node scripts/release-candidate.mjs
+          version="$(node -p "require('./package.json').version")"
+          sha="$(git rev-parse HEAD)"
+          test "$sha" = "$MERGE_SHA"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq ".[] | select(.ref == \"refs/tags/v$version\") | .object.sha")"
+          if [[ -n "$existing" && "$existing" != "$sha" ]]; then
+            echo "::error::Tag v$version already points to a different commit."
             exit 1
           fi
 
   code:
     needs: prepare
     uses: ./.github/workflows/code-tests.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.sha }}
 
   desktop:
-    needs: code
+    needs: [prepare, code]
     name: ${{ matrix.platform }} · Check, build, verify
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 52
@@ -103,7 +89,7 @@ jobs:
       - name: Check out the exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
 
       - name: Set up Node.js
@@ -186,8 +172,7 @@ jobs:
 
   publish:
     name: Tag and publish verified installers
-    needs: desktop
-    if: github.ref == 'refs/heads/main' && success()
+    needs: [prepare, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -197,7 +182,7 @@ jobs:
       - name: Check out the exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
 
       - name: Download the installers verified by this run
@@ -209,11 +194,16 @@ jobs:
       - name: Create tag and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag is already published; nothing to change."
+            exit 0
+          fi
           mkdir release-files
           win="PAcmaHS_${VERSION}_x64-setup.exe"
           linux="PAcmaHS_${VERSION}_amd64.deb"
@@ -236,8 +226,8 @@ jobs:
             --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
           if [[ -z "$ref" ]]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-              -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" --jq .ref
-          elif [[ "$ref" != "$GITHUB_SHA" ]]; then
+              -f "ref=refs/tags/$tag" -f "sha=$RELEASE_SHA" --jq .ref
+          elif [[ "$ref" != "$RELEASE_SHA" ]]; then
             echo "::error::Tag $tag is not at the verified commit."
             exit 1
           fi
@@ -250,4 +240,4 @@ jobs:
             "release-files/$mac#macOS Apple Silicon (.dmg)" \
             'release-files/SHA256SUMS.txt#SHA-256' \
             --verify-tag --title "PAcmaHS $tag" --notes-file release-files/notes.md "${flags[@]}")"
-          printf '[GitHub Release %s](%s) at `%s`\n' "$tag" "$url" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf '[GitHub Release %s](%s) at `%s`\n' "$tag" "$url" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
