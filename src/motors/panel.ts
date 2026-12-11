@@ -1,8 +1,6 @@
 import "./panel.css";
 import type { JointReading, K1Snapshot } from "../k1-client";
 import meshUrl from "./assets/k1-front.svg";
-import licenseText from "./assets/Booster-LICENSE.txt?raw";
-import simLicenseText from "./assets/NUSim-LICENSE.txt?raw";
 import atlas from "./assets/zones.json";
 import verifiedParts from "./assets/drive-parts.json";
 import fixture from "../../src-tauri/fixtures/k1-demo.ndjson?raw";
@@ -130,17 +128,13 @@ export function bindMotors(
   const source = snapshot ?? (demo ? browserDemo() : null);
   const values = zones.map((_, i) => motorValues(i, demo, source));
   const numeric = (n: number, k: Metric) => formatValue(k, values[n][k]);
-  root.innerHTML = `<div class="mi-head"><div><small>K1 / ДИАГНОСТИКА</small><b>Карта приводов</b></div><span class="mi-source">${demo ? "ДЕМО" : source?.connection.status === "connected" ? "ТЕЛЕМЕТРИЯ" : "НЕТ ПОДКЛЮЧЕНИЯ"}</span></div>
-  <div class="mi-alarms" aria-label="Температурные предупреждения и ошибки"></div>
+  root.innerHTML = `<div class="mi-alarms" hidden aria-label="Температурные предупреждения и ошибки"></div>
   <div class="mi-scroll">
-  <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Температура физических приводов"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div><div class="mi-caption">ВИД СПЕРЕДИ · ТОЧКИ: ОЦЕНКА ФОРМЫ · ШТРИХ: ПОД ОБШИВКОЙ</div></section>
+  <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Температура физических приводов"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div></section>
   <aside class="mi-rail"><div class="mi-controls"><label class="mi-field">ПАРАМЕТР НА КАРТЕ<select data-mi-mode>${keys.map((k) => `<option value="${k}">${metrics[k].label}</option>`).join("")}</select></label>
   <details class="mi-options"><summary>Отображать всегда</summary><div>${keys.map((k) => `<label><input type="checkbox" data-mi-pin="${k}"/>${metrics[k].label}</label>`).join("")}</div></details>
   <details class="mi-options"><summary>Пороги температуры</summary><form class="mi-limits"><small>Общие для 22 моторов. Только для отображения, не заводские пределы.</small><label>Предупреждение, °C<input name="warning" type="number" min="0" max="255" step="any" required /></label><label>Ошибка, °C<input name="error" type="number" min="0" max="255" step="any" required /></label><button type="submit">Применить</button><small role="status" data-mi-note></small></form></details></div>
-  <section class="mi-detail" aria-label="Выбранный привод"></section></aside></div>
-  <details class="mi-origin"><summary>О модели и источниках</summary><p>Booster K1 Professional · 22 привода. Фронтальная проекция модели NUSim из официальных STL Booster Robotics. Форма каждого привода показана отдельным контуром. Сплошная линия показывает крышку из модели, штриховая — деталь из модели под обшивкой. Точечные контуры построены по сочленениям и показывают приблизительные габариты, а не заводской чертёж. Каталожные номера приводов по суставам не подтверждены. Координаты анатомические, не текущая поза.</p><p>Для приводов стопы нужен физический parallel feedback; углы виртуальной стопы не подставляются. Raw температура не используется для сигнализации без подтверждённых °C.</p><p>Booster Robotics · booster_assets · BSD-3-Clause; <a href="https://github.com/NUbots/NUSim/blob/37f2b3fd806308291facc4d465dce45d39e10810/mujoco/models/k1/VENDORED.md" target="_blank" rel="noopener noreferrer">источник модели NUSim</a></p><pre></pre></details></div>`;
-  root.querySelector("pre")!.textContent =
-    `${licenseText.trim()}\n\n${simLicenseText.trim()}`;
+  <section class="mi-detail" aria-label="Выбранный привод"></section></aside></div></div>`;
   root.querySelector<HTMLSelectElement>("[data-mi-mode]")!.value = pref.mode;
   root.querySelectorAll<HTMLInputElement>("[data-mi-pin]").forEach((x) => {
     x.checked = pref.pins.includes(x.dataset.miPin as Metric);
@@ -167,6 +161,7 @@ export function bindMotors(
       );
     const alarms = root.querySelector<HTMLElement>(".mi-alarms")!;
     // Keep all alarms in a sticky, separately scrollable strip, including hidden/off-screen joints.
+    alarms.hidden = active.length === 0;
     alarms.innerHTML = active.length
       ? `<b>ТЕМПЕРАТУРА · ${active.length}</b>` +
         active
@@ -175,7 +170,7 @@ export function bindMotors(
               `<button type="button" data-alert="${i}" data-mi-id="${i}" data-level="${states[i]}" aria-label="${statusText[states[i]]}: ${labels[i]}, ${numeric(i, "temperature")}">${states[i] === "error" ? "‼" : "▲"} #${pad(i)} · ${numeric(i, "temperature")}</button>`,
           )
           .join("")
-      : `<span>${states.every((s) => s === "unknown") ? "Нет показаний температуры" : states.includes("unknown") ? "На доступных датчиках перегрева нет · часть без данных" : "Нет температурных предупреждений"}</span>`;
+      : "";
     const lineKeys = states.map((s, i) =>
       measured(metricsFor(pref.mode, pref.pins, s), values[i]),
     );

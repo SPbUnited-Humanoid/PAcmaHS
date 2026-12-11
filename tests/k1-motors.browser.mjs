@@ -7,7 +7,7 @@ async function withPanel(viewport, fn) {
   try {
     await page.goto(fixture.url);
     await page.locator("#layouts").selectOption({ label: "Карта моторов K1" });
-    await page.locator(".mi-head").waitFor();
+    await page.locator(".mi [data-mi-mode]").waitFor();
     await fn(page);
   } finally {
     await page.close();
@@ -15,6 +15,11 @@ async function withPanel(viewport, fn) {
 }
 test("all 22 CAD drives are reachable independently by keyboard, offline means no readings", () =>
   withPanel({ width: 1240, height: 820 }, async (page) => {
+    assert.equal(
+      await page.locator(".mi-head, .mi-caption, .mi-origin").count(),
+      0,
+    );
+    assert.equal(await page.locator(".mi-alarms").isVisible(), false);
     const calls = page.locator(".mi-call");
     assert.equal(await calls.count(), 22);
     assert.equal(
@@ -122,6 +127,7 @@ test("pin settings persist; temperature alerts survive velocity-only mode and bo
       .first()
       .evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
     assert.ok(big > normal + 4);
+    assert.ok(await page.locator(".mi-alarms").isVisible());
     await page.locator('[data-alert="4"]').click();
     assert.match(await page.locator(".mi-detail h3").innerText(), /04/);
     await page.getByText("Отображать всегда", { exact: true }).click();
@@ -146,6 +152,7 @@ test("pin settings persist; temperature alerts survive velocity-only mode and bo
       0,
     );
     assert.equal(await page.locator("[data-alert]").count(), 0);
+    assert.equal(await page.locator(".mi-alarms").isVisible(), false);
   }));
 test("module can be added and closed without changing the preset; narrow rail does not overflow", () =>
   withPanel({ width: 490, height: 580 }, async (page) => {
@@ -321,7 +328,6 @@ test("only measured detail fields render, and a valid zero is large in a single-
       old.replaceWith(root);
       bindMotors(root, false, source);
     });
-    assert.equal(await page.locator(".mi-source").textContent(), "ТЕЛЕМЕТРИЯ");
     assert.equal(await page.locator(".mi-call rect").count(), 1);
     assert.equal(await page.locator(".mi-call [data-parameter]").count(), 1);
     assert.match(

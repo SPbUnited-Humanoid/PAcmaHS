@@ -14,43 +14,12 @@
 .mi * {
   box-sizing: border-box;
 }
-.mi-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px 8px;
-  gap: 8px;
-  background: #18202b;
-  border-bottom: 1px solid #303846;
-}
-.mi-head div {
-  display: grid;
-  gap: 1px;
-}
-.mi-head small,
 .mi-field,
-.mi-detail > small:first-child,
-.mi-caption {
+.mi-detail > small:first-child {
   color: #a4b5c4;
   font-size: 10px;
   letter-spacing: 0.09em;
   font-weight: 650;
-}
-.mi-head b {
-  font-size: 18px;
-  line-height: 1.2;
-  font-weight: 650;
-}
-.mi-source {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  color: #a9c5dc;
-  background: #263442;
-  padding: 3px 6px;
-  border: 1px solid #394857;
-  border-radius: 4px;
 }
 .mi-alarms {
   display: flex;
@@ -64,6 +33,9 @@
   border-bottom: 1px solid #2d3641;
   font-size: 11px;
   color: #a7b6c8;
+}
+.mi-alarms[hidden] {
+  display: none;
 }
 .mi-alarms b {
   font-size: 9px;
@@ -116,11 +88,6 @@
   max-height: none;
   overflow: hidden;
 }
-.mi-caption {
-  text-align: center;
-  margin: 3px 0 2px;
-  font-size: 9px;
-}
 .mi-rail {
   min-width: 0;
   padding: 10px;
@@ -142,8 +109,7 @@
   border-radius: 4px;
   padding: 5px;
 }
-.mi-options,
-.mi-origin {
+.mi-options {
   border-top: 1px solid #303b47;
   padding: 7px 0;
   color: #bdc9d3;
@@ -213,16 +179,8 @@
     monospace;
 }
 .mi-detail > small:last-child,
-.mi-limits small,
-.mi-origin {
+.mi-limits small {
   color: #9eafbe;
-}
-.mi-origin {
-  padding: 8px 12px;
-}
-.mi-origin pre {
-  white-space: pre-wrap;
-  font-size: 10px;
 }
 
 .mi-wire {
@@ -485,9 +443,6 @@
   display: none;
 }
 @container mi-shell (max-width:400px) and (max-height:340px) {
-  .mi-head {
-    padding: 4px 8px;
-  }
   .mi-controls {
     padding: 3px 8px;
     gap: 1px 6px;
