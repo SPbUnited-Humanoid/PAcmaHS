@@ -6,9 +6,11 @@
 
 На всех трёх ОС нужны Node.js 24 LTS с npm и Rust 1.92 или новее через [rustup](https://rustup.rs/). В стандартный профиль rustup входит rustfmt. Если вы выбрали минимальный профиль, добавьте его командой `rustup component add rustfmt`.
 
+Для `make test-unit` тоже нужен Cargo: тесты запускают проверку подписи обновлений на Rust. Для сборки пакетов проверьте `cmake --version` (минимум проекта 3.16), компилятор C++ и доступ к GitHub. Скрипт [подготовки помощника K1](../scripts/stage-k1-reader.mjs) по умолчанию загружает исходники Cyclone DDS с `codeload.github.com`. На Ubuntu и Mac для проверки обмена данными нужен `python3`.
+
 ### Windows
 
-Установите Microsoft C++ Build Tools с рабочей нагрузкой **Desktop development with C++** (MSVC и Windows SDK). Для Rust выберите набор инструментов MSVC. Для окна нужен Microsoft Edge WebView2 Runtime. Если его нет, установите Evergreen Runtime. [Инструкция Tauri для Windows](https://v2.tauri.app/start/prerequisites/#windows)
+Установите Microsoft C++ Build Tools 2022 с рабочей нагрузкой **Desktop development with C++** (MSVC и Windows SDK). Для сборки помощника K1 команда `cmake --help` должна показывать генератор `Visual Studio 17 2022`. Для Rust выберите набор инструментов MSVC. Для окна нужен Microsoft Edge WebView2 Runtime. Если его нет, установите Evergreen Runtime. [Инструкция Tauri для Windows](https://v2.tauri.app/start/prerequisites/#windows)
 
 Для Make установите MSYS2 и в оболочке **MSYS2 MSYS** выполните `pacman -S --needed make`. Открывайте проект в этой оболочке. Если она не видит установленные в Windows Node.js и Rust, запустите `msys2_shell.cmd -msys -use-full-path` из каталога MSYS2 или добавьте каталоги с инструментами в `PATH` оболочки. Для сборки NSIS нужны нативные Windows Node.js и Rust MSVC. Команды без Make можно выполнить в PowerShell на Windows. [Пакет GNU Make](https://packages.msys2.org/packages/make) · [Настройка PATH в MSYS2](https://www.msys2.org/wiki/MSYS2-introduction/)
 
@@ -18,7 +20,7 @@
 
 ```sh
 sudo apt update
-sudo apt install make build-essential pkg-config curl wget file libssl-dev libxdo-dev libdbus-1-dev \
+sudo apt install make build-essential cmake python3 pkg-config curl wget file libssl-dev libxdo-dev libdbus-1-dev \
   libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev
 ```
 
@@ -26,17 +28,32 @@ sudo apt install make build-essential pkg-config curl wget file libssl-dev libxd
 
 Установите инструменты командной строки Xcode командой `xcode-select --install`. В них входит Make. Если уже установлен полный Xcode, откройте его один раз, чтобы завершить настройку. [Инструкция Tauri для macOS](https://v2.tauri.app/start/prerequisites/#macos)
 
+Для локального DMG с оформлением Finder понадобятся Git и Python 3 с `venv` и `pip`. Скрипт установит инструменты упаковки во временное окружение.
+
 ## Запуск и сборка
 
 Выполните `make deps`, чтобы установить зависимости из `package-lock.json`, и `make dev`, чтобы открыть окно в режиме разработки. Перед проверкой автономного запуска закройте dev-сеанс. Выполните `make build`, затем `make run`. Бинарник `pacmahs` (`pacmahs.exe` на Windows) появится в `src-tauri/target/release/`.
 
 ## Установщики
 
-Локально `make bundle` собирает Inno Setup для Windows x64, DMG с оформлением Finder для macOS arm64 или DEB для Ubuntu. `make install` выбирает самый свежий пакет в `src-tauri/target/<target>/release/bundle/`. На Windows откроется мастер Inno Setup, на Ubuntu команда покажет путь для установки через `dpkg`, на Mac перетащите приложение из образа в Applications.
+Локально `make bundle` собирает **кандидат установщика**: Inno Setup для Windows x64, DMG с оформлением Finder для macOS arm64 или DEB для Ubuntu x64. Команда `make install` выбирает самый свежий файл в каталоге пакетов (по умолчанию `src-tauri/target/<target>/release/bundle/<формат>/`), а не пакет конкретного коммита. На Windows откроется мастер, на Mac перетащите приложение из образа в Applications. На Ubuntu команда только напечатает `sudo apt install` с полным путём к DEB.
 
 [Desktop Release](../.github/workflows/desktop-ci.yml) использует NSIS, штатный DMG Tauri и DEB. Для проверки конкретного выпуска берите его артефакт, а не локальную сборку. В CI Windows проверяет видимую панель WebView2, Ubuntu устанавливает DEB через APT в чистом контейнере 24.04 и проверяет окно под Xvfb, macOS открывает копию приложения через LaunchServices и проверяет окно по PID. На всех системах проверяется версия протокола установленного помощника K1. Это не проверка подключения к роботу.
 
 **Доверие macOS проверяется отдельно.** Подпись обновлений Tauri не заменяет Developer ID и нотарификацию Apple. После настройки подписи и нотарификации включите переменную GitHub Actions `PACMAHS_REQUIRE_APPLE_TRUST=1`: при отсутствии Developer ID, прикреплённого билета нотарификации DMG или допуска Gatekeeper проверка завершится ошибкой. Без этой переменной CI проверяет запуск и печатает предупреждение, но не подтверждает доверие. Перед распространением скачайте именно опубликованный DMG на чистую систему, установите приложение и откройте его из Finder без снятия карантина. Если система блокирует запуск, зафиксируйте сообщение.
+
+### Проверка DEB
+
+На Ubuntu 24.04 x64 выполните из корня проекта:
+
+```sh
+make bundle
+bash scripts/ci-smoke-package.sh src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb
+```
+
+Первая команда сама собирает и тестирует помощник K1, затем упаковывает его вместе с приложением через `tauri.bundle.conf.json` и `tauri.k1-linux.conf.json`. Для проверки готового артефакта **пропустите сборку** и укажите во второй команде каталог с одним файлом `.deb` из артефакта. При нестандартном `CARGO_TARGET_DIR` тоже замените путь.
+
+Только вторая команда требует Docker с поддержкой `linux/amd64` и доступа к образу `ubuntu:24.04` и репозиториям APT. Она устанавливает пакет и зависимости в чистый контейнер, проверяет архитектуру и лицензии. Затем скрипт от имени обычного пользователя проверяет, что `/usr/bin/pacmahs-k1-sdk-reader --protocol-version` возвращает `1`, а окно `/usr/bin/pacmahs` под Xvfb видно и через пять секунд. На хосте саму программу устанавливать не нужно.
 
 ## Команды без Make
 
@@ -65,27 +82,27 @@ sudo apt install make build-essential pkg-config curl wget file libssl-dev libxd
 | Ubuntu x64  | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.k1-linux.conf.json --target x86_64-unknown-linux-gnu --bundles deb --no-sign --ci -- --locked`  |
 | macOS arm64 | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.k1-macos.conf.json --target aarch64-apple-darwin --bundles dmg --no-sign --ci -- --locked`      |
 
-Откройте `*-setup.exe` или `.dmg` из каталога сборки. На Ubuntu передайте путь к файлу локального пакета в `sudo dpkg -i -- <путь-к-файлу.deb>`.
+Откройте `*-setup.exe` или `.dmg` из каталога сборки. На Ubuntu [проверьте DEB в контейнере](#проверка-deb). Для установки на саму систему выполните `sudo apt install ./путь/к/файлу.deb`, подставив путь к проверенному файлу.
 
-Для локальной сборки и проверки **кандидатов установщика** выполните команду своей ОС.
+Для локальной сборки **кандидатов установщика** без Make выполните команду своей ОС. Отдельно готовить помощник K1 не нужно.
 
-| ОС          | Команда                                                                                                                                             |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Windows x64 | В PowerShell выполните `./scripts/installers/windows.ps1 stage`, затем `./scripts/installers/windows.ps1 bundle`                                    |
-| Ubuntu x64  | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --target x86_64-unknown-linux-gnu --bundles deb --no-sign --ci -- --locked` |
-| macOS arm64 | `bash scripts/installers/macos.sh`                                                                                                                  |
+| ОС          | Команда                                                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------------------------------- |
+| Windows x64 | В PowerShell выполните `./scripts/installers/windows.ps1 stage`, затем `./scripts/installers/windows.ps1 bundle` |
+| Ubuntu x64  | `bash scripts/desktop.sh bundle`                                                                                 |
+| macOS arm64 | `bash scripts/installers/macos.sh`                                                                               |
 
-Откройте `*-setup.exe` или `.dmg` из каталога сборки. На Ubuntu передайте путь к файлу локального пакета в `sudo dpkg -i -- <путь-к-файлу.deb>`.
+Чтобы открыть локальный установщик или получить команду установки на Ubuntu, выполните `bash scripts/desktop.sh install` (на Windows в MSYS2 MSYS).
 
 ## Релиз
 
-Ветки задач создавайте от `dev` и вливайте рабочими PR обратно в `dev`. Пуши и открытые PR не собирают установщики: проверки кода, Rust и интерфейса выполняет PR CI.
+Ветки задач создавайте от `dev` и вливайте рабочими PR обратно в `dev`. Для PR в `dev` и `main` запускается [PR Check](../.github/workflows/pr-check.yml). В зависимости от затронутых файлов могут дополнительно запуститься [Installer Preview](../.github/workflows/installer-preview.yml) и [Verify Windows K1 reader](../.github/workflows/k1-windows-reader.yml). Эти проверки не ставят тег и не публикуют релиз.
 
-1. Когда изменения готовы, откройте PR из `dev` в `main`. Для описания выпуска добавьте раздел `## Изменения` в PR или запись `## X.Y.Z` в [CHANGELOG.md](../CHANGELOG.md). Если записи нет, workflow берёт раздел из PR, а если и его нет — заголовок PR и ссылку на сравнение.
+1. Когда изменения готовы, откройте PR из `dev` в `main`. Добавьте запись `## X.Y.Z` в [CHANGELOG.md](../CHANGELOG.md) или отдельный раздел `## Changelog` в PR. Внутри укажите `### English`, затем `### Русский`. Workflow сначала ищет запись версии в файле, затем раздел в PR. Если нет обоих, остаются заголовок PR и ссылка на сравнение.
 2. Workflow берёт последний числовой тег в истории кандидата. `major` или `breaking` означает повышение X; `minor` и `feat` повышают Y; остальные PR повышают Z. Используйте одноимённые метки или начните заголовок с `major: …`, `minor: …` или `feat: …`. Conventional Commits с `!` также означают major. Заголовок `Release X.Y.Z` явно задаёт одну из трёх следующих версий. Метка `prerelease` или суффикс `(prerelease)` отмечают предварительный выпуск.
 3. Любой PR, влитый в `main`, запускает Desktop Release для точного результата слияния. Прямой пуш и PR, закрытый без слияния, релиз не создают. Workflow выставляет вычисленную версию в метаданных на сборочных машинах; отдельный коммит с версиями не нужен.
 4. На каждой из трёх ОС независимо проходят проверка окружения, сборка установщика и проверка его запуска. Общие проверки кода из PR здесь не повторяются. Успешный установщик остаётся доступен в артефактах даже при сбое другой платформы.
-5. Если все три задания прошли, workflow создаёт `vX.Y.Z` на проверенном SHA и публикует EXE, DEB, DMG, `SHA256SUMS.txt` и описание. Существующий тег не перезаписывается. При временной ошибке публикации выберите **Re-run failed jobs** в Actions: повторная сборка всех пакетов может изменить их контрольные суммы.
+5. Если все три задания прошли, workflow создаёт `vX.Y.Z` на проверенном SHA и публикует EXE, DEB, DMG, `SHA256SUMS.txt` и описание. На один SHA допускается один числовой тег выпуска. Не меняйте версию в заголовке или метках после создания тега: повторный запуск с другим номером остановится. При временной ошибке публикации выберите **Re-run failed jobs** в Actions: повторная сборка всех пакетов может изменить их контрольные суммы.
 
 До и после публикации workflow сверяет коммит тега, канал выпуска и SHA-256 всех приложенных файлов с артефактами текущего запуска. Если есть только правильный тег, workflow продолжит публикацию. Если выпуск полностью совпадает, дублировать его не нужно. Если остался черновик или файлы расходятся, workflow ничего не перезаписывает: проверьте тег и вложения в GitHub Releases вручную.
 
@@ -97,7 +114,7 @@ sudo apt install make build-essential pkg-config curl wget file libssl-dev libxd
 
 ### Кандидаты системных установщиков
 
-**Installer Preview** собирает EXE Inno Setup и DMG с окном Finder для PR, затрагивающих установщики. Windows проверяет переход с NSIS v0.2.0, сохранение двух раскладок и удаление. macOS проверяет макет Finder, помощник K1 и запуск из пакета. Успешные сборки доступны в артефактах этого запуска, ничего не публикуется.
+**Installer Preview** собирает кандидатов для PR, затрагивающих пути из фильтра workflow. Windows проверяет переход с NSIS v0.2.0 на Inno Setup, сохранение двух раскладок и удаление. macOS проверяет макет Finder в DMG, помощник K1 и запуск из пакета. Ubuntu [устанавливает и проверяет DEB](#проверка-deb) в контейнере. Успешные пакеты доступны в артефактах запуска, ничего не публикуется.
 
 Windows-мастер не содержит полный WebView2 Runtime. Если он уже установлен, мастер не обращается к сети. Иначе небольшой встроенный загрузчик Microsoft скачивает Runtime: для такой первой установки нужен интернет.
 
@@ -168,6 +185,8 @@ Windows-мастер не содержит полный WebView2 Runtime. Есл
 
 - `manual` (по умолчанию) — только ручная установка. Actions показывает предупреждение, а в описании выпуска указано, что приложение не проверяет обновления. Первую сборку с обновлятором тоже придётся установить вручную.
 - `signed` — встроенный обновлятор с проверкой подписи. Без публичного или закрытого ключа выпуск остановится. Если публичный ключ задан в режиме `manual`, workflow также остановится, чтобы не выпустить случайно сборку без обновлятора.
+
+Перед созданием тега в режиме `signed` workflow проверяет подпись и версию пакетов обновления. Для Windows и Ubuntu он также сверяет их побайтно с проверенными EXE и DEB. Требование доверия macOS (`PACMAHS_REQUIRE_APPLE_TRUST=1`) задаётся независимо от режима обновления.
 
 В режиме `signed` PAcmaHS проверяет стабильный релиз в фоне при запуске.
 Открыть попап повторно можно из меню **PAcmaHS → Проверить обновления**.
