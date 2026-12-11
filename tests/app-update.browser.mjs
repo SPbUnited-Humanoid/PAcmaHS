@@ -94,7 +94,7 @@ test("startup notification card can be dismissed and reopened; installation is a
     assert.deepEqual(await card.boundingBox(), expanded);
     await page.evaluate(() => window.completeUpdateDownload());
     const install = card.getByRole("button", {
-      name: "Установить и перезапустить",
+      name: "Установить",
     });
     await install.waitFor();
     assert.deepEqual(await card.boundingBox(), expanded);

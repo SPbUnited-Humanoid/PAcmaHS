@@ -165,7 +165,7 @@ export function startAppUpdates(report: (message: string) => void): void {
       try {
         await call("download_app_update");
         phase = "ready";
-        button.textContent = "Установить и перезапустить";
+        button.textContent = "Установить";
         message("Обновление скачано и проверено.");
       } catch (error) {
         phase = "available";
