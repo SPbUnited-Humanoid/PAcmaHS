@@ -92,3 +92,16 @@ test("all installer manifests agree without changing other packages", () => {
     /name = "other"\nversion = "1.0.0"/,
   );
 });
+test("release PR fallback preserves the English and Russian changelog blocks", () => {
+  const block =
+    "### English\n\n- Download progress.\n\n### Русский\n\n- Ход скачивания.";
+  const { notes } = candidate({
+    body:
+      "## English\n\nSummary only.\n\n## Changelog\n\n" +
+      block +
+      "\n\n## Review\n\nNot release notes.",
+  });
+  assert.ok(notes.startsWith(block));
+  assert.doesNotMatch(notes, /Summary only|Not release notes/);
+  assert.match(notes, /Changes since v1\.4\.10 \/ Изменения с v1\.4\.10/);
+});
