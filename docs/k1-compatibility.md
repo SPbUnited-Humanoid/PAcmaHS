@@ -1,6 +1,8 @@
 # Совместимость с Booster K1 Professional
 
-Срез PAcmaHS читает штатные DDS-публикации K1 через официальный C++ SDK на Ubuntu x64. Транспорт запускается по явному запросу и при наличии локального подписчика. Синтетический источник `demo` доступен в обычной сборке Tauri на Windows x64, Ubuntu x64 и macOS arm64. Физический K1 сегодня не проверялся. Живой DDS проверяется отдельно с владельцем.
+**Актуальный путь для настольного приложения:** [выберите проверенный профиль K1](k1-workspace.md#выбор-робота), а не IP и домен. Windows x64, Ubuntu x64 и macOS arm64 используют общий [подписчик Cyclone DDS](../src-tauri/k1-native-reader/README.md) для чтения телеметрии. UI запрашивает список профилей через `k1_list_profiles` и передаёт в `k1_connect_pinned` только выбранный `robotId`. См. [контракт для UI](#контракт-для-ui).
+
+Сборка и тест с синтетическими источниками не подтверждают совместимость с прошивкой конкретного K1. Приложение не отправляет команды роботу. Не меняйте прошивку или ПО робота для этой проверки.
 
 ## Настольный Booster Studio
 
@@ -28,12 +30,12 @@
 
 ## Публичный Booster Robotics SDK
 
-Сверены документация SDK v1.6.5 от 2026-11-27 и публичные заголовки и примеры ветки `main` по состоянию на 2026-12-11. `ChannelSubscriber` использует Fast DDS. Для C++ SDK производитель указывает Ubuntu 22.04/24.04, x86_64 и aarch64. Текущий подписчик PAcmaHS ограничен **Ubuntu x64**. `booster_robotics_sdk_python` с Linux wheels и `boosteros`, рассчитанный на выполнение на роботе или в виртуальной среде Studio, представляют разные пакеты. [Архитектура C++ SDK](https://docs.booster.tech/docs/developer-guide/cpp/sdk-overview/) · [Требования SDK](https://docs.booster.tech/docs/developer-guide/cpp/quick-start/) · [SDK v1.6.5](https://docs.booster.tech/docs/developer-guide/cpp/changelog/)
+Сверены документация SDK v1.6.5 от 2026-11-27 и публичные заголовки и примеры ветки `main` по состоянию на 2026-12-11. `ChannelSubscriber` использует Fast DDS. Для C++ SDK производитель указывает Ubuntu 22.04/24.04, x86_64 и aarch64. Ограничение **Ubuntu x64** относится только к [старому адаптеру C++ SDK](#исторический-адаптер-для-ubuntu-x64), а не к общему подписчику настольного приложения. `booster_robotics_sdk_python` с Linux wheels и `boosteros`, рассчитанный на выполнение на роботе или в виртуальной среде Studio, представляют разные пакеты. [Архитектура C++ SDK](https://docs.booster.tech/docs/developer-guide/cpp/sdk-overview/) · [Требования SDK](https://docs.booster.tech/docs/developer-guide/cpp/quick-start/) · [SDK v1.6.5](https://docs.booster.tech/docs/developer-guide/cpp/changelog/)
 
-| Возможность                      | Версия формата и воспроизводимый источник                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Условие на роботе и реализация                                                                                                                                                                                                                                                           | Завтра                                                                                                                   |
+| Возможность                      | Версия формата и воспроизводимый источник                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Условие на роботе и реализация                                                                                                                                                                                                                                                           | На стенде                                                                                                                |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `connection`                     | `ChannelFactory::Init(domainId, hostInterface)` и `ChannelSubscriber`. DDS domain `0` по умолчанию. [Фабрика](https://github.com/BoosterRobotics/booster_robotics_sdk/blob/main/include/booster/robot/channel/channel_factory.hpp) · [Подписчик](https://github.com/BoosterRobotics/booster_robotics_sdk/blob/main/include/booster/robot/channel/channel_subscriber.hpp)                                                                                                                                                                                    | Уже работающий штатный издатель на доступном интерфейсе. В PAcmaHS есть подписчик состояния. Discovery и служебные пакеты DDS происходят в выбранном домене. Статус `connected` требует подходящего `LowState`.                                                                          | Сверить domain ID и доступность публикаций на согласованном изолированном сегменте с одним K1, проверить паузу и разрыв. |
-| `joints`, `head.feedback`, `imu` | DDS `rt/low_state`, `booster_interface::msg::LowState`. `motor_state_serial` по `JointIndexK1`, 22 значения. `q`, `dq`, `tau_est` и `mode`, IMU `rpy`, `gyro`, `acc`. [Подписка LowState](https://github.com/BoosterRobotics/booster_robotics_sdk/blob/main/example/low_level/low_level_subscriber.cpp) · [MotorState](https://github.com/BoosterRobotics/booster_robotics_sdk/blob/main/include/booster/idl/b1/MotorState.h) · [JointIndexK1](https://github.com/BoosterRobotics/booster_robotics_sdk/blob/main/include/booster/robot/b1/b1_api_const.hpp) | Штатный издатель `LowState`. Интегрирован read-only через локальный SDK. `rt/joint_states` с ROS-схемой зависит от ROS bridge, поэтому срез использует `LowState`.                                                                                                                       | Проверить порядок, знаки, частоту и соответствие имён суставов по K1. `motorModeRaw` содержит код отдельного мотора.     |
+| `joints`, `head.feedback`, `imu` | DDS `rt/low_state`, `booster_interface::msg::LowState`. `motor_state_serial` по `JointIndexK1`, 22 значения. `q`, `dq`, `tau_est` и `mode`, IMU `rpy`, `gyro`, `acc`. [Подписка LowState](https://github.com/BoosterRobotics/booster_robotics_sdk/blob/main/example/low_level/low_level_subscriber.cpp) · [MotorState](https://github.com/BoosterRobotics/booster_robotics_sdk/blob/main/include/booster/idl/b1/MotorState.h) · [JointIndexK1](https://github.com/BoosterRobotics/booster_robotics_sdk/blob/main/include/booster/robot/b1/b1_api_const.hpp) | Штатный издатель `LowState`. Чтение через Cyclone DDS по профилю K1. `rt/joint_states` с ROS-схемой зависит от ROS bridge, поэтому срез использует `LowState`.                                                                                                                           | Проверить порядок, знаки, частоту и соответствие имён суставов по K1. `motorModeRaw` содержит код отдельного мотора.     |
 | `battery`                        | DDS `rt/battery_state`, `booster_interface::msg::BatteryState`, `soc` в %, `voltage` в В, `current` в А. [Подписка BatteryState](https://github.com/BoosterRobotics/booster_robotics_sdk/blob/main/example/low_level/battery_state_subscriber.cpp)                                                                                                                                                                                                                                                                                                          | Если штатный BMS публикует данные, дополнительной установки на робот нет. Таймаут BMS отдельный от состояния суставов.                                                                                                                                                                   | Сравнить значения и частоту с панелью. Отметить режим питания, если публикация отсутствует.                              |
 | `temperatures`                   | `MotorState.h` в публичной Fast DDS схеме возвращает `uint8_t`. Локальный файл `MotorState.msg` RoboCup Demo объявляет `int8`.                                                                                                                                                                                                                                                                                                                                                                                                                              | Байт из serial `LowState` доступен как `motorTemperatureRaw`. Перевод в °C и привязка физических приводов не подтверждены. Модуль `temperatures` для `stock_sdk` возвращает `temperature_mapping_unverified`.                                                                            | Сверить, из какой последовательности получены температуры, как кодируются пропуски и что означают байты выше 127.        |
 | `camera`                         | Шаблон `sampleCode/k1/camera_image_viewer.py` из Studio 1.110.1 (`c99a82d3a125106e`) использует `boosteros` через `get_image()`. `camera_image_viewer_legacy.py` (`d966ae1178fbca45`) читает ROS 2 `sensor_msgs/Image` на `/image_left_raw` с NV12. [Среда BoosterOS SDK](https://docs.booster.tech/docs/developer-guide/booster-os-python-sdk/sdk-overview/)                                                                                                                                                                                               | Образцы рассчитаны на выполнение на роботе или в виртуальной среде Studio. Публичный формат потока в сети конкретного K1 требует подтверждения. `camera` возвращает `camera_transport_unverified`.                                                                                       | Подтвердить, какие камера, топик, тип сообщения и кодек работают на штатной конфигурации с хоста.                        |
@@ -53,66 +55,54 @@
 
 ## Контракт для UI
 
-Все три вызова возвращают один `K1Snapshot`. Ключи верхнего уровня одновременно служат логическими ID раскладки. Дополнительный `imu` даёт три вектора из `LowState`. У `head` отдельно выдаются измеренные углы `feedback` и доступность `control`. Вызовы чтения и явного подключения родительский UI может использовать через следующий контракт. Имена действий управления отсутствуют.
+Рабочий пример из `src/`: обработчик получает `robotId` **после явного выбора**. Не подставляйте первый профиль автоматически. Пользуйтесь [обёртками клиента](../src/k1-client.ts), а не копией типов из документации.
 
 ```ts
-type Unavailable = { status: "unavailable"; reason: string };
-type Readout<T> =
-  | Unavailable
-  | {
-      status: "available" | "demo";
-      sample: { receivedAtMs: number; value: T };
-    };
-type SdkTarget = { hostIpv4: string; domainId: number };
-type ConnectRequest =
-  | { source: "demo" }
-  | { source: "stock_sdk"; hostIpv4: string; domainId?: number };
-type JointReading = {
-  index: number;
-  name: string;
-  positionRad: number;
-  velocityRadS: number;
-  estimatedTorqueNm: number;
-  motorModeRaw: number;
-  motorTemperatureRaw: number;
-};
-type Vec3 = [number, number, number];
-type K1Snapshot = {
-  connection: {
-    status:
-      "disconnected" | "unavailable" | "connecting" | "connected" | "demo";
-    source: "stock_sdk" | "demo" | null;
-    reason: string | null;
-    sdkTarget: SdkTarget | null;
-  };
-  joints: Readout<JointReading[]>;
-  camera: Unavailable;
-  motion: Unavailable;
-  head: {
-    feedback: Readout<{ yawRad: number; pitchRad: number }>;
-    control: Unavailable;
-  };
-  battery: Readout<{ percent: number; voltageV: number; currentA: number }>;
-  temperatures: Readout<{ index: number; celsius: number }[]>;
-  imu: Readout<{ rpy: Vec3; gyro: Vec3; acc: Vec3 }>;
-};
+import { availableK1Profiles, connectK1Profile } from "./k1-client";
 
-const initial = await invoke<K1Snapshot>("k1_get_snapshot");
-const request: ConnectRequest = { source: "demo" };
-const fixture = await invoke<K1Snapshot>("k1_connect", { request });
-const stopped = await invoke<K1Snapshot>("k1_disconnect");
+async function selectRobot(robotId: string) {
+  const choices = await availableK1Profiles();
+  if (!choices?.readerAvailable) throw new Error("Нет помощника K1");
+  if (!choices.profiles.some((profile) => profile.id === robotId)) {
+    throw new Error("Нет такого профиля K1");
+  }
+  return connectK1Profile(robotId);
+}
 ```
 
-- Сразу после старта `initial.connection` имеет `status: "disconnected"`, `reason: "not_connected"`, `source: null`, `sdkTarget: null`. В `demo` ровно 22 сустава, yaw `0.15` рад, pitch `-0.25` рад, заряд `73%` и температура сустава `0` равна `33°C`. Каждый показанный образец имеет `status: "demo"`. Данные синтетические и стационарные.
-- Штатный запрос имеет форму `{ request: { source: "stock_sdk", hostIpv4, domainId: 0 } }`. `hostIpv4` — локальный адрес интерфейса компьютера на согласованном сегменте. При пропуске `domainId` используется `0`. Допустимый диапазон домена `0…232`. Поля учётных данных, пути к исполняемому файлу и другие дополнительные поля в запросе отклоняются.
-- При отсутствии платформы или подписчика возможны причины `unsupported_host`, `sdk_reader_not_configured`, `sdk_reader_start_failed`. Невалидная конфигурация возвращает `invalid_host_ipv4` или `invalid_domain_id`. Ошибка встроенного демо-файла вернула бы `demo_fixture_invalid`.
-- `connecting` означает `waiting_for_low_state`. Первое валидное состояние из 22 суставов открывает `connected`. При опросе backend завершает сеанс с `low_state_timeout`, если за 5 с состояния не появилось, или с `low_state_stale`, если последнему состоянию уже 3 с. EOF/ошибка дают `sdk_reader_exited` или `sdk_reader_output_invalid`. Эти состояния возвращают `disconnected` и очищают образцы. `k1_disconnect` даёт `user_disconnected`. Повторный `k1_connect` заменяет сеанс. Автоподключения нет.
+- `k1_list_profiles` → `{ profiles: [{ id, label }], readerAvailable }`. Отсутствующий `k1-bindings.json` даёт пустой список, повреждённый файл — ошибку команды. В браузере `availableK1Profiles()` возвращает `null`.
+- `k1_connect_pinned({ robotId })` → `K1Snapshot`. [Нативная часть](../src-tauri/src/main.rs) перечитывает [локальные привязки](../src-tauri/src/k1/bindings.rs) и запускает помощника рядом с приложением. Адрес принадлежит интерфейсу **компьютера**; домен не идентифицирует робота. Подтвердите GUID участника LowState и, отдельно, батареи. Без подтверждённого `batteryGuid` не будет показаний заряда. GUID не доказывает подлинность источника.
+- `k1_get_snapshot` → текущий снимок, `k1_disconnect` → отключение и сброс показаний. Живые данные не заменяются демо при ошибке. Проверяйте `connection.status` и `reason`, а не только успешное завершение вызова. Полный состав [K1Snapshot](../src-tauri/src/k1/dto.rs) включает показания, состояние соединения и причины недоступности.
+- Только для демо: `k1_connect({ request: { source: "demo" } })` через `switchFixture(true)` читает [синтетический NDJSON](../src-tauri/fixtures/k1-demo.ndjson) без DDS. Старый запрос `k1_connect` с `source: "stock_sdk"` и IP/доменом **не подключает робота**: [защита UI](../src-tauri/src/k1/mod.rs) возвращает `target_identity_unverified` и сбрасывает предыдущий сеанс.
+- Неизвестный ID профиля даёт `target_identity_unverified`. Если локального помощника нет или он не запустился, возможны `sdk_reader_not_configured` или `sdk_reader_start_failed`. Ошибки чтения профилей и запрет подключения при установке обновления обрабатывайте как отклонение команды, а не как снимок.
+- `connecting` означает `waiting_for_low_state`. Первое валидное состояние из 22 суставов открывает `connected`. При опросе backend завершает сеанс с `low_state_timeout`, если за 5 с состояния не появилось, или с `low_state_stale`, если последнему состоянию уже 3 с. EOF/ошибка дают `sdk_reader_exited` или `sdk_reader_output_invalid`. Эти состояния возвращают `disconnected` и очищают образцы. `k1_disconnect` даёт `user_disconnected`. Новый выбор через `k1_connect_pinned` заменяет сеанс. Автоподключения нет.
 - Для `battery` причины `no_battery_sample` и `battery_stale` (10 с) не сбрасывают состояние суставов. `camera_transport_unverified`, `temperature_mapping_unverified` и `write_disabled` передаются отдельным модулям. `unavailable` содержит причину и не содержит `sample`.
 - `receivedAtMs` — время получения на хосте в миллисекундах Unix. Backend вычисляет свежесть монотонными часами. Из `imu` передаются массивы SDK в исходном порядке. Историю UI может собирать по новому `receivedAtMs` и сбрасывать при смене сеанса. Для активного сеанса UI может опрашивать `k1_get_snapshot` каждые 250–500 мс. События Tauri для данных не требуются.
 
-## Подписчик и офлайн-проверка
+## Проверка без робота
 
-Приложение не требует установленного SDK для сборки. На Ubuntu x64 с публичным пакетом SDK, распакованным на **хосте**, отдельно собирается [подписчик](../src-tauri/k1-sdk-reader/). Архив нужен с `include/` и `lib/x86_64/libbooster_robotics_sdk.a`. Установка SDK в системные каталоги не нужна.
+Из корня проекта после [подготовки среды](development.md#требования):
+
+```sh
+make format-check
+make check
+make test-rust
+node scripts/stage-k1-reader.mjs
+```
+
+Rust проверяет [контракт](../src-tauri/tests/k1_contract.rs), разбор данных и таймауты. Последняя команда собирает подписчик, проверяет выбор из двух синтетических источников и готовит файлы для упаковки. Это не установка приложения. Для проверки [самого пакета](development.md#установщики) берите его из соответствующей сборки.
+
+## Проверка на стенде
+
+1. С владельцем сверьте модель, версию штатной прошивки, сетевой интерфейс и принадлежность источников выбранному K1. На выделенном сегменте подготовьте [именованный профиль](k1-workspace.md#выбор-робота).
+2. Выберите профиль вручную. Сравните с показаниями робота 22 позиции суставов, углы головы, IMU, частоту обновления и, если подтверждён источник, заряд. Не трактуйте необработанный байт температуры как проверенные °C.
+3. Проверьте потерю данных, очистку показаний, отсутствие переключения на другой источник и явное повторное подключение. Запишите ОС, прошивку и результат отдельно от теста на фикстуре.
+
+## Исторический адаптер для Ubuntu x64
+
+> Это справка о [старом адаптере](../src-tauri/k1-sdk-reader/), а не настройка текущего интерфейса. Он использовал отдельную библиотеку Booster Robotics SDK и переменную `PACMAHS_K1_SDK_READER`. Выбор профиля через `k1_connect_pinned` эту переменную не использует. Не подменяйте поставляемый с приложением помощник старым бинарником.
+
+Для отдельной проверки прежнего протокола нужен распакованный на хосте SDK с `include/` и `lib/x86_64/libbooster_robotics_sdk.a`.
 
 ```sh
 cmake -S src-tauri/k1-sdk-reader -B /tmp/pacmahs-k1-sdk-build -DBOOSTER_SDK_ROOT=/path/to/booster_robotics_sdk
@@ -120,25 +110,4 @@ cmake --build /tmp/pacmahs-k1-sdk-build
 /tmp/pacmahs-k1-sdk-build/pacmahs-k1-sdk-reader --protocol-version
 ```
 
-Последняя команда выводит `1` и заканчивается до инициализации DDS. Для пробы с владельцем у процесса PAcmaHS задаётся `PACMAHS_K1_SDK_READER` с абсолютным путём к этому локальному бинарнику. UI передаёт только IPv4 интерфейса и домен. Подписчик проверяет, что IPv4 назначен активному локальному интерфейсу. Затем он создаёт два DDS reader и отдаёт проекцию образцов строками NDJSON с `version: 1`, `kind: "low_state" | "battery"` и `data`. Этот NDJSON относится только к границе хостового процесса, а wire-формат K1 остаётся Fast DDS. `stdin` удерживается открытым до завершения сеанса. Rust завершает и дожидается дочернего процесса при потере сеанса, замене, разрыве и штатном выходе приложения. Стандартная диагностика SDK не используется как канал данных.
-
-Чтение `stock_sdk` использует обнаружение участников Fast DDS на выбранном интерфейсе. У снимка `connected` нет подтверждения серийного номера. Для первого физического теста нужен выделенный сегмент с одним K1 владельца. Канал `demo` читает [синтетический NDJSON v1](../src-tauri/fixtures/k1-demo.ndjson) тем же Rust-парсером и вообще не запускает подписчик.
-
-```sh
-make format-check
-make check
-cargo test --locked --manifest-path src-tauri/Cargo.toml
-cargo test --locked --manifest-path src-tauri/Cargo.toml --test k1_contract
-git diff --check
-```
-
-Интеграционный тест проверяет JSON-снимки при старте, демо, замену источника и разрыв. Модульные тесты подают NDJSON в обработчик и проверяют точный размер массива, версию, числовые границы, отсутствие частичных кадров, EOF и независимость таймаутов BMS и суставов. Проверка завершения дочернего процесса использует локальный `cat`, без DDS. Сборку и линковку подписчика с Linux SDK нужно подтвердить на Ubuntu перед физической пробой.
-
-## Порядок завтрашней проверки
-
-1. С владельцем подтвердить редакцию, фактическую прошивку и физический сетевой сегмент. Использовать уже настроенную штатную конфигурацию. Проверить версию локального SDK и собрать подписчик на Ubuntu x64, затем запустить только его `--protocol-version`.
-2. Открыть read-only сеанс на выделенном интерфейсе, подтвердить реальную частоту `LowState`, 22 позиции, пару yaw/pitch, IMU и наличие отдельного `BatteryState`. Привязать номера щиколоток и коды температур к данным штатного Studio, если оно уже подключено.
-3. Прервать локальный приём и проверить очистку показаний, состояние разрыва и явное повторное подключение. Сверить наличие BMS, статусных и камерных тем в штатном режиме владельца.
-4. Зафиксировать, требуется ли Studio доустановка компонентов для недостающих панелей. Записать, видны ли в настройках именно этого desktop K1 обновление или каталог действий. Ограничить пробу наблюдением и чтением.
-
-> **Состояние интеграции:** примеры выше описывают прежний низкоуровневый транспорт. В настольном интерфейсе запрос по одному IP/домену по-прежнему блокируется. Новый read-only путь выбирает заранее верифицированный локальный профиль и запускает общий Cyclone DDS-подписчик. См. [выбор K1 на стенде](k1-workspace.md#выбор-робота), [схему подписчика](../src-tauri/k1-native-reader/README.md) и ограничения физической проверки.
+Последняя команда выводит `1` до инициализации DDS. Совпадение версии протокола не означает, что прежний адаптер поддерживает выбор источников по GUID.
