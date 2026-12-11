@@ -288,7 +288,11 @@ main {
   padding: 0 6px;
   border-bottom: 1px solid #2c2c2c;
   cursor: grab;
+  touch-action: none;
   user-select: none;
+}
+#dock[data-dragging] .panel-header {
+  cursor: grabbing;
 }
 .panel-header strong {
   flex: 1;
@@ -384,6 +388,9 @@ th {
 tbody tr:nth-child(even) {
   background: #2e2e2e;
 }
+[data-panel="joints"] tbody tr:hover {
+  background: #403650;
+}
 .ok {
   color: #8ad9a9;
 }
@@ -409,90 +416,6 @@ tbody tr:nth-child(even) {
   color: #e2d9ff;
   border-radius: 3px;
   padding: 4px 6px;
-}
-.controller {
-  min-height: 0;
-  flex: 1;
-  padding: 7px;
-  display: grid;
-  grid-template-columns: minmax(80px, 1fr) 57px;
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: 5px 8px;
-}
-.controller-pad {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-height: 0;
-}
-.control-grid,
-.rotate-grid {
-  flex: 1;
-  min-height: 0;
-  border: 1px solid #49484d;
-  border-radius: 3px;
-  position: relative;
-  background:
-    linear-gradient(90deg, #37343e 1px, transparent 1px),
-    linear-gradient(#37343e 1px, transparent 1px), #252428;
-  background-size: 14px 14px;
-}
-.rotate-grid {
-  flex: 0 0 19px;
-}
-.control-grid::before,
-.rotate-grid::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  border-top: 1px solid #6c6179;
-}
-.control-grid::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  border-left: 1px solid #6c6179;
-}
-.controller-pad i {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  border-radius: 50%;
-  width: 5px;
-  height: 5px;
-  background: #afabb5;
-  transform: translate(-50%, -50%);
-}
-.readouts {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  min-height: 0;
-}
-.readouts div {
-  border: 1px solid #414045;
-  border-radius: 3px;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  place-items: center;
-  gap: 2px;
-}
-.readouts dt,
-.readouts dd {
-  margin: 0;
-  font-size: 9px;
-}
-.readouts dt,
-.control-note {
-  color: var(--muted);
-}
-.control-note {
-  grid-column: span 2;
-  font-size: 10px;
 }
 .chart {
   display: grid;

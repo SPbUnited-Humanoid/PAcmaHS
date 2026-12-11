@@ -1,5 +1,7 @@
+import { chart } from "./chart";
 import type { Panel } from "./layout";
 import { valueOf, type K1Snapshot } from "./k1-client";
+import { joystickMarkup } from "./joystick";
 
 export type StatusTab = "Joints" | "Sensors" | "Services";
 const jointNames = [
@@ -24,45 +26,6 @@ const jointNames = [
 
 const offline = (label: string) =>
   '<div class="offline"><i></i>' + label + "</div>";
-const grid = '<div class="control-grid" aria-hidden="true"><i></i></div>';
-
-function chart(kind: "battery" | "temperature", demo: boolean): string {
-  const values =
-    kind === "battery"
-      ? ["100%", "75%", "50%", "25%", "0%"]
-      : ["55°", "50°", "45°", "40°", "35°"];
-  const series =
-    kind === "battery"
-      ? [[31, 31, 34, 34, 36, 36, 41, 41, 46, 46]]
-      : [
-          [66, 64, 42, 43, 24, 21, 21, 36, 42, 48],
-          [78, 71, 66, 50, 36, 36, 30, 42, 45, 50],
-          [92, 82, 82, 66, 66, 55, 55, 52, 48, 47],
-          [104, 100, 91, 91, 82, 72, 81, 69, 78, 75],
-        ];
-  return (
-    '<div class="chart"><div class="chart-axis">' +
-    values.map((v) => "<span>" + v + "</span>").join("") +
-    '</div><div class="plot">' +
-    (demo
-      ? '<svg viewBox="0 0 270 120" preserveAspectRatio="none" role="img" aria-label="Демонстрационные данные">' +
-        series
-          .map(
-            (line, i) =>
-              '<polyline class="series series-' +
-              i +
-              '" points="' +
-              line
-                .map((y, x) => (x * 270) / (line.length - 1) + "," + y)
-                .join(" ") +
-              '"/>',
-          )
-          .join("") +
-        "</svg>"
-      : '<span class="no-series">Нет телеметрии</span>') +
-    '</div><div class="chart-time"><span>−5 мин</span><span>−2 мин</span><span>Сейчас</span></div></div>'
-  );
-}
 
 export function panelContent(
   id: Panel,
@@ -77,7 +40,6 @@ export function panelContent(
     valueOf(snapshot?.joints)?.map((j) =>
       j.name.replace(/[^a-zA-Z0-9_ -]/g, ""),
     ) ?? jointNames;
-  const angles = valueOf(snapshot?.head.feedback);
   if (id === "joints") {
     const tabs = (["Joints", "Sensors", "Services"] as const)
       .map(
@@ -140,34 +102,7 @@ export function panelContent(
         <rect x="253" y="46" width="114" height="62" fill="url(#net)" stroke="#d1d2c8" stroke-width="4"/><ellipse cx="310" cy="199" rx="26" ry="9" fill="#263428"/><circle cx="310" cy="183" r="20" fill="#c98442"/><path d="m303 169 13 3 5 10-10 8-11-6zM296 189l-4 5m29-12 8 7m-18 1 4 11" fill="none" stroke="#523524" stroke-width="3"/>
       </svg><span class="camera-tag">ДЕМОНСТРАЦИОННЫЙ КАДР</span></div>`;
   }
-  if (id === "motion" || id === "head") {
-    const modes = id === "motion" ? ["X", "Y", "THETA"] : ["PITCH", "YAW"];
-    return (
-      '<div class="controller" aria-label="Управление заблокировано">' +
-      '<div class="controller-pad">' +
-      grid +
-      (id === "motion"
-        ? '<div class="rotate-grid" aria-hidden="true"><i></i></div>'
-        : "") +
-      '</div><dl class="readouts">' +
-      modes
-        .map(
-          (name) =>
-            "<div><dt>" +
-            name +
-            "</dt><dd>" +
-            (demo
-              ? name === "PITCH" && angles
-                ? angles.pitchRad.toFixed(2) + " rad"
-                : name === "YAW" && angles
-                  ? angles.yawRad.toFixed(2) + " rad"
-                  : "0.00"
-              : "—") +
-            "</dd></div>",
-        )
-        .join("") +
-      '</dl><div class="control-note">Команды отключены</div></div>'
-    );
-  }
+  if (id === "motion" || id === "head")
+    return joystickMarkup(id, valueOf(snapshot?.head.feedback));
   return chart(id === "battery" ? "battery" : "temperature", demo);
 }
