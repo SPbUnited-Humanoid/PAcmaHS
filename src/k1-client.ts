@@ -18,7 +18,12 @@ export type JointReading = {
 };
 
 export type K1Snapshot = {
-  connection: { status: string; reason?: string | null };
+  connection: {
+    status: string;
+    reason?: string | null;
+    source?: string | null;
+  };
+  profile?: { id: string; label: string };
   joints: Readout<JointReading[]>;
   temperatures: Readout<{ index: number; celsius: number }[]>;
   battery: Readout<{ percent: number; voltageV: number; currentA: number }>;
@@ -35,7 +40,12 @@ export async function switchFixture(
   enabled: boolean,
 ): Promise<K1Snapshot | null> {
   if (!isTauri()) return null; // visual-only browser fallback
-  if (!enabled) return invoke<K1Snapshot>("k1_disconnect");
+  if (!enabled) {
+    const next = await invoke<K1Snapshot>("k1_disconnect");
+    if (next.connection.status !== "disconnected")
+      throw new Error("K1 disconnect not confirmed");
+    return next;
+  }
   const snapshot = await invoke<K1Snapshot>("k1_connect", {
     request: { source: "demo" },
   });

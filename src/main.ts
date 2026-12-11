@@ -99,6 +99,8 @@ const liveBatteryHistory = new BatteryHistory();
 let liveLabel: string | null = null;
 let liveEpoch = 0;
 let liveTimer: number | undefined;
+let sampleExpiry: number | undefined;
+let sessionMessage = "";
 const motorsView = new WeakMap<
   HTMLElement,
   (snapshot: K1Snapshot | null) => void
@@ -352,19 +354,27 @@ function syncControls(forceMenu = false): void {
 const profile = element<HTMLSelectElement>("k1-profile");
 const profileForm = element<HTMLFormElement>("k1-profile-form");
 const disconnect = element<HTMLButtonElement>("k1-stop");
+let listedLabels = new Map<string, string>();
 
 async function loadK1Profiles(): Promise<void> {
   if (liveLabel) return;
   const hint = element("k1-profile-message");
   const previously = profile.value;
+  const epoch = liveEpoch;
   try {
     const list = await availableK1Profiles();
+    if (epoch !== liveEpoch) return;
     profile.replaceChildren(
       ...(list?.profiles ?? []).map(({ id, label }) => new Option(label, id)),
     );
     if (Array.from(profile.options).some((o) => o.value === previously))
       profile.value = previously;
+    listedLabels = new Map(
+      (list?.profiles ?? []).map(({ id, label }) => [id, label]),
+    );
     profileForm.hidden = !list?.readerAvailable || !list.profiles.length;
+    if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
+      return;
     hint.textContent = !list
       ? "Подключение доступно только в настольном приложении."
       : !list.readerAvailable
@@ -373,7 +383,10 @@ async function loadK1Profiles(): Promise<void> {
           ? "Нет локальных профилей с подтверждённым источником K1."
           : "Выбери K1 из локальных профилей. Автоподключения нет.";
   } catch (error) {
+    if (epoch !== liveEpoch) return;
     profileForm.hidden = true;
+    if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
+      return;
     hint.textContent =
       typeof error === "string" ? error : "Не удалось прочитать профили K1.";
   }
@@ -395,6 +408,7 @@ function cancelLivePoll(): void {
   resetBatteryHistory();
   liveEpoch++;
   clearTimeout(liveTimer);
+  clearTimeout(sampleExpiry);
   liveLabel = null;
   disconnect.hidden = true;
 }
@@ -423,6 +437,31 @@ function applyLive(next: K1Snapshot | null): void {
   }
 }
 
+function sessionStatus(message: string): void {
+  sessionMessage = message;
+  element("state").textContent = message;
+  element("k1-profile-message").textContent = message;
+}
+
+function leaveDisplayedSource(): void {
+  cancelLivePoll();
+  const wasDemo = demo;
+  demo = false;
+  demoButton.setAttribute("aria-pressed", "false");
+  if (wasDemo) {
+    panelElements.clear();
+    snapshot = null;
+    draw();
+  } else applyLive(null);
+}
+
+function uncertain(message: string): void {
+  clearTimeout(sampleExpiry);
+  applyLive(null);
+  sessionStatus(message);
+  disconnect.hidden = false; // The operation may have failed before the reader was stopped.
+}
+
 function showLiveStatus(next: K1Snapshot): void {
   const status = next.connection.status;
   const charge = valueOf(next.battery)?.percent;
@@ -444,25 +483,135 @@ function showLiveStatus(next: K1Snapshot): void {
         ? "Ожидаем данные выбранного K1…"
         : (next.connection.reason && reasons[next.connection.reason]) ||
           "Нет подключения";
-  element("state").textContent = msg;
-  element("k1-profile-message").textContent = msg;
+  sessionStatus(msg);
 }
 
-async function pollLive(epoch: number): Promise<void> {
+const lowTtlMs = 3_000; // Match the native LowState / battery TTLs.
+const batteryTtlMs = 10_000;
+const pollIntervalMs = 500;
+
+// Host and WebView use the same wall clock for receivedAtMs. Use it once to
+// determine the remaining lifetime, then let a monotonic timer expire the view
+// even when a pending IPC promise never settles.
+function remaining(received: number | undefined, ttl: number): number {
+  return received !== undefined && Number.isFinite(received)
+    ? Math.max(0, Math.min(ttl, received + ttl - Date.now()))
+    : 0;
+}
+
+function publishLive(
+  next: K1Snapshot,
+  epoch: number,
+  id: string,
+  label: string,
+): boolean {
+  clearTimeout(sampleExpiry);
+  if (!["connecting", "connected"].includes(next.connection.status)) {
+    if (next.connection.status === "demo") {
+      uncertain("Получен другой источник. Показания скрыты.");
+    } else {
+      applyLive(null);
+      showLiveStatus(next);
+      cancelLivePoll();
+    }
+    return false;
+  }
+  if (next.connection.source !== "stock_sdk" || next.profile?.id !== id) {
+    uncertain("Источник K1 не подтверждён. Показания скрыты.");
+    return false;
+  }
+  // Prefer the authority actually used to start the reader, not an old profile list.
+  liveLabel =
+    next.profile.label === listedLabels.get(id)
+      ? label
+      : id + " · " + next.profile.label;
+  disconnect.hidden = false;
+  if (next.connection.status === "connecting") {
+    applyLive(null);
+    showLiveStatus(next);
+    sampleExpiry = window.setTimeout(() => {
+      if (epoch === liveEpoch)
+        uncertain("Не удалось получить свежие данные K1.");
+    }, 5_000);
+    return true;
+  }
+  // Never label a demo sample as a measurement from a physical robot.
+  const readings = [
+    next.joints,
+    next.head.feedback,
+    next.temperatures,
+    next.imu,
+    next.battery,
+  ];
+  if (readings.some((r) => r?.status === "demo")) {
+    uncertain("Получен другой источник. Показания скрыты.");
+    return false;
+  }
+  const now = performance.now();
+  const lowEnd =
+    now +
+    remaining(
+      next.joints?.status === "available"
+        ? next.joints.sample.receivedAtMs
+        : undefined,
+      lowTtlMs,
+    );
+  const batteryEnd =
+    now +
+    remaining(
+      next.battery?.status === "available"
+        ? next.battery.sample.receivedAtMs
+        : undefined,
+      batteryTtlMs,
+    );
+  function paint() {
+    if (epoch !== liveEpoch) return;
+    const time = performance.now();
+    if (time >= lowEnd) {
+      uncertain("Нет свежих данных K1");
+      return;
+    }
+    const showBattery =
+      next.battery?.status === "available" && time < batteryEnd;
+    const current: K1Snapshot =
+      showBattery || next.battery?.status !== "available"
+        ? next
+        : {
+            ...next,
+            battery: { status: "unavailable", reason: "battery_stale" },
+          };
+    applyLive(current);
+    showLiveStatus(current);
+    sampleExpiry = window.setTimeout(
+      paint,
+      Math.max(
+        1,
+        Math.ceil((showBattery ? Math.min(lowEnd, batteryEnd) : lowEnd) - time),
+      ),
+    );
+  }
+  paint();
+  return true;
+}
+
+async function pollLive(
+  epoch: number,
+  id: string,
+  label: string,
+): Promise<void> {
   if (epoch !== liveEpoch) return;
   try {
     const next = await currentK1Snapshot();
     if (epoch !== liveEpoch) return;
-    applyLive(next);
-    showLiveStatus(next);
-    if (["connecting", "connected"].includes(next.connection.status)) {
-      liveTimer = window.setTimeout(() => void pollLive(epoch), 500);
-    } else cancelLivePoll();
+    if (publishLive(next, epoch, id, label)) {
+      liveTimer = window.setTimeout(
+        () => void pollLive(epoch, id, label),
+        pollIntervalMs,
+      );
+    }
   } catch {
     if (epoch !== liveEpoch) return;
-    applyLive(null);
-    element("state").textContent = "Нет свежих данных K1";
-    // Keep an explicit Disconnect available to stop a possibly live backend.
+    uncertain("Нет свежих данных K1");
     notice("Не удалось получить состояние K1. Отключись перед новой попыткой.");
   }
 }
@@ -472,43 +621,30 @@ profileForm.addEventListener("submit", async (event) => {
   if (demoButton.disabled || !profile.value) return;
   const id = profile.value;
   const label = profile.selectedOptions[0].text;
-  cancelLivePoll();
+  leaveDisplayedSource();
+  const epoch = liveEpoch;
+  sessionStatus("Ожидаем данные выбранного K1…");
   demoButton.disabled = true;
   try {
     const next = await connectK1Profile(id);
-    const wasDemo = demo;
-    demo = false;
-    demoButton.setAttribute("aria-pressed", "false");
-    liveLabel = label;
-    if (wasDemo) {
-      panelElements.clear();
-      snapshot = next;
-      liveBatteryHistory.update(next, Date.now());
-      draw();
-    } else {
-      applyLive(next);
-    }
-    showLiveStatus(next);
-    if (["connecting", "connected"].includes(next.connection.status)) {
-      disconnect.hidden = false;
+    if (epoch !== liveEpoch) return;
+    if (publishLive(next, epoch, id, label)) {
       switchPage("dashboard");
-      liveTimer = window.setTimeout(() => void pollLive(liveEpoch), 500);
-    } else cancelLivePoll();
+      liveTimer = window.setTimeout(
+        () => void pollLive(epoch, id, label),
+        pollIntervalMs,
+      );
+    }
   } catch (error) {
-    applyLive(null);
-    element("state").textContent = "Нет свежих данных K1";
-    disconnect.hidden = false;
+    if (epoch !== liveEpoch) return;
+    uncertain("Не удалось подтвердить подключение K1");
     notice(typeof error === "string" ? error : "Не удалось подключиться к K1.");
   } finally {
     demoButton.disabled = false;
   }
 });
 
-disconnect.addEventListener("click", async () => {
-  await setDemo(false);
-  if (!liveLabel)
-    element("k1-profile-message").textContent = "Нет подключения.";
-});
+disconnect.addEventListener("click", () => void setDemo(false));
 
 function switchPage(page: string): void {
   cancelDockDrag?.();
@@ -528,26 +664,32 @@ function switchPage(page: string): void {
 async function setDemo(on: boolean): Promise<void> {
   if (demoButton.disabled) return;
   demoButton.disabled = true;
+  leaveDisplayedSource();
+  sessionStatus(on ? "Открываем демо…" : "Отключаемся…");
   try {
     const next = await switchFixture(on);
-    cancelLivePoll();
     snapshot = on ? next : null;
     demo = on;
-    panelElements.clear(); // A source change invalidates every data-bearing panel.
+    panelElements.clear();
     demoButton.setAttribute("aria-pressed", String(on));
     const charge = valueOf(snapshot?.battery)?.percent;
-    element("state").textContent = on
-      ? snapshot
-        ? "Демо Rust · " +
-          (charge === undefined
-            ? "нет данных заряда"
-            : "заряд " + charge + "%") +
-          " · команды отключены"
-        : "Веб-превью · команды отключены"
-      : "Нет подключения";
+    sessionStatus(
+      on
+        ? snapshot
+          ? "Демо Rust · " +
+            (charge === undefined
+              ? "нет данных заряда"
+              : "заряд " + charge + "%") +
+            " · команды отключены"
+          : "Веб-превью · команды отключены"
+        : "Нет подключения.",
+    );
     draw();
   } catch {
-    notice("Не удалось переключить демо K1.");
+    uncertain(
+      on ? "Не удалось включить демо K1." : "Отключение K1 не подтверждено.",
+    );
+    notice("Показания скрыты. Попробуй отключиться ещё раз.");
   } finally {
     demoButton.disabled = false;
   }
