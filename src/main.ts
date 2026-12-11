@@ -36,7 +36,6 @@ import {
 import { panelContent, type StatusTab } from "./panels";
 
 document.body.innerHTML = `
-  <header class="titlebar"><strong>PAcmaHS</strong><span>HUMANOID FOOTBALL</span></header>
   <div class="shell">
     <aside class="sidebar"><span class="side-label">ROBOTS</span><button class="robot" id="robot">◈ <span>Booster K1<small>Штатный робот</small></span></button><span class="side-label">РАБОЧАЯ ОБЛАСТЬ</span><p>Перетащи заголовок панели к краю другой панели, чтобы изменить сетку.</p></aside>
     <main>
