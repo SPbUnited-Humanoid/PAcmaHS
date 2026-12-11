@@ -199,7 +199,9 @@ test("dragging a panel by its header previews and persists the new placement", a
       undefined,
       { timeout: 2000 },
     );
+    assert.equal(await page.locator(".panel-drag-preview").count(), 1);
     await page.mouse.up();
+    assert.equal(await page.locator(".panel-drag-preview").count(), 0);
     await page.reload();
     const moved = await battery.boundingBox();
     const next = await camera.boundingBox();
@@ -209,6 +211,68 @@ test("dragging a panel by its header previews and persists the new placement", a
     await page.close();
   }
 });
+
+for (const viewport of [sizes[0], sizes[3]]) {
+  test(`the dragged panel follows the pointer without selecting text at ${viewport.width}px`, async () => {
+    const page = await fixture.browser.newPage({ viewport });
+    try {
+      await page.goto(fixture.url);
+      const source = page.locator('#dock [data-panel="joints"]');
+      const header = source.locator(".panel-header strong");
+      await header.scrollIntoViewIfNeeded();
+      const bounds = await header.boundingBox();
+      const original = await source.boundingBox();
+      assert(bounds && original);
+      const start = { x: bounds.x + 12, y: bounds.y + bounds.height / 2 };
+      const ghost = page.locator(".panel-drag-preview");
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await page.mouse.move(start.x + 3, start.y);
+      assert.equal(await ghost.count(), 0, "a click is not a drag");
+      await page.mouse.move(start.x + 19, start.y + 13, { steps: 4 });
+      assert.equal(
+        await ghost.count(),
+        1,
+        "show the panel above its original slot",
+      );
+      const first = await ghost.boundingBox();
+      assert(first);
+      assert.deepEqual(await source.boundingBox(), original);
+      assert.equal(await ghost.innerText(), await source.innerText());
+      assert.equal(await ghost.getAttribute("inert"), "");
+      assert.equal(await ghost.getAttribute("aria-hidden"), "true");
+      assert.equal(await page.locator("[data-dock]").count(), 0);
+      assert.equal(
+        await ghost.evaluate((node) => getComputedStyle(node).pointerEvents),
+        "none",
+      );
+      await page.mouse.move(start.x + 33, start.y + 20, { steps: 3 });
+      const next = await ghost.boundingBox();
+      assert(next);
+      assert.equal(next.x - first.x, 14);
+      assert.equal(next.y - first.y, 7);
+      assert.equal(await page.evaluate(() => getSelection().toString()), "");
+      assert.equal(
+        await page
+          .locator(".sidebar p")
+          .evaluate((node) => getComputedStyle(node).userSelect),
+        "none",
+      );
+      await page.keyboard.press("Escape");
+      assert.equal(await ghost.count(), 0);
+      assert.notEqual(
+        await page
+          .locator(".sidebar p")
+          .evaluate((node) => getComputedStyle(node).userSelect),
+        "none",
+      );
+      await page.mouse.up();
+      assert.deepEqual(await source.boundingBox(), original);
+    } finally {
+      await page.close();
+    }
+  });
+}
 
 test("hovering a status row highlights only that row", async () => {
   const page = await fixture.browser.newPage({ viewport: sizes[0] });
@@ -253,7 +317,11 @@ test("releasing a dragged panel outside the dock leaves the layout unchanged", a
     await page.mouse.down();
     await page.mouse.move(50, 20, { steps: 10 });
     assert.equal(await dock.getAttribute("data-dragging"), "true");
+    const ghost = page.locator(".panel-drag-preview");
+    assert.equal(await ghost.count(), 1);
+    assert.equal(await page.locator("[data-dock]").count(), 0);
     await page.mouse.up();
+    assert.equal(await ghost.count(), 0);
     assert.equal(await dock.getAttribute("data-dragging"), null);
     assert.deepEqual(await geometry(page), initial);
   } finally {
