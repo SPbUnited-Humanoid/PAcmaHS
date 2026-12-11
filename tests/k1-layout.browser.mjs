@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { workspaceBrowser } from "./browser-fixture.mjs";
 
@@ -320,6 +321,65 @@ test("unrelated layout and tab changes preserve mounted panels, inner scroll and
       () => document.querySelector("#dock").dataset.compact === "true",
     );
     assert(await ref.evaluate((el) => el === document.activeElement));
+  } finally {
+    await page.close();
+  }
+});
+
+test("the native minimum supports the full toolbar and a scrollable default dashboard", async () => {
+  const { app } = JSON.parse(
+    readFileSync(
+      new URL("../src-tauri/tauri.conf.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const { minWidth: width, minHeight: height } = app.windows[0];
+  assert.deepEqual({ width, height }, { width: 480, height: 520 });
+  const page = await fixture.browser.newPage({ viewport: { width, height } });
+  try {
+    await page.goto(fixture.url);
+    await page.locator("#dock article").first().waitFor();
+    await page.locator("#save").click();
+    await page
+      .locator("#name")
+      .fill("Длинное имя рабочей раскладки даже в узком окне");
+    await page.locator("#save-dialog .primary").click();
+    const geometry = await page.evaluate(() => {
+      const area = document.querySelector("#canvas"),
+        toolbar = document.querySelector(".toolbar");
+      const visible = [
+        ...toolbar.querySelectorAll("button, select, summary"),
+      ].filter(
+        (el) => el.offsetWidth > 0 && !el.closest("details:not([open]) div"),
+      );
+      return {
+        height: area.clientHeight,
+        overflow: area.scrollWidth - area.clientWidth,
+        scroll: area.scrollHeight > area.clientHeight,
+        buttons: visible.map((el) => {
+          const b = el.getBoundingClientRect();
+          return {
+            id: el.id || el.tagName,
+            left: b.left,
+            right: b.right,
+            top: b.top,
+            bottom: b.bottom,
+            fits:
+              b.left >= 0 &&
+              b.right <= innerWidth + 1 &&
+              b.top >= 0 &&
+              b.bottom < innerHeight,
+          };
+        }),
+      };
+    });
+    assert(geometry.height >= 140);
+    assert(geometry.overflow <= 1);
+    assert(geometry.scroll);
+    assert.deepEqual(
+      geometry.buttons.filter((b) => !b.fits),
+      [],
+    );
   } finally {
     await page.close();
   }
