@@ -53,3 +53,33 @@ test("import and delete require an explicit in-app confirmation", async () =>
     );
     assert.equal(await page.locator("#dock article").count(), 1);
   }));
+
+test("desktop export sends only JSON to the bounded native writer and reports the result", async () =>
+  withPage(async (page) => {
+    const exports = [];
+    await page.exposeFunction("recordExport", (cmd, args) => {
+      exports.push({ cmd, args });
+      return "/Fixture Downloads/PAcmaHS-layouts.json";
+    });
+    await page.evaluate(() => {
+      window.isTauri = true;
+      window.__TAURI_INTERNALS__ = {
+        invoke: (cmd, args) => window.recordExport(cmd, args),
+      };
+    });
+    await page.locator("summary").click();
+    await page.locator("#export").click();
+    await page.waitForFunction(() =>
+      document
+        .querySelector("#notice")
+        .textContent.includes("/Fixture Downloads/"),
+    );
+    assert.equal(exports.length, 1);
+    assert.equal(exports[0].cmd, "export_layout_backup");
+    assert.equal(exports[0].args.recovery, false);
+    assert.deepEqual(Object.keys(exports[0].args).sort(), [
+      "contents",
+      "recovery",
+    ]);
+    assert.equal(JSON.parse(exports[0].args.contents).version, 1);
+  }));

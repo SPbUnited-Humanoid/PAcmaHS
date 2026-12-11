@@ -1,4 +1,5 @@
 import "./workspace.css";
+import { exportLayout } from "./layout-export";
 import { bindJoystick } from "./joystick";
 import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
 import {
@@ -464,16 +465,18 @@ element("delete").addEventListener("click", async () => {
   draw();
   persist("Раскладка удалена");
 });
-element("export").addEventListener("click", () => {
-  const url = URL.createObjectURL(
-    new Blob([serialize(workspace)], { type: "application/json" }),
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "PAcmaHS-layouts.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
+async function writeExport(contents: string, recovery = false): Promise<void> {
+  try {
+    notice(await exportLayout(contents, recovery));
+  } catch {
+    notice(
+      "Не удалось сохранить файл. Проверь папку загрузок и свободное место.",
+    );
+  }
+}
+element("export").addEventListener("click", () =>
+  writeExport(serialize(workspace)),
+);
 const input = element<HTMLInputElement>("file");
 element("import").addEventListener("click", () => input.click());
 input.addEventListener("change", async () => {
