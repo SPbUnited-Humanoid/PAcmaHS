@@ -41,7 +41,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/merged-prs.json"
-          node scripts/release-candidate.mjs "$RUNNER_TEMP/merged-prs.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          node scripts/release-candidate.mjs "$RUNNER_TEMP/merged-prs.json" "$RUNNER_TEMP/releases.json"
 
       - name: Validate update mode
         id: updater

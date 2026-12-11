@@ -17,7 +17,27 @@ export function mergedPull(pulls, repository, sha) {
   );
 }
 
-export function releaseCandidate(pr, tags, changelog, repository) {
+// Every numeric tag reserves its number, but only a published stable ancestor
+// can be the baseline. A patch after a minor prerelease may still span a minor.
+function changelogBase(versions, releases, next) {
+  const published = new Set(
+    releases
+      .filter(
+        ({ draft, prerelease, published_at }) =>
+          draft === false && prerelease === false && published_at,
+      )
+      .map(({ tag_name }) => tag_name),
+  );
+  const stable = versions.filter((v) => published.has("v" + v.join(".")));
+  const last = stable.at(-1);
+  if (!last) return;
+  if (next[0] !== last[0]) return stable.find((v) => v[0] === last[0]);
+  if (next[1] !== last[1])
+    return stable.find((v) => v[0] === last[0] && v[1] === last[1]);
+  return last;
+}
+
+export function releaseCandidate(pr, tags, changelog, repository, releases) {
   const versions = tags
     .filter((tag) => tag.startsWith("v") && versionPattern.test(tag.slice(1)))
     .map((tag) => numbers(tag.slice(1)))
@@ -58,13 +78,7 @@ export function releaseCandidate(pr, tags, changelog, repository) {
       /(?:^|\n)## (?:Changelog|Изменения)\s*\r?\n([\s\S]*?)(?=\r?\n##\s|$)/i;
     const body =
       typeof pr.body === "string" ? pr.body.match(heading)?.[1]?.trim() : "";
-    const base = versions.find((v) =>
-      change === 0
-        ? v[0] === old[0]
-        : change === 1
-          ? v[0] === old[0] && v[1] === old[1]
-          : compare(v, old) === 0,
-    );
+    const base = changelogBase(versions, releases, candidates[change]);
     notes = (body || "- " + title + " (#" + pr.number + ")") + "\n";
     if (base) {
       const tag = "v" + base.join(".");
@@ -146,6 +160,7 @@ if (
         tags,
         read("CHANGELOG.md"),
         repo,
+        JSON.parse(read(process.argv[3])).flat(),
       );
       if (
         tagList("--list", "v" + version).includes("v" + version) &&
