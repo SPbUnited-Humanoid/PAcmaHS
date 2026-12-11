@@ -151,10 +151,10 @@ impl RobotBindings {
     pub(super) fn target(
         &self,
         id: &str,
-    ) -> Option<(SdkTarget, &Participant, Option<&Participant>)> {
+    ) -> Option<(&RobotChoice, SdkTarget, &Participant, Option<&Participant>)> {
         self.0
             .get(id)
-            .map(|p| (p.target, &p.low, p.battery.as_ref()))
+            .map(|p| (&p.choice, p.target, &p.low, p.battery.as_ref()))
     }
 }
 
@@ -177,7 +177,8 @@ mod tests {
     fn only_lookup_configured_ids_and_keep_battery_independent() {
         let entries = decode(json!([profile("a", A, Some(B))])).unwrap();
         assert_eq!(entries.choices()[0].id, "a");
-        let (target, low, battery) = entries.target("a").unwrap();
+        let (choice, target, low, battery) = entries.target("a").unwrap();
+        assert_eq!(choice.id, "a");
         assert_eq!(target.domain_id, 101);
         assert_eq!(low.as_str(), A.to_ascii_lowercase());
         assert_eq!(battery.unwrap().as_str(), B);

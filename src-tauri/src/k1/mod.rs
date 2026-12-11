@@ -8,7 +8,7 @@ pub use dto::*;
 pub use telemetry::{Battery, ImuReading, JointReading};
 
 use std::net::Ipv4Addr;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -61,17 +61,20 @@ impl K1Core {
 
     pub fn connect_pinned(
         &self,
-        profiles: &RobotBindings,
         robot_id: &str,
-        reader_path: &Path,
-    ) -> K1Snapshot {
+        resolve: impl FnOnce() -> Result<(RobotBindings, PathBuf), String>,
+    ) -> Result<K1Snapshot, String> {
         let mut session = self.session();
         // Always stop the old feed, even when the new selection is unavailable.
         *session = Session::disconnected(Reason::UserDisconnected);
+        // Resolve inside this lock: a failed file read or executable lookup must leave
+        // the old reader stopped, and a concurrent disconnect cannot pass the replacement.
+        let (profiles, reader_path) = resolve()?;
         *session = match profiles.target(robot_id) {
-            Some((target, low, battery)) => {
-                match SdkReader::start_pinned(reader_path, target, low, battery) {
+            Some((choice, target, low, battery)) => {
+                match SdkReader::start_pinned(&reader_path, target, low, battery) {
                     Ok(reader) => Session::Stock {
+                        profile: Some(choice.clone()),
                         target,
                         started: Instant::now(),
                         reader,
@@ -81,7 +84,7 @@ impl K1Core {
             }
             None => Session::unavailable(Source::StockSdk, Reason::TargetIdentityUnverified, None),
         };
-        session.snapshot()
+        Ok(session.snapshot())
     }
 
     pub fn disconnect(&self) -> K1Snapshot {
@@ -99,6 +102,7 @@ enum Session {
     Inactive(Connection),
     Demo(Telemetry),
     Stock {
+        profile: Option<RobotChoice>,
         target: SdkTarget,
         started: Instant,
         reader: SdkReader,
@@ -141,6 +145,7 @@ impl Session {
                 };
                 match SdkReader::start(target) {
                     Ok(reader) => Self::Stock {
+                        profile: None,
                         target,
                         started,
                         reader,
@@ -164,11 +169,14 @@ impl Session {
                 readings(connection, Source::Demo, telemetry, None)
             }
             Self::Stock {
+                profile,
                 target,
                 started,
                 reader,
             } => {
-                let snapshot = stock_snapshot(*target, *started, &reader.state(), Instant::now());
+                let mut snapshot =
+                    stock_snapshot(*target, *started, &reader.state(), Instant::now());
+                snapshot.profile = profile.clone();
                 if snapshot.connection.status == ConnectionStatus::Disconnected {
                     *self = Self::Inactive(snapshot.connection);
                 }
@@ -286,6 +294,23 @@ mod tests {
 
     fn target() -> SdkTarget {
         sdk_target("192.0.2.10", 0).unwrap()
+    }
+
+    #[test]
+    fn failing_to_resolve_a_new_profile_leaves_no_previous_session() {
+        let core = K1Core::default();
+        assert_eq!(
+            core.connect_from_ui(ConnectRequest::Demo {})
+                .connection
+                .status,
+            ConnectionStatus::Demo
+        );
+        let result = core.connect_pinned("fixture", || Err("unreadable manifest".into()));
+        assert!(result.is_err());
+        let next = core.snapshot();
+        assert_eq!(next.connection.status, ConnectionStatus::Disconnected);
+        assert!(matches!(next.joints, Readout::Unavailable { .. }));
+        assert!(next.profile.is_none());
     }
 
     #[test]

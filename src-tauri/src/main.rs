@@ -78,9 +78,11 @@ fn k1_connect_pinned(
     if *gate {
         return Err("Дождись завершения обновления приложения.".into());
     }
-    let profiles = RobotBindings::load(&k1_profile_path(&app)?)
-        .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
-    Ok(core.connect_pinned(&profiles, &robot_id, &packaged_k1_reader()?))
+    core.connect_pinned(&robot_id, || {
+        let profiles = RobotBindings::load(&k1_profile_path(&app)?)
+            .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
+        Ok((profiles, packaged_k1_reader()?))
+    })
 }
 
 #[tauri::command(async)]
@@ -105,12 +107,23 @@ fn dualsense_snapshot(input: State<'_, DualSense>) -> Option<Sample> {
     input.snapshot()
 }
 
+fn reset_reader_on_page_load(core: &K1Core, label: &str, phase: tauri::webview::PageLoadEvent) {
+    if label == "main" && matches!(phase, tauri::webview::PageLoadEvent::Started) {
+        core.disconnect();
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(app_update::Updates::default())
         .manage(K1Core::default())
         .manage(DualSense::default())
+        // A reloaded/replaced renderer has lost its source identity and poll timer.
+        // Do not keep a subscriber running behind a UI that starts disconnected.
+        .on_page_load(|view, load| {
+            reset_reader_on_page_load(&view.state::<K1Core>(), view.label(), load.event());
+        })
         .setup(|app| {
             if app.config().plugins.0.contains_key("updater") {
                 app.handle()
@@ -145,4 +158,25 @@ fn main() {
                 app.state::<K1Core>().disconnect();
             }
         });
+}
+
+#[cfg(test)]
+mod session_lifecycle_tests {
+    use super::*;
+    use pacmahs::k1::ConnectionStatus;
+    use tauri::webview::PageLoadEvent;
+
+    #[test]
+    fn only_a_new_main_renderer_drops_the_old_session() {
+        let core = K1Core::default();
+        core.connect_from_ui(ConnectRequest::Demo {});
+        reset_reader_on_page_load(&core, "other", PageLoadEvent::Started);
+        reset_reader_on_page_load(&core, "main", PageLoadEvent::Finished);
+        assert_eq!(core.snapshot().connection.status, ConnectionStatus::Demo);
+        reset_reader_on_page_load(&core, "main", PageLoadEvent::Started);
+        assert_eq!(
+            core.snapshot().connection.status,
+            ConnectionStatus::Disconnected
+        );
+    }
 }
