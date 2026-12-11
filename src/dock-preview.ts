@@ -6,26 +6,6 @@ export const dockEasing = "cubic-bezier(.22,.82,.22,1)";
 export const reduceDockMotion = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-// The rect is sampled from the painted panel, including its current FLIP
-// transform. The side is chosen on entry, not by hidden mid-panel boundaries.
-export function nearestDockEdge(
-  x: number,
-  y: number,
-  box: DOMRect,
-  compact: boolean,
-): Edge {
-  const dy = (y - box.top) / box.height;
-  if (compact) return dy < 0.5 ? "top" : "bottom";
-  const dx = (x - box.left) / box.width;
-  const edges: [number, Edge][] = [
-    [dx, "left"],
-    [1 - dx, "right"],
-    [dy, "top"],
-    [1 - dy, "bottom"],
-  ];
-  return edges.reduce((a, b) => (a[0] <= b[0] ? a : b))[1];
-}
-
 export function asDockTransform(
   x: number,
   y: number,

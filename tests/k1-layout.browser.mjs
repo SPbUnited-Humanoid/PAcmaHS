@@ -502,13 +502,13 @@ test("compact preview keeps full width and commits its projected order without m
     await page.mouse.down();
     const view = await page.locator("#canvas").boundingBox();
     assert(view);
-    // Scroll as part of the gesture, then hit the top half of Camera.
+    // Scroll as part of the gesture, then hit the visible top rail on Camera.
     await page.locator("#canvas").evaluate((el) => {
       el.scrollTop = 90;
     });
     const cam = await camera.boundingBox();
-    assert(cam && cam.y + cam.height * 0.25 > view.y);
-    await page.mouse.move(cam.x + cam.width * 0.5, cam.y + cam.height * 0.25);
+    assert(cam && cam.y + 10 > view.y);
+    await page.mouse.move(cam.x + cam.width * 0.5, cam.y + 10);
     const slot = page.locator('[data-dock-slot="motion"]');
     await slot.waitFor({ timeout: 2500 });
     const planned = await slot.boundingBox({ timeout: 2000 });
@@ -575,7 +575,7 @@ test("docking preserves a moved table and split resizing uses the new pane", asy
   }
 });
 
-test("retargets only across the current visible panels and accepts the live slot", async () => {
+test("uses visible focus rails without reordering other panels", async () => {
   const page = await fixture.browser.newPage({
     viewport: sizes[0],
     reducedMotion: "reduce",
@@ -583,6 +583,11 @@ test("retargets only across the current visible panels and accepts the live slot
   try {
     await page.goto(fixture.url);
     const status = page.locator('[data-panel="joints"]');
+    const order = () =>
+      page
+        .locator("#dock [data-panel]:not([data-panel=joints])")
+        .evaluateAll((panels) => panels.map((p) => p.dataset.panel));
+    const originalOrder = await order();
     const motion = page.locator('[data-panel="motion"]');
     const head = page.locator('[data-panel="head"]');
     const start = await status.locator(".panel-header").boundingBox();
@@ -597,16 +602,47 @@ test("retargets only across the current visible panels and accepts the live slot
     const slot = page.locator('[data-dock-slot="joints"]');
     await slot.waitFor({ timeout: 2000 });
     assert.equal(await motion.getAttribute("data-dock"), "left");
+    assert.deepEqual(await order(), originalOrder);
 
     const visibleMotion = await motion.boundingBox();
-    assert(visibleMotion && oldMotion.x > visibleMotion.x + 8);
+    assert(visibleMotion);
     const y = visibleMotion.y + visibleMotion.height * 0.5;
-    await page.mouse.move(oldMotion.x + 8, y);
     const planBefore = await slot.boundingBox();
-    // Cross the old border while staying over the same visible Motion pane.
-    await page.mouse.move(oldMotion.x - 8, y, { steps: 4 });
+    // Travel inside the currently visible pane without crossing into a rail.
+    await page.mouse.move(visibleMotion.x + visibleMotion.width * 0.35, y);
+    await page.mouse.move(visibleMotion.x + visibleMotion.width * 0.62, y, {
+      steps: 4,
+    });
     assert.deepEqual(await slot.boundingBox({ timeout: 1000 }), planBefore);
     assert.equal(await motion.getAttribute("data-dock"), "left");
+
+    const rail = page.locator(".dock-rail[data-for=motion][data-side=left]");
+    const left = await rail.boundingBox();
+    assert(left);
+    await page.mouse.move(
+      left.x + left.width * 0.4,
+      left.y + left.height * 0.6,
+    );
+    await page.waitForFunction(
+      () =>
+        !!document.querySelector(
+          ".dock-rail[data-for=motion][data-side=left][data-under-pointer]",
+        ),
+    );
+    assert.equal(
+      await rail.evaluate((e) =>
+        Number(getComputedStyle(e, "::before").opacity),
+      ),
+      0.25,
+    );
+    const distant = await page
+      .locator(".dock-rail")
+      .evaluateAll((nodes) =>
+        Math.min(
+          ...nodes.map((e) => Number(getComputedStyle(e, "::before").opacity)),
+        ),
+      );
+    assert(distant < 0.03, "distant guides remain faint");
 
     const visibleHead = await head.boundingBox();
     assert(visibleHead);
@@ -624,6 +660,8 @@ test("retargets only across the current visible panels and accepts the live slot
     assert.deepEqual(await slot.boundingBox(), plan);
     await page.mouse.up();
     assert.deepEqual(await status.boundingBox(), plan);
+    assert.deepEqual(await order(), originalOrder);
+    assert.equal(await page.locator(".dock-rail").count(), 0);
   } finally {
     await page.close();
   }

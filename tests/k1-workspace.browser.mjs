@@ -199,7 +199,7 @@ test("an unchanged drop in the compact stack preserves pane heights and the wide
         await page.mouse.down();
         await page.mouse.move(
           target.x + target.width / 2,
-          target.y + target.height * (edge === "bottom" ? 0.75 : 0.25),
+          edge === "bottom" ? target.y + target.height - 10 : target.y + 10,
           { steps: 5 },
         );
         const slot = page.locator('[data-dock-slot="camera"]');
