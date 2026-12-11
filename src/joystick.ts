@@ -109,10 +109,41 @@ export function bindJoystick(panel: HTMLElement): void {
       ).toFixed(2);
   };
 
+  const returnAnimations = new WeakMap<HTMLElement, Animation>();
+  const stopReturn = (pad: HTMLElement) => {
+    returnAnimations.get(pad)?.cancel();
+    returnAnimations.delete(pad);
+  };
   const center = (pad: HTMLElement) => {
-    pad.dataset.centering = "true";
-    state[pad.dataset.joystickPad as Channel] = zero();
+    const channel = pad.dataset.joystickPad as Channel;
+    const wasMoved = state[channel].x !== 0 || state[channel].y !== 0;
+    const knob = pad.querySelector("i")!;
+    // Get the start from the current layout. A CSS transition may not start
+    // when the drag and release are coalesced into a single WebView frame.
+    const position = () => {
+      const { left, top } = getComputedStyle(knob);
+      return { left, top };
+    };
+    const from =
+      wasMoved &&
+      !mirroring &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches &&
+      knob.getClientRects().length
+        ? position()
+        : null;
+    if (wasMoved) stopReturn(pad);
+    state[channel] = zero();
     paint();
+    if (!from) return;
+    const target = position();
+    if (target.left === from.left && target.top === from.top) return;
+    returnAnimations.set(
+      pad,
+      knob.animate([from, target], {
+        duration: 160,
+        easing: "ease-out",
+      }),
+    );
   };
   mode.addEventListener("change", () => {
     useManual();
@@ -140,7 +171,7 @@ export function bindJoystick(panel: HTMLElement): void {
     pad.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || activePointer !== null) return;
       activePointer = event.pointerId;
-      delete pad.dataset.centering;
+      stopReturn(pad);
       pad.focus({ preventScroll: true });
       pad.setPointerCapture(event.pointerId);
       updatePointer(event);
@@ -155,7 +186,8 @@ export function bindJoystick(panel: HTMLElement): void {
       if (state.mode === "spring") center(pad);
     };
     pad.addEventListener("pointerup", (event) => {
-      if (event.pointerId === activePointer) updatePointer(event);
+      if (event.pointerId === activePointer && state.mode === "fixed")
+        updatePointer(event);
       finish(event);
     });
     interruptInput.set(pad, () => {
@@ -189,7 +221,7 @@ export function bindJoystick(panel: HTMLElement): void {
       } else {
         const move = moves[event.key];
         if (!move) return;
-        delete pad.dataset.centering;
+        stopReturn(pad);
         heldKeys.add(event.key);
         const point = state[channel];
         state[channel] = {
