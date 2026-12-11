@@ -58,7 +58,7 @@ import { panelContent, type StatusTab } from "./panels";
 
 document.body.innerHTML = `
   <div class="shell">
-    <aside class="sidebar"><span class="side-label">ROBOTS</span><button class="robot" id="robot">◈ <span>Booster K1<small>Штатный робот</small></span></button><span class="side-label">РАБОЧАЯ ОБЛАСТЬ</span><p>Перетащи заголовок панели к краю другой панели, чтобы изменить сетку.</p></aside>
+    <aside class="sidebar"><span class="side-label">ROBOTS</span><button class="robot" id="robot">◈ <span>Booster K1<small>Штатный робот</small></span></button><span class="side-label">РАБОЧАЯ ОБЛАСТЬ</span></aside>
     <main>
       <nav class="tabs" aria-label="Рабочая область"><button data-page="dashboard">Booster K1</button><button data-page="connection">Подключение</button><button data-page="behavior-map">Карта поведения</button></nav>
       <section id="dashboard">
