@@ -1,3 +1,4 @@
+import { chart } from "./chart";
 import type { Panel } from "./layout";
 import { valueOf, type K1Snapshot } from "./k1-client";
 
@@ -25,44 +26,6 @@ const jointNames = [
 const offline = (label: string) =>
   '<div class="offline"><i></i>' + label + "</div>";
 const grid = '<div class="control-grid" aria-hidden="true"><i></i></div>';
-
-function chart(kind: "battery" | "temperature", demo: boolean): string {
-  const values =
-    kind === "battery"
-      ? ["100%", "75%", "50%", "25%", "0%"]
-      : ["55°", "50°", "45°", "40°", "35°"];
-  const series =
-    kind === "battery"
-      ? [[31, 31, 34, 34, 36, 36, 41, 41, 46, 46]]
-      : [
-          [66, 64, 42, 43, 24, 21, 21, 36, 42, 48],
-          [78, 71, 66, 50, 36, 36, 30, 42, 45, 50],
-          [92, 82, 82, 66, 66, 55, 55, 52, 48, 47],
-          [104, 100, 91, 91, 82, 72, 81, 69, 78, 75],
-        ];
-  return (
-    '<div class="chart"><div class="chart-axis">' +
-    values.map((v) => "<span>" + v + "</span>").join("") +
-    '</div><div class="plot">' +
-    (demo
-      ? '<svg viewBox="0 0 270 120" preserveAspectRatio="none" role="img" aria-label="Демонстрационные данные">' +
-        series
-          .map(
-            (line, i) =>
-              '<polyline class="series series-' +
-              i +
-              '" points="' +
-              line
-                .map((y, x) => (x * 270) / (line.length - 1) + "," + y)
-                .join(" ") +
-              '"/>',
-          )
-          .join("") +
-        "</svg>"
-      : '<span class="no-series">Нет телеметрии</span>') +
-    '</div><div class="chart-time"><span>−5 мин</span><span>−2 мин</span><span>Сейчас</span></div></div>'
-  );
-}
 
 export function panelContent(
   id: Panel,
