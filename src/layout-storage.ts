@@ -59,9 +59,9 @@ export const serialize = (workspace: Workspace): string =>
   JSON.stringify({ version: 1, ...workspace }, null, 2);
 
 /**
- * A writer remembers the exact bytes it loaded. Do not silently overwrite
- * another window's changes. Web Locks serialize the compare/write where the
- * WebView supports them; older engines still reject an already stale basis.
+ * A writer remembers the exact bytes it loaded. Reject a stale basis before
+ * writing. Keep the write synchronous so an immediate reload cannot discard
+ * an already completed UI gesture while a storage task is still queued.
  */
 export function createWorkspacePersistence(getStorage = () => localStorage) {
   let basis: string | null = null;
@@ -77,19 +77,14 @@ export function createWorkspacePersistence(getStorage = () => localStorage) {
     basis = current;
     return value;
   }
-  async function save(workspace: Workspace, archive = false): Promise<boolean> {
+  function save(workspace: Workspace, archive = false): boolean {
     const bytes = serialize(workspace);
-    const write = () => {
-      const storage = getStorage();
-      if (!initialized || storage.getItem(key) !== basis) return false;
-      if (archive && basis !== null) archiveWorkspace(basis, storage);
-      storage.setItem(key, bytes);
-      basis = bytes;
-      return true;
-    };
-    return globalThis.navigator?.locks
-      ? navigator.locks.request(key, write)
-      : write();
+    const storage = getStorage();
+    if (!initialized || storage.getItem(key) !== basis) return false;
+    if (archive && basis !== null) archiveWorkspace(basis, storage);
+    storage.setItem(key, bytes);
+    basis = bytes;
+    return true;
   }
   return { load, save };
 }

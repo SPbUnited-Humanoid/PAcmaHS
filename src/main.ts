@@ -158,7 +158,7 @@ element("repair-storage").addEventListener("click", async () => {
   )
     return;
   try {
-    if (!(await workspacePersistence.save(workspace, true))) {
+    if (!workspacePersistence.save(workspace, true)) {
       showStorageConflict();
       return;
     }
@@ -205,7 +205,7 @@ element("reload-workspace").addEventListener("click", async () => {
   }
 });
 
-async function persist(message?: string): Promise<void> {
+function persist(message?: string): void {
   if (storageConflict) {
     showStorageConflict();
     return;
@@ -217,7 +217,7 @@ async function persist(message?: string): Promise<void> {
     return;
   }
   try {
-    if (!(await workspacePersistence.save(workspace))) {
+    if (!workspacePersistence.save(workspace)) {
       showStorageConflict();
       return;
     }
@@ -1158,7 +1158,7 @@ input.addEventListener("change", async () => {
       ))
     )
       return;
-    if (!(await workspacePersistence.save(imported, storageBlocked))) {
+    if (!workspacePersistence.save(imported, storageBlocked)) {
       showStorageConflict();
       return;
     }
