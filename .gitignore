@@ -60,3 +60,6 @@ PROMPTS.md
 # Track project skills; keep other agent state local.
 /.agents/*
 !/.agents/skills/
+
+# Generated Graphify maps are local or CI artifacts.
+/graphify-out/
