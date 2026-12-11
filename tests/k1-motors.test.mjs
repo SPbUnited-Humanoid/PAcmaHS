@@ -100,12 +100,13 @@ test("no measured current from battery, stale samples or virtual ankle angles", 
 
 test("CAD atlas has 22 separately addressable actuator IDs in manual/SDK order, with physical cranks above the foot", async () => {
   const { readFile } = await import("node:fs/promises");
-  const data = JSON.parse(
+  const atlas = JSON.parse(
     await readFile(
       new URL("../src/motors/assets/zones.json", import.meta.url),
       "utf8",
     ),
   );
+  const { motors: data, image, viewBox, svgTransform } = atlas;
   const names = [
     "aahead_yaw_joint",
     "aahead_pitch_joint",
@@ -130,10 +131,47 @@ test("CAD atlas has 22 separately addressable actuator IDs in manual/SDK order, 
     data.map((z) => z.joint),
     names,
   );
-  assert.equal(new Set(data.map((z) => z.path)).size, 22);
+  assert.deepEqual(
+    data.map((z) => z.id),
+    Array.from({ length: 22 }, (_, i) => i),
+  );
+  assert.equal(image.width / viewBox[2], image.height / viewBox[3]);
+  assert.equal(new Set(data.map((z) => z.svg.join(","))).size, 22);
   for (const z of data) {
     assert.ok(z.x >= 0 && z.x < 480 && z.y >= 0 && z.y < 720);
-    assert.match(z.path, /^M[\d.,-]+(?:a[\d., -]+){2}Z$/);
+    assert.equal(z.geometry, "axis-only");
+    assert.equal(Object.hasOwn(z, "path"), false);
+    assert.ok(
+      Math.abs(z.x - (image.x + (z.svg[0] * image.height) / viewBox[3])) <
+        0.000002,
+    );
+    assert.ok(
+      Math.abs(z.y - (image.y + (z.svg[1] * image.height) / viewBox[3])) <
+        0.000002,
+    );
+    assert.ok(
+      Math.abs(
+        z.svg[0] -
+          ((z.center_m[1] - svgTransform.minY) * svgTransform.scale +
+            svgTransform.padding),
+      ) < 0.002,
+    );
+    assert.ok(
+      Math.abs(
+        z.svg[1] -
+          ((svgTransform.maxZ - z.center_m[2]) * svgTransform.scale +
+            svgTransform.padding),
+      ) < 0.002,
+    );
+  }
+  for (const [upper, lower, knee] of [
+    [14, 15, 13],
+    [20, 21, 19],
+  ]) {
+    assert.ok(data[knee].y < data[upper].y);
+    assert.ok(
+      Math.abs(data[upper].center_m[1] - data[lower].center_m[1]) > 0.04,
+    );
   }
   assert.ok(data[14].y < data[15].y && data[20].y < data[21].y);
 });

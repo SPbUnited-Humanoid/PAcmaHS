@@ -1,134 +1,250 @@
-[
-  {
-    "joint": "aahead_yaw_joint",
-    "x": 239.9,
-    "y": 213.85,
-    "path": "M229.90,213.85a10,5 0 1,0 20,0a10,5 0 1,0 -20,0Z"
+{
+  "pose": "NUSim ready; Left_Shoulder_Roll=-1.18, Right_Shoulder_Roll=1.18",
+  "camera": "orthographic from +X, screen right is robot left (+Y)",
+  "viewBox": [0, 0, 1482, 2236],
+  "svgTransform": {
+    "minY": -0.3104962098210396,
+    "maxZ": 0.9576840422283704,
+    "scale": 2262.7087645588385,
+    "padding": 38.0
   },
-  {
-    "joint": "aahead_pitch_joint",
-    "x": 239.9,
-    "y": 197.42,
-    "path": "M228.90,197.42a11,7 0 1,0 22,0a11,7 0 1,0 -22,0Z"
+  "image": {
+    "x": 76.95348837209303,
+    "y": 112.0,
+    "width": 326.09302325581393,
+    "height": 492.0
   },
-  {
-    "joint": "aaleft_shoulder_pitch_joint",
-    "x": 278.24,
-    "y": 228.99,
-    "path": "M270.24,228.99a8,8 0 1,0 16,0a8,8 0 1,0 -16,0Z"
+  "authority": {
+    "physicalAxes": "BoosterRobotics/booster_assets:12a97516f57469078707afb587a5f84c1cb110d1/robots/K1/K1_22dof_parallel.xml",
+    "poseAndFrame": "NUbots/NUSim:37f2b3fd806308291facc4d465dce45d39e10810/mujoco/models/k1/K1_22dof.xml",
+    "covers": "none: coordinates are axis points, not CAD housings"
   },
-  {
-    "joint": "left_shoulder_roll_joint",
-    "x": 312.1,
-    "y": 235.71,
-    "path": "M300.10,235.71a12,10 0 1,0 24,0a12,10 0 1,0 -24,0Z"
+  "crossChecks": {
+    "commonActuators": 18,
+    "maxAnchorDifference_m": 0.0,
+    "maxAxisVectorDifference": 0.0,
+    "checkedSvg": true
   },
-  {
-    "joint": "left_elbow_pitch_joint",
-    "x": 320.52,
-    "y": 256.16,
-    "path": "M310.52,256.16a10,7 0 1,0 20,0a10,7 0 1,0 -20,0Z"
-  },
-  {
-    "joint": "left_elbow_yaw_joint",
-    "x": 343.56,
-    "y": 312.09,
-    "path": "M333.56,312.09a10,10 0 1,0 20,0a10,10 0 1,0 -20,0Z"
-  },
-  {
-    "joint": "aaright_shoulder_pitch_joint",
-    "x": 201.57,
-    "y": 228.99,
-    "path": "M193.57,228.99a8,8 0 1,0 16,0a8,8 0 1,0 -16,0Z"
-  },
-  {
-    "joint": "right_shoulder_roll_joint",
-    "x": 167.71,
-    "y": 235.71,
-    "path": "M155.71,235.71a12,10 0 1,0 24,0a12,10 0 1,0 -24,0Z"
-  },
-  {
-    "joint": "right_elbow_pitch_joint",
-    "x": 159.29,
-    "y": 256.16,
-    "path": "M149.29,256.16a10,7 0 1,0 20,0a10,7 0 1,0 -20,0Z"
-  },
-  {
-    "joint": "right_elbow_yaw_joint",
-    "x": 136.24,
-    "y": 312.09,
-    "path": "M126.24,312.09a10,10 0 1,0 20,0a10,10 0 1,0 -20,0Z"
-  },
-  {
-    "joint": "left_hip_pitch_joint",
-    "x": 287.7,
-    "y": 359.18,
-    "path": "M274.70,359.18a13,5 0 1,0 26,0a13,5 0 1,0 -26,0Z"
-  },
-  {
-    "joint": "left_hip_roll_joint",
-    "x": 287.7,
-    "y": 372.13,
-    "path": "M274.70,372.13a13,6 0 1,0 26,0a13,6 0 1,0 -26,0Z"
-  },
-  {
-    "joint": "left_hip_yaw_joint",
-    "x": 287.7,
-    "y": 396.28,
-    "path": "M273.70,396.28a14,8 0 1,0 28,0a14,8 0 1,0 -28,0Z"
-  },
-  {
-    "joint": "left_knee_pitch_joint",
-    "x": 287.7,
-    "y": 454.53,
-    "path": "M274.70,454.53a13,8 0 1,0 26,0a13,8 0 1,0 -26,0Z"
-  },
-  {
-    "joint": "left_ankle_drive_a_joint",
-    "x": 294.8,
-    "y": 497.25,
-    "path": "M287.80,497.25a7,12 0 1,0 14,0a7,12 0 1,0 -14,0Z"
-  },
-  {
-    "joint": "left_ankle_drive_b_joint",
-    "x": 280.8,
-    "y": 530.21,
-    "path": "M273.80,530.21a7,12 0 1,0 14,0a7,12 0 1,0 -14,0Z"
-  },
-  {
-    "joint": "right_hip_pitch_joint",
-    "x": 192.11,
-    "y": 359.18,
-    "path": "M179.11,359.18a13,5 0 1,0 26,0a13,5 0 1,0 -26,0Z"
-  },
-  {
-    "joint": "right_hip_roll_joint",
-    "x": 192.11,
-    "y": 372.13,
-    "path": "M179.11,372.13a13,6 0 1,0 26,0a13,6 0 1,0 -26,0Z"
-  },
-  {
-    "joint": "right_hip_yaw_joint",
-    "x": 192.11,
-    "y": 396.28,
-    "path": "M178.11,396.28a14,8 0 1,0 28,0a14,8 0 1,0 -28,0Z"
-  },
-  {
-    "joint": "right_knee_pitch_joint",
-    "x": 192.11,
-    "y": 454.53,
-    "path": "M179.11,454.53a13,8 0 1,0 26,0a13,8 0 1,0 -26,0Z"
-  },
-  {
-    "joint": "right_ankle_drive_a_joint",
-    "x": 185.01,
-    "y": 497.25,
-    "path": "M178.01,497.25a7,12 0 1,0 14,0a7,12 0 1,0 -14,0Z"
-  },
-  {
-    "joint": "right_ankle_drive_b_joint",
-    "x": 199.01,
-    "y": 530.21,
-    "path": "M192.01,530.21a7,12 0 1,0 14,0a7,12 0 1,0 -14,0Z"
-  }
-]
+  "motors": [
+    {
+      "id": 0,
+      "joint": "aahead_yaw_joint",
+      "x": 239.903733,
+      "y": 213.854693,
+      "svg": [740.562495, 462.900598],
+      "center_m": [0.0056, 0.0, 0.7699],
+      "axis_xyz": [0.0, 0.0, 1.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 1,
+      "joint": "aahead_pitch_joint",
+      "x": 239.903733,
+      "y": 197.424756,
+      "svg": [740.562495, 388.231209],
+      "center_m": [0.0056, 0.0, 0.8029],
+      "axis_xyz": [0.0, 1.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 2,
+      "joint": "aaleft_shoulder_pitch_joint",
+      "x": 278.240253,
+      "y": 228.990151,
+      "svg": [914.79107, 531.686945],
+      "center_m": [0.0, 0.077, 0.7395],
+      "axis_xyz": [0.0, 1.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 3,
+      "joint": "left_shoulder_roll_joint",
+      "x": 312.095881,
+      "y": 235.711489,
+      "svg": [1068.655266, 562.233513],
+      "center_m": [0.0025, 0.145, 0.726],
+      "axis_xyz": [1.0, 0.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 4,
+      "joint": "left_elbow_pitch_joint",
+      "x": 320.521814,
+      "y": 256.163472,
+      "svg": [1106.948734, 655.181959],
+      "center_m": [0.0025, 0.161924, 0.684922],
+      "axis_xyz": [0.0, 0.380925, -0.924606],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 5,
+      "joint": "left_elbow_yaw_joint",
+      "x": 343.564735,
+      "y": 312.094777,
+      "svg": [1211.67225, 909.373826],
+      "center_m": [0.0025, 0.208206, 0.572582],
+      "axis_xyz": [0.0, 0.924606, 0.380925],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 6,
+      "joint": "aaright_shoulder_pitch_joint",
+      "x": 201.567213,
+      "y": 228.990151,
+      "svg": [566.33392, 531.686945],
+      "center_m": [0.0, -0.077, 0.7395],
+      "axis_xyz": [0.0, 1.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 7,
+      "joint": "right_shoulder_roll_joint",
+      "x": 167.711585,
+      "y": 235.711489,
+      "svg": [412.469724, 562.233513],
+      "center_m": [0.0025, -0.145, 0.726],
+      "axis_xyz": [1.0, 0.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 8,
+      "joint": "right_elbow_pitch_joint",
+      "x": 159.285652,
+      "y": 256.163472,
+      "svg": [374.176257, 655.181959],
+      "center_m": [0.0025, -0.161924, 0.684922],
+      "axis_xyz": [0.0, 0.380925, 0.924606],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 9,
+      "joint": "right_elbow_yaw_joint",
+      "x": 136.242732,
+      "y": 312.094777,
+      "svg": [269.452741, 909.373826],
+      "center_m": [0.0025, -0.208206, 0.572582],
+      "axis_xyz": [0.0, -0.924606, 0.380925],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 10,
+      "joint": "left_hip_pitch_joint",
+      "x": 287.699914,
+      "y": 359.184956,
+      "svg": [957.782537, 1123.385287],
+      "center_m": [0.0, 0.096, 0.478],
+      "axis_xyz": [0.0, 1.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 11,
+      "joint": "left_hip_roll_joint",
+      "x": 287.699914,
+      "y": 372.129755,
+      "svg": [957.782537, 1182.215714],
+      "center_m": [0.0, 0.096, 0.452],
+      "axis_xyz": [1.0, 0.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 12,
+      "joint": "left_hip_yaw_joint",
+      "x": 287.699914,
+      "y": 396.276784,
+      "svg": [957.782537, 1291.95709],
+      "center_m": [0.012, 0.096, 0.4035],
+      "axis_xyz": [0.0, 0.0, 1.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 13,
+      "joint": "left_knee_pitch_joint",
+      "x": 287.699914,
+      "y": 454.528379,
+      "svg": [957.782537, 1556.694015],
+      "center_m": [-0.002, 0.096, 0.2865],
+      "axis_xyz": [0.0, 1.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 14,
+      "joint": "left_ankle_drive_a_joint",
+      "x": 299.748535,
+      "y": 495.173767,
+      "svg": [1012.540089, 1741.415739],
+      "center_m": [-0.003482, 0.1202, 0.204863],
+      "axis_xyz": [0.0, 1.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 15,
+      "joint": "left_ankle_drive_b_joint",
+      "x": 275.850444,
+      "y": 524.259605,
+      "svg": [903.930068, 1873.602594],
+      "center_m": [-0.011678, 0.0722, 0.146443],
+      "axis_xyz": [0.0, 1.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 16,
+      "joint": "right_hip_pitch_joint",
+      "x": 192.107552,
+      "y": 359.184956,
+      "svg": [523.342454, 1123.385287],
+      "center_m": [0.0, -0.096, 0.478],
+      "axis_xyz": [0.0, 1.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 17,
+      "joint": "right_hip_roll_joint",
+      "x": 192.107552,
+      "y": 372.129755,
+      "svg": [523.342454, 1182.215714],
+      "center_m": [0.0, -0.096, 0.452],
+      "axis_xyz": [1.0, 0.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 18,
+      "joint": "right_hip_yaw_joint",
+      "x": 192.107552,
+      "y": 396.276784,
+      "svg": [523.342454, 1291.95709],
+      "center_m": [0.012, -0.096, 0.4035],
+      "axis_xyz": [0.0, 0.0, 1.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 19,
+      "joint": "right_knee_pitch_joint",
+      "x": 192.107552,
+      "y": 454.528379,
+      "svg": [523.342454, 1556.694015],
+      "center_m": [-0.002, -0.096, 0.2865],
+      "axis_xyz": [0.0, 1.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 20,
+      "joint": "right_ankle_drive_a_joint",
+      "x": 180.058932,
+      "y": 495.173767,
+      "svg": [468.584902, 1741.415739],
+      "center_m": [-0.003482, -0.1202, 0.204863],
+      "axis_xyz": [0.0, 1.0, 0.0],
+      "geometry": "axis-only"
+    },
+    {
+      "id": 21,
+      "joint": "right_ankle_drive_b_joint",
+      "x": 203.957022,
+      "y": 524.259605,
+      "svg": [577.194923, 1873.602594],
+      "center_m": [-0.011678, -0.0722, 0.146443],
+      "axis_xyz": [0.0, 1.0, 0.0],
+      "geometry": "axis-only"
+    }
+  ]
+}

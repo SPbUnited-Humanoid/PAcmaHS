@@ -520,3 +520,34 @@
     padding: 1px 0;
   }
 }
+
+/* An axis marker is a symbol, not a silhouette of an undocumented housing. */
+:is(.mi-zones, .mi-mini-zones) path[data-geometry="axis"] {
+  fill: none;
+  stroke: var(--alarm, #8ed3ec);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  pointer-events: bounding-box;
+}
+:is(.mi-zones, .mi-mini-zones)
+  path[data-geometry="axis"]:is(:hover, [data-active="true"]) {
+  stroke: white;
+  stroke-width: 3;
+}
+
+.mi-model-parts path {
+  fill: var(--alarm, #69b8d8);
+  fill-opacity: 0.21;
+  fill-rule: evenodd;
+  stroke: var(--alarm, #8ed3ec);
+  stroke-width: 1;
+  cursor: pointer;
+}
+.mi-model-parts path[data-model-part="under-shell"] {
+  stroke-dasharray: 3 2;
+  fill-opacity: 0.09;
+}
+.mi-model-parts path:is(:hover, [data-active="true"]) {
+  fill-opacity: 0.45;
+  stroke: white;
+}

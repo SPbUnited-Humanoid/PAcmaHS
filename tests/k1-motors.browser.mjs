@@ -51,6 +51,7 @@ test("the new front SVG and all motor markers stay aligned and clickable", () =>
     await page.locator("#demo").click();
     for (let id = 0; id < 22; id++) {
       const marker = markers.nth(id);
+      assert.equal(await marker.getAttribute("data-geometry"), "axis");
       await marker.click();
       assert.equal(await marker.getAttribute("data-active"), "true");
       assert.match(
@@ -59,6 +60,27 @@ test("the new front SVG and all motor markers stay aligned and clickable", () =>
       );
     }
     assert.equal(await page.locator(".mi-mini-zones path").count(), 22);
+    for (const map of [".mi-map", ".mi-mini"]) {
+      const outlines = page.locator(map + " .mi-model-parts path");
+      assert.deepEqual(
+        await outlines.evaluateAll((es) =>
+          es.map((e) => Number(e.dataset.miId)),
+        ),
+        [3, 7, 14, 15, 20, 21],
+      );
+      assert.equal(
+        await page.locator(map + ' [data-model-part="external"]').count(),
+        2,
+      );
+      assert.equal(
+        await page.locator(map + ' [data-model-part="under-shell"]').count(),
+        4,
+      );
+    }
+    await page
+      .locator('.mi-map [data-model-part="under-shell"][data-mi-id="14"]')
+      .click();
+    assert.match(await page.locator(".mi-detail h3").innerText(), /#14/);
   }));
 
 test("pin settings persist; temperature alerts survive velocity-only mode and both threshold boundaries", () =>
