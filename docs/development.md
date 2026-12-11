@@ -19,7 +19,7 @@
 ```sh
 sudo apt update
 sudo apt install make build-essential pkg-config curl wget file libssl-dev libxdo-dev libdbus-1-dev \
-  libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+  libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev
 ```
 
 ### macOS

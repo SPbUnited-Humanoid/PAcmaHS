@@ -1,3 +1,4 @@
+import type { GamepadSample } from "./gamepad";
 import "./joystick.css";
 
 type Controller = "motion" | "head";
@@ -35,11 +36,16 @@ export function joystickMarkup(
       .join("")}</dl>
     <div class="joystick-note">Ввод −1…1 · команды отключены
       ${kind === "head" && feedback ? `<br>Факт: PITCH ${feedback.pitchRad.toFixed(2)} · YAW ${feedback.yawRad.toFixed(2)} rad` : ""}
+      <div data-gamepad-status hidden></div>
     </div>
   </div>`;
 }
 
 const interruptInput = new WeakMap<HTMLElement, () => void>();
+const gamepadInputs = new WeakMap<
+  HTMLElement,
+  (position: Position | null) => void
+>();
 
 // A layout edit can detach a captured element before the browser delivers
 // pointerup/lostpointercapture to it.
@@ -51,6 +57,53 @@ export function finishJoystickGestures(container: HTMLElement): void {
 }
 
 const clamp = (n: number) => Math.min(1, Math.max(-1, n));
+
+function gamepadAxis(value: number): number {
+  const deadZone = 0.08;
+  if (!Number.isFinite(value) || Math.abs(value) <= deadZone) return 0;
+  return (
+    Math.sign(value) * ((Math.abs(clamp(value)) - deadZone) / (1 - deadZone))
+  );
+}
+
+export function updateJoystickGamepads(
+  container: HTMLElement,
+  sample: GamepadSample | null,
+): void {
+  for (const root of container.querySelectorAll<HTMLElement>(
+    "[data-controller]",
+  )) {
+    const motion = root.dataset.controller === "motion";
+    const status = root.querySelector<HTMLElement>("[data-gamepad-status]")!;
+    let message = "Ввод с геймпада приостановлен";
+    if (sample?.status === "connected")
+      message =
+        sample.name + (motion ? " · левый стик, L2/R2" : " · правый стик");
+    else if (sample?.status === "waiting") message = "Подключи DualSense";
+    else if (sample?.status === "unavailable")
+      message = "Ввод с геймпада недоступен";
+    if (status.textContent !== message) status.textContent = message;
+    status.hidden = false;
+
+    for (const pad of root.querySelectorAll<HTMLElement>(
+      "[data-joystick-pad]",
+    )) {
+      const receive = gamepadInputs.get(pad);
+      if (sample?.status !== "connected") {
+        receive?.(null);
+      } else {
+        const rotation = pad.dataset.joystickPad === "rotation";
+        const x = rotation
+          ? sample.rotation
+          : motion
+            ? sample.leftX
+            : sample.rightX;
+        const y = rotation ? 0 : motion ? sample.leftY : sample.rightY;
+        receive?.({ x: gamepadAxis(x), y: gamepadAxis(y) });
+      }
+    }
+  }
+}
 
 export function bindJoystick(panel: HTMLElement): void {
   const root = panel.querySelector<HTMLElement>("[data-controller]");
@@ -93,6 +146,35 @@ export function bindJoystick(panel: HTMLElement): void {
     const channel = pad.dataset.joystickPad as Channel;
     let activePointer: number | null = null;
     const heldKeys = new Set<string>();
+    let gamepadActive = false;
+    let waitForNeutral = false;
+    const yieldToLocalInput = () => {
+      waitForNeutral ||= gamepadActive;
+      gamepadActive = false;
+    };
+    const releaseGamepad = () => {
+      if (!gamepadActive) return;
+      gamepadActive = false;
+      if (state.mode === "spring") center(pad);
+    };
+    gamepadInputs.set(pad, (point) => {
+      if (!point) {
+        waitForNeutral ||= gamepadActive;
+        releaseGamepad();
+      } else if (point.x === 0 && point.y === 0) {
+        waitForNeutral = false;
+        releaseGamepad();
+      } else if (activePointer !== null || heldKeys.size) {
+        waitForNeutral = true;
+      } else if (!waitForNeutral) {
+        gamepadActive = true;
+        if (state[channel].x === point.x && state[channel].y === point.y)
+          return;
+        delete pad.dataset.centering;
+        state[channel] = point;
+        paint();
+      }
+    });
     const updatePointer = (event: PointerEvent) => {
       const box = pad.getBoundingClientRect();
       // Leave space for the handle at the edges; coordinates are always
@@ -107,6 +189,7 @@ export function bindJoystick(panel: HTMLElement): void {
     };
     pad.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || activePointer !== null) return;
+      yieldToLocalInput();
       activePointer = event.pointerId;
       delete pad.dataset.centering;
       pad.focus({ preventScroll: true });
@@ -147,6 +230,7 @@ export function bindJoystick(panel: HTMLElement): void {
     };
     pad.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
+        yieldToLocalInput();
         heldKeys.clear();
         const pointer = activePointer;
         activePointer = null;
@@ -156,6 +240,7 @@ export function bindJoystick(panel: HTMLElement): void {
       } else {
         const move = moves[event.key];
         if (!move) return;
+        yieldToLocalInput();
         delete pad.dataset.centering;
         heldKeys.add(event.key);
         const point = state[channel];
@@ -177,7 +262,8 @@ export function bindJoystick(panel: HTMLElement): void {
     });
     pad.addEventListener("blur", () => {
       heldKeys.clear();
-      if (state.mode === "spring" && activePointer === null) center(pad);
+      if (state.mode === "spring" && activePointer === null && !gamepadActive)
+        center(pad);
     });
   }
   paint();

@@ -146,3 +146,139 @@ test("reparenting a captured spring pad centers it and preserves later input", a
     await page.close();
   }
 });
+
+async function gamepadPage(width) {
+  const page = await fixture.browser.newPage({
+    viewport: { width, height: 690 },
+  });
+  await page.addInitScript(() => {
+    window.gamepadSample = { status: "waiting" };
+    window.isTauri = true;
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (command) => {
+        if (command !== "gamepad_sample") throw Error(command);
+        const snapshot = window.gamepadSample;
+        window.gamepadSampleRead = snapshot;
+        return snapshot;
+      },
+    };
+  });
+  await page.goto(fixture.url);
+  await page.bringToFront();
+  return page;
+}
+
+const connected = {
+  status: "connected",
+  name: "DualSense Wireless Controller",
+  leftX: 0,
+  leftY: 0,
+  rightX: 0,
+  rightY: 0,
+  rotation: 0,
+};
+
+async function sample(page, values) {
+  await page.evaluate((value) => (window.gamepadSample = value), values);
+}
+
+const waitForSample = (page) =>
+  page.waitForFunction(() => window.gamepadSampleRead === window.gamepadSample);
+
+const expectAxis = (page, controller, name, value) =>
+  page.waitForFunction(
+    ([controller, name, value]) =>
+      document.querySelector(
+        `[data-controller="${controller}"] [data-axis="${name}"]`,
+      ).textContent === value,
+    [controller, name, value],
+    { timeout: 3000 },
+  );
+
+test("DualSense moves both sticks and rotation, springs back, and supports a fixed setting", async () => {
+  const page = await gamepadPage(1100);
+  try {
+    await sample(page, {
+      ...connected,
+      leftX: 1,
+      leftY: -1,
+      rightX: -1,
+      rightY: 1,
+      rotation: 1,
+    });
+    await expectAxis(page, "motion", "X", "1.00");
+    await expectAxis(page, "motion", "Y", "-1.00");
+    await expectAxis(page, "motion", "THETA", "1.00");
+    await expectAxis(page, "head", "YAW", "-1.00");
+    await expectAxis(page, "head", "PITCH", "1.00");
+    const root = page.locator('[data-controller="motion"]');
+    const pad = root.locator('[data-joystick-pad="xy"]');
+    assert.equal(
+      await pad.evaluate((e) => e.style.getPropertyValue("--joystick-x")),
+      "1",
+    );
+    assert.match(await root.textContent(), /DualSense Wireless Controller/);
+
+    await sample(page, { ...connected, leftX: 0.02, rightY: -0.02 });
+    await expectAxis(page, "motion", "X", "0.00");
+    await expectAxis(page, "motion", "THETA", "0.00");
+    await expectAxis(page, "head", "PITCH", "0.00");
+
+    await root.locator("select").selectOption("fixed");
+    await sample(page, { ...connected, leftX: -1, rightX: 1 });
+    await expectAxis(page, "motion", "X", "-1.00");
+    await expectAxis(page, "head", "YAW", "1.00");
+    await sample(page, { status: "waiting" });
+    await expectAxis(page, "head", "YAW", "0.00");
+    assert.equal(await axis(root, "X"), "-1.00");
+    assert.match(await root.textContent(), /Подключи DualSense/);
+
+    await sample(page, connected);
+    await waitForSample(page);
+    await sample(page, { ...connected, leftX: 1 });
+    await expectAxis(page, "motion", "X", "1.00");
+    await sample(page, connected);
+    await waitForSample(page);
+    assert.equal(await axis(root, "X"), "1.00");
+  } finally {
+    await page.close();
+  }
+});
+
+test("DualSense input stops on Escape and blur and yields to a pointer drag", async () => {
+  const page = await gamepadPage(690);
+  try {
+    const active = { ...connected, leftX: -1 };
+    const root = page.locator('[data-controller="motion"]');
+    const pad = root.locator('[data-joystick-pad="xy"]');
+    await sample(page, active);
+    await expectAxis(page, "motion", "X", "-1.00");
+
+    await pad.press("Escape");
+    assert.equal(await axis(root, "X"), "0.00");
+    await sample(page, { ...active, rightY: 1 });
+    await expectAxis(page, "head", "PITCH", "1.00");
+    assert.equal(await axis(root, "X"), "0.00");
+
+    await sample(page, connected);
+    await expectAxis(page, "head", "PITCH", "0.00");
+    await sample(page, active);
+    await expectAxis(page, "motion", "X", "-1.00");
+    await drag(page, pad);
+    await sample(page, { ...active, rightY: 1 });
+    await expectAxis(page, "head", "PITCH", "1.00");
+    assert.ok(Number(await axis(root, "X")) > 0.5);
+    await page.mouse.up();
+    assert.equal(await axis(root, "X"), "0.00");
+
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expectAxis(page, "head", "PITCH", "0.00");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await sample(page, connected);
+    await waitForSample(page);
+    await sample(page, { ...connected, leftX: 1 });
+    await expectAxis(page, "motion", "X", "1.00");
+  } finally {
+    await page.close();
+  }
+});

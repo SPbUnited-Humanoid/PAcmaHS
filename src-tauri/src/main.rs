@@ -1,9 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod gamepad;
 mod layout_export;
 
+use gamepad::{GamepadInput, GamepadSample};
 use pacmahs::k1::{ConnectRequest, K1Core, K1Snapshot};
 use tauri::{Manager, RunEvent, State};
+
+#[tauri::command(async)]
+fn gamepad_sample(input: State<'_, GamepadInput>) -> GamepadSample {
+    input.sample()
+}
 
 #[tauri::command(async)]
 fn k1_get_snapshot(core: State<'_, K1Core>) -> K1Snapshot {
@@ -34,8 +41,10 @@ fn export_layout_backup(
 
 fn main() {
     tauri::Builder::default()
+        .manage(GamepadInput::start())
         .manage(K1Core::default())
         .invoke_handler(tauri::generate_handler![
+            gamepad_sample,
             k1_get_snapshot,
             k1_connect,
             k1_disconnect,

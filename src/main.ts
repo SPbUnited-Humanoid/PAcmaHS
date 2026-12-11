@@ -1,6 +1,11 @@
 import "./workspace.css";
 import { exportLayout } from "./layout-export";
-import { bindJoystick, finishJoystickGestures } from "./joystick";
+import { watchGamepad } from "./gamepad";
+import {
+  bindJoystick,
+  finishJoystickGestures,
+  updateJoystickGamepads,
+} from "./joystick";
 import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
 import {
   compactLayout,
@@ -647,6 +652,9 @@ element("preview").addEventListener("click", () => {
 
 switchPage("dashboard");
 draw();
+watchGamepad(element("dashboard"), (sample) =>
+  updateJoystickGamepads(canvas, sample),
+);
 
 new ResizeObserver(() => {
   if (
