@@ -89,7 +89,7 @@ has_msvc() (
 has_webview2() {
     local client='Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' hive
     for hive in HKLM HKCU; do
-        if MSYS2_ARG_CONV_EXCL='*' reg.exe query "$hive\$client" /v pv /reg:32 2>/dev/null |
+        if MSYS2_ARG_CONV_EXCL='*' reg.exe query "${hive}\\${client}" /v pv /reg:32 2>/dev/null |
             awk '$1 == "pv" && $2 == "REG_SZ" && $3 ~ /[1-9]/ { present = 1 } END { exit !present }'; then
             return 0
         fi
