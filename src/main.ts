@@ -1,6 +1,7 @@
 import "./workspace.css";
 import { bindMotors } from "./motors/panel";
 import { exportLayout } from "./layout-export";
+import { createLayoutMenu } from "./layout-menu";
 import { bindJoystick, finishJoystickGestures } from "./joystick";
 import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
 import {
@@ -43,11 +44,11 @@ document.body.innerHTML = `
       <nav class="tabs" aria-label="Рабочая область"><button data-page="dashboard">Booster K1</button><button data-page="connection">Подключение</button></nav>
       <section id="dashboard">
         <header class="toolbar">
-          <label>Раскладка <select id="layouts" aria-label="Выбрать раскладку"></select></label>
+          <label data-web-layout-menu>Раскладка <select id="layouts" aria-label="Выбрать раскладку"></select></label>
           <button id="repair-storage" hidden>Восстановить сохранение…</button>
-          <button id="save">Сохранить как…</button>
-          <button id="update" hidden>Обновить</button>
-          <button id="delete" hidden>Удалить раскладку</button>
+          <button data-web-layout-menu id="save">Сохранить как…</button>
+          <button data-web-layout-menu id="update" hidden>Обновить</button>
+          <button data-web-layout-menu id="delete" hidden>Удалить раскладку</button>
           <select id="add" aria-label="Добавить панель"></select>
           <span class="space"></span>
           <button id="demo" aria-pressed="false">Демо</button>
@@ -158,15 +159,20 @@ function persist(message?: string): void {
   }
 }
 
+let confirmationPending = false;
 function confirmChange(message: string): Promise<boolean> {
   const confirmDialog = element<HTMLDialogElement>("confirm-dialog");
-  if (confirmDialog.open) return Promise.resolve(false);
+  if (confirmationPending || confirmDialog.open) return Promise.resolve(false);
+  confirmationPending = true;
   element("confirm-label").textContent = message;
   confirmDialog.returnValue = "cancel";
   return new Promise((resolve) => {
     confirmDialog.addEventListener(
       "close",
-      () => resolve(confirmDialog.returnValue === "accept"),
+      () => {
+        confirmationPending = false;
+        resolve(confirmDialog.returnValue === "accept");
+      },
       { once: true },
     );
     confirmDialog.showModal();
@@ -179,6 +185,27 @@ function restoreSelection(): void {
   );
   selection = pos < 0 ? "" : "s:" + pos;
 }
+const nativeLayouts = createLayoutMenu((action) => {
+  if (confirmationPending || document.querySelector("dialog[open]")) return;
+  if (action === "save" || action === "update" || action === "delete") {
+    element(action).click();
+  } else if (action === "select:current") {
+    switchPage("dashboard");
+    selectLayout("");
+  } else if (/^select:p:\d+$/.test(action)) {
+    switchPage("dashboard");
+    selectLayout(action.slice(7));
+  } else if (action.startsWith("select:s:")) {
+    const index = workspace.saved.findIndex(
+      (entry) => entry.name === action.slice(9),
+    );
+    if (index >= 0) {
+      switchPage("dashboard");
+      selectLayout("s:" + index);
+    }
+  }
+});
+
 function syncControls(): void {
   picker.replaceChildren(
     new Option("Текущая", ""),
@@ -186,6 +213,26 @@ function syncControls(): void {
     ...workspace.saved.map((p, i) => new Option(p.name, "s:" + i)),
   );
   picker.value = selection;
+  nativeLayouts.sync({
+    entries: [
+      {
+        choice: "select:current",
+        label: "Текущая",
+        selected: selection === "",
+      },
+      ...presets.map((preset, i) => ({
+        choice: "select:p:" + i,
+        label: preset.label,
+        selected: selection === "p:" + i,
+      })),
+      ...workspace.saved.map((entry, i) => ({
+        choice: "select:s:" + entry.name,
+        label: entry.name,
+        selected: selection === "s:" + i,
+      })),
+    ],
+    hasSavedSelection: selection.startsWith("s:"),
+  });
   for (const id of ["update", "delete"])
     element(id).hidden = !selection.startsWith("s:");
   const missing = (Object.keys(panels) as Panel[]).filter(
@@ -509,8 +556,8 @@ function draw(): void {
     focused.focus({ preventScroll: true });
 }
 
-picker.addEventListener("change", () => {
-  const [kind, index] = picker.value.split(":");
+function selectLayout(value: string): void {
+  const [kind, index] = value.split(":");
   if (!kind) {
     selection = "";
     delete workspace.selectedName;
@@ -521,7 +568,7 @@ picker.addEventListener("change", () => {
   const source =
     kind === "p" ? presets[Number(index)] : workspace.saved[Number(index)];
   if (source) {
-    selection = picker.value;
+    selection = value;
     workspace.selectedName =
       kind === "s" ? workspace.saved[Number(index)].name : undefined;
     workspace.active = structuredClone(source.tree);
@@ -532,7 +579,8 @@ picker.addEventListener("change", () => {
     draw();
     persist("Раскладка открыта");
   }
-});
+}
+picker.addEventListener("change", () => selectLayout(picker.value));
 adder.addEventListener("change", () => {
   if (!isPanel(adder.value) || contains(workspace.active, adder.value)) return;
   const next = panel(adder.value);
@@ -650,6 +698,7 @@ element("preview").addEventListener("click", () => {
 
 switchPage("dashboard");
 draw();
+void nativeLayouts.start();
 
 new ResizeObserver(() => {
   if (
