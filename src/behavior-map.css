@@ -89,9 +89,4 @@
   .behavior-map-art .map-zone:hover > .map-hit {
     stroke: rgb(182 166 255 / 55%);
   }
-
-  .behavior-map-art .map-row:hover > .map-hit {
-    fill: rgb(182 166 255 / 16%);
-    stroke: rgb(182 166 255 / 70%);
-  }
 }

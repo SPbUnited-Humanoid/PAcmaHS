@@ -135,7 +135,6 @@ test("map hover follows the nested path in full and compact views without changi
       ["map-zone", 22, 108],
       ["map-zone", 34, 156],
       ["map-zone", 46, 201],
-      ["map-row", 51, 212],
     ];
     await hoverAt(page, full, 65, 219);
     assert.deepEqual(await hovered(full), fullPath);
@@ -152,21 +151,35 @@ test("map hover follows the nested path in full and compact views without changi
     await page.locator("#demo").click();
     await page.getByText("Демо · пример игрового состояния").waitFor();
     const compact = page.locator(`${id} svg.behavior-map-art`);
+    for (const art of [full, compact]) {
+      assert.ok(
+        await art.evaluate((svg) => {
+          const bounds = (rect) =>
+            ["x", "y", "width", "height", "rx"]
+              .map((k) => rect.getAttribute(k))
+              .join(":");
+          const visibleFrames = new Set(
+            [
+              ...svg.querySelectorAll(
+                'rect[stroke]:not([stroke="none"]):not(.map-hit)',
+              ),
+            ].map(bounds),
+          );
+          return [...svg.querySelectorAll(".map-hit")].every((r) =>
+            visibleFrames.has(bounds(r)),
+          );
+        }),
+      );
+    }
     const selected = compact.locator('rect[y="251"]:not(.map-hit)').first();
     const fill = await selected.getAttribute("fill");
     const bounds = await compact.boundingBox();
+    await hoverAt(page, compact, 85, 390);
+    assert.deepEqual(await hovered(compact), []);
     await hoverAt(page, compact, 85, 263);
-    assert.deepEqual(await hovered(compact), [
-      ["map-zone", 22, 121],
-      ["map-zone", 26, 196],
-      ["map-row", 27, 251],
-    ]);
+    assert.deepEqual(await hovered(compact), [["map-zone", 27, 251]]);
     await hoverAt(page, compact, 85, 280);
-    assert.deepEqual(await hovered(compact), [
-      ["map-zone", 22, 121],
-      ["map-zone", 26, 196],
-      ["map-row", 27, 269],
-    ]);
+    assert.deepEqual(await hovered(compact), [["map-zone", 27, 269]]);
     assert.equal(await selected.getAttribute("fill"), fill);
     assert.deepEqual(await compact.boundingBox(), bounds);
     await nav(page, "connection").hover();
