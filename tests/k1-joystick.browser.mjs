@@ -122,3 +122,27 @@ test("Escape cancels a held fixed joystick without replay on release", async () 
     await page.close();
   }
 });
+
+test("reparenting a captured spring pad centers it and preserves later input", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 1250, height: 840 },
+  });
+  try {
+    await page.goto(fixture.url);
+    const root = page.locator('[data-controller="motion"]');
+    const pad = root.locator('[data-joystick-pad="xy"]');
+    await drag(page, pad);
+    assert(Number(await axis(root, "X")) > 0.5);
+    await page.setViewportSize({ width: 600, height: 620 });
+    await page.waitForFunction(
+      () => document.querySelector("#dock").dataset.compact === "true",
+    );
+    await page.mouse.up();
+    assert.equal(await axis(root, "X"), "0.00");
+    await drag(page, pad);
+    assert(Number(await axis(root, "X")) > 0.5);
+    await page.mouse.up();
+  } finally {
+    await page.close();
+  }
+});

@@ -39,6 +39,17 @@ export function joystickMarkup(
   </div>`;
 }
 
+const interruptInput = new WeakMap<HTMLElement, () => void>();
+
+// A layout edit can detach a captured element before the browser delivers
+// pointerup/lostpointercapture to it.
+export function finishJoystickGestures(container: HTMLElement): void {
+  for (const pad of container.querySelectorAll<HTMLElement>(
+    "[data-joystick-pad]",
+  ))
+    interruptInput.get(pad)?.();
+}
+
 const clamp = (n: number) => Math.min(1, Math.max(-1, n));
 
 export function bindJoystick(panel: HTMLElement): void {
@@ -114,6 +125,15 @@ export function bindJoystick(panel: HTMLElement): void {
     pad.addEventListener("pointerup", (event) => {
       if (event.pointerId === activePointer) updatePointer(event);
       finish(event);
+    });
+    interruptInput.set(pad, () => {
+      if (activePointer === null && !heldKeys.size) return;
+      const pointer = activePointer;
+      activePointer = null;
+      heldKeys.clear();
+      if (pointer !== null && pad.hasPointerCapture(pointer))
+        pad.releasePointerCapture(pointer);
+      if (state.mode === "spring") center(pad);
     });
     pad.addEventListener("pointercancel", finish);
     pad.addEventListener("lostpointercapture", finish);

@@ -294,3 +294,33 @@ test("Escape cancels a docking preview without committing on subsequent release"
     await page.close();
   }
 });
+
+test("unrelated layout and tab changes preserve mounted panels, inner scroll and keyboard focus", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 1250, height: 840 },
+  });
+  try {
+    await page.goto(fixture.url);
+    const list = page.locator('[data-panel="joints"] .table-scroll');
+    const before = await list.evaluate((el) => {
+      el.scrollTop = 75;
+      return el.scrollTop;
+    });
+    assert(before > 0);
+    const ref = await page
+      .locator('[data-controller="motion"] select')
+      .elementHandle();
+    await page.locator('[data-panel="head"] button.close').click();
+    assert.equal(await list.evaluate((el) => el.scrollTop), before);
+    await page.locator('[data-status="Sensors"]').click();
+    assert(await ref.evaluate((el) => el.isConnected));
+    await page.locator('[data-controller="motion"] select').focus();
+    await page.setViewportSize({ width: 580, height: 680 });
+    await page.waitForFunction(
+      () => document.querySelector("#dock").dataset.compact === "true",
+    );
+    assert(await ref.evaluate((el) => el === document.activeElement));
+  } finally {
+    await page.close();
+  }
+});

@@ -1,6 +1,6 @@
 import "./workspace.css";
 import { exportLayout } from "./layout-export";
-import { bindJoystick } from "./joystick";
+import { bindJoystick, finishJoystickGestures } from "./joystick";
 import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
 import {
   compactLayout,
@@ -216,6 +216,7 @@ async function setDemo(on: boolean): Promise<void> {
   try {
     snapshot = await switchFixture(on);
     demo = on;
+    panelElements.clear(); // A source change invalidates every data-bearing panel.
     demoButton.setAttribute("aria-pressed", String(on));
     const charge = valueOf(snapshot?.battery)?.percent;
     element("state").textContent = on
@@ -254,9 +255,12 @@ function clearDrop(): void {
     delete card.dataset.dock;
 }
 
+const panelElements = new Map<Panel, HTMLElement>();
 let cancelDockDrag: (() => void) | undefined;
 
 function renderPanel(id: Panel): HTMLElement {
+  const existing = panelElements.get(id);
+  if (existing) return existing;
   const card = document.createElement("article");
   card.className = "panel";
   card.dataset.panel = id;
@@ -366,13 +370,17 @@ function renderPanel(id: Panel): HTMLElement {
     "[data-status]",
   )) {
     button.addEventListener("click", () => {
-      statusTab = button.dataset.status as StatusTab;
-      draw();
+      const next = button.dataset.status as StatusTab;
+      if (next === statusTab) return;
+      statusTab = next;
+      panelElements.delete("joints");
+      card.replaceWith(renderPanel("joints"));
       canvas
         .querySelector<HTMLButtonElement>('[data-status="' + statusTab + '"]')
         ?.focus();
     });
   }
+  panelElements.set(id, card);
   return card;
 }
 
@@ -457,12 +465,14 @@ function render(node: Layout): HTMLElement {
 }
 function draw(): void {
   cancelDockDrag?.();
+  finishJoystickGestures(canvas);
   delete canvas.dataset.dragging;
   syncControls();
   const compact = shouldCompact();
   canvas.dataset.compact = String(compact);
   canvas.classList.toggle("empty", !workspace.active);
   if (!workspace.active) {
+    panelElements.clear();
     canvas.style.minWidth = "";
     canvas.style.minHeight = "";
     canvas.textContent =
@@ -477,7 +487,23 @@ function draw(): void {
   const [width, height] = minimum(visible);
   canvas.style.minWidth = width + "px";
   canvas.style.minHeight = height + (compact ? 180 : 0) + "px";
+  const focused = document.activeElement;
+  // Reparent only the panel shells. Preserve transient DOM state across the
+  // detach/attach step (WebKit may reset both focus and inner scroll offsets).
+  const scrollers = [
+    ...canvas.querySelectorAll<HTMLElement>(".table-scroll"),
+  ].map((el) => [el, el.scrollTop, el.scrollLeft] as const);
   canvas.replaceChildren(render(visible));
+  for (const [id, card] of panelElements)
+    if (!canvas.contains(card)) panelElements.delete(id);
+  for (const [el, top, left] of scrollers)
+    if (el.isConnected) el.scrollTo(left, top);
+  if (
+    focused instanceof HTMLElement &&
+    canvas.contains(focused) &&
+    focused !== document.activeElement
+  )
+    focused.focus({ preventScroll: true });
 }
 
 picker.addEventListener("change", () => {
