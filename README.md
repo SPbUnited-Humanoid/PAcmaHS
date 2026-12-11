@@ -12,7 +12,7 @@ make deps
 make dev
 ```
 
-Откроется пустое окно **PAcmaHS**. Если Make недоступен, выполните `npm ci` и `npm run dev`. [Подготовка среды для Windows, Ubuntu и macOS](docs/development.md)
+Откроется [рабочая область Booster K1](docs/k1-workspace.md). Чтобы посмотреть панели с примерами данных, нажмите **Демо**. Физический робот для этого не нужен. Если Make недоступен, выполните `npm ci` и `npm run dev`. [Подготовка среды для Windows, Ubuntu и macOS](docs/development.md)
 
 ## Структура
 
