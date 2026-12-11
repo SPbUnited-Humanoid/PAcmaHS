@@ -60,6 +60,34 @@ test("native layout menu manages the same workspace and removes duplicate contro
     assert.equal(await page.locator(".backup").isVisible(), false);
     assert.equal(await page.locator("#demo").isVisible(), false);
     assert.equal(await page.locator(".toolbar").isVisible(), false);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const checkCanvasFillsDashboard = async () => {
+      const [dashboard, canvas] = await Promise.all(
+        ["#dashboard", "#canvas"].map((selector) =>
+          page.locator(selector).boundingBox(),
+        ),
+      );
+      assert.ok(dashboard && canvas);
+      assert.ok(
+        Math.abs(dashboard.y + dashboard.height - (canvas.y + canvas.height)) <
+          1,
+      );
+    };
+    await checkCanvasFillsDashboard();
+    const motorLayout = await page.evaluate(
+      () =>
+        window.layoutMenu.entries.find(
+          ({ label }) => label === "Карта моторов K1",
+        ).choice,
+    );
+    await native(motorLayout);
+    await selected(motorLayout);
+    await checkCanvasFillsDashboard();
+    await native("select:p:0");
+    await selected("select:p:0");
+    await native("select:current");
+    await selected("select:current");
+    await page.setViewportSize({ width: 800, height: 620 });
     await native("connection");
     assert.equal(await page.locator("#connection").isVisible(), true);
     await native("demo");
