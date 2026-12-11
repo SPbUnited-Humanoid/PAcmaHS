@@ -1,4 +1,5 @@
 import "./workspace.css";
+import { bindJoystick } from "./joystick";
 import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
 import {
   compactLayout,
@@ -184,6 +185,7 @@ function renderPanel(id: Panel): HTMLElement {
     '">×</button></header><div class="panel-content">' +
     panelContent(id, demo, statusTab, snapshot) +
     "</div>";
+  bindJoystick(card);
   const handle = card.querySelector("header")!;
   handle.draggable = true;
   handle.title = "Перетащить панель к краю другой панели";

@@ -1,0 +1,160 @@
+import "./joystick.css";
+
+type Controller = "motion" | "head";
+type Channel = "xy" | "rotation";
+type Position = { x: number; y: number };
+type State = { mode: "spring" | "fixed" } & Record<Channel, Position>;
+const zero = (): Position => ({ x: 0, y: 0 });
+const initial = (): State => ({ mode: "spring", xy: zero(), rotation: zero() });
+const controllers = { motion: initial(), head: initial() };
+
+export function joystickMarkup(
+  kind: Controller,
+  feedback?: { pitchRad: number; yawRad: number },
+): string {
+  const planar = (channel: Channel, label: string) =>
+    `<div class="joystick-pad" data-joystick-pad="${channel}" tabindex="0"
+      role="group" aria-label="${label}. Стрелки перемещают, Escape сбрасывает."><i aria-hidden="true"></i></div>`;
+  const axes = kind === "motion" ? ["X", "Y", "THETA"] : ["PITCH", "YAW"];
+  return `<div class="joystick" data-controller="${kind}">
+    <label class="joystick-mode">Режим
+      <select aria-label="${kind === "motion" ? "Режим движения" : "Режим головы"}">
+        <option value="spring">Возврат в 0</option>
+        <option value="fixed">Фиксированный</option>
+      </select>
+    </label>
+    <div class="joystick-pads">
+      ${planar("xy", kind === "motion" ? "Перемещение" : "Наклон и поворот головы")}
+      ${kind === "motion" ? planar("rotation", "Поворот") : ""}
+    </div>
+    <dl class="joystick-values">${axes
+      .map(
+        (axis) =>
+          `<div><dt>${axis}</dt><dd data-axis="${axis}">0.00</dd></div>`,
+      )
+      .join("")}</dl>
+    <div class="joystick-note">Ввод −1…1 · команды отключены
+      ${kind === "head" && feedback ? `<br>Факт: PITCH ${feedback.pitchRad.toFixed(2)} · YAW ${feedback.yawRad.toFixed(2)} rad` : ""}
+    </div>
+  </div>`;
+}
+
+const clamp = (n: number) => Math.min(1, Math.max(-1, n));
+
+export function bindJoystick(panel: HTMLElement): void {
+  const root = panel.querySelector<HTMLElement>("[data-controller]");
+  if (!root) return;
+  const kind = root.dataset.controller as Controller;
+  const state = controllers[kind];
+  // Redrawing the panel also ends any drag on its detached input surface.
+  if (state.mode === "spring") state.xy = state.rotation = zero();
+  const mode = root.querySelector("select")!;
+  const pads = [...root.querySelectorAll<HTMLElement>("[data-joystick-pad]")];
+  mode.value = state.mode;
+
+  const paint = () => {
+    for (const pad of pads) {
+      const { x, y } = state[pad.dataset.joystickPad as Channel];
+      pad.style.setProperty("--joystick-x", String(x));
+      pad.style.setProperty("--joystick-y", String(y));
+    }
+    const values =
+      kind === "motion"
+        ? { X: state.xy.x, Y: state.xy.y, THETA: state.rotation.x }
+        : { PITCH: state.xy.y, YAW: state.xy.x };
+    for (const [axis, number] of Object.entries(values))
+      root.querySelector<HTMLElement>(`[data-axis="${axis}"]`)!.textContent = (
+        Math.abs(number) < 0.005 ? 0 : number
+      ).toFixed(2);
+  };
+
+  const center = (pad: HTMLElement) => {
+    pad.dataset.centering = "true";
+    state[pad.dataset.joystickPad as Channel] = zero();
+    paint();
+  };
+  mode.addEventListener("change", () => {
+    state.mode = mode.value === "fixed" ? "fixed" : "spring";
+    if (state.mode === "spring") pads.forEach(center);
+  });
+
+  for (const pad of pads) {
+    const channel = pad.dataset.joystickPad as Channel;
+    let activePointer: number | null = null;
+    const heldKeys = new Set<string>();
+    const updatePointer = (event: PointerEvent) => {
+      const box = pad.getBoundingClientRect();
+      // Leave space for the handle at the edges; coordinates are always
+      // normalized and are deliberately never sent to the robot.
+      const unit = (offset: number, extent: number) =>
+        clamp((offset - extent / 2) / Math.max(1, extent / 2 - 7));
+      state[channel] = {
+        x: unit(event.clientX - box.left, box.width),
+        y: channel === "xy" ? -unit(event.clientY - box.top, box.height) : 0,
+      };
+      paint();
+    };
+    pad.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || activePointer !== null) return;
+      activePointer = event.pointerId;
+      delete pad.dataset.centering;
+      pad.focus({ preventScroll: true });
+      pad.setPointerCapture(event.pointerId);
+      updatePointer(event);
+      event.preventDefault();
+    });
+    pad.addEventListener("pointermove", (event) => {
+      if (event.pointerId === activePointer) updatePointer(event);
+    });
+    const finish = (event: PointerEvent) => {
+      if (event.pointerId !== activePointer) return;
+      activePointer = null;
+      if (state.mode === "spring") center(pad);
+    };
+    pad.addEventListener("pointerup", (event) => {
+      if (event.pointerId === activePointer) updatePointer(event);
+      finish(event);
+    });
+    pad.addEventListener("pointercancel", finish);
+    pad.addEventListener("lostpointercapture", finish);
+
+    const moves: Record<string, Position> = {
+      ArrowLeft: { x: -0.1, y: 0 },
+      ArrowRight: { x: 0.1, y: 0 },
+      ...(channel === "xy"
+        ? { ArrowDown: { x: 0, y: -0.1 }, ArrowUp: { x: 0, y: 0.1 } }
+        : {}),
+    };
+    pad.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        heldKeys.clear();
+        center(pad);
+      } else {
+        const move = moves[event.key];
+        if (!move) return;
+        delete pad.dataset.centering;
+        heldKeys.add(event.key);
+        const point = state[channel];
+        state[channel] = {
+          x: clamp(point.x + move.x),
+          y: clamp(point.y + move.y),
+        };
+        paint();
+      }
+      event.preventDefault();
+    });
+    pad.addEventListener("keyup", (event) => {
+      if (
+        heldKeys.delete(event.key) &&
+        !heldKeys.size &&
+        state.mode === "spring"
+      )
+        center(pad);
+    });
+    pad.addEventListener("blur", () => {
+      heldKeys.clear();
+      if (state.mode === "spring" && activePointer === null) center(pad);
+    });
+  }
+  paint();
+}
