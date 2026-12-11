@@ -365,7 +365,15 @@ async function loadK1Profiles(): Promise<void> {
     const list = await availableK1Profiles();
     if (epoch !== liveEpoch) return;
     profile.replaceChildren(
-      ...(list?.profiles ?? []).map(({ id, label }) => new Option(label, id)),
+      ...(list?.profiles ?? []).map(({ id, label }, _, profiles) => {
+        const duplicate = profiles.some(
+          (p) => p.id !== id && p.label === label,
+        );
+        // Keep the unique part visible even when the name is truncated.
+        const option = new Option(duplicate ? `${id} · ${label}` : label, id);
+        option.title = option.text;
+        return option;
+      }),
     );
     if (Array.from(profile.options).some((o) => o.value === previously))
       profile.value = previously;

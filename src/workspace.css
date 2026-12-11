@@ -485,6 +485,7 @@ tbody tr:nth-child(even) {
 }
 #connection {
   min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
   overflow: auto;
   display: grid;
   place-items: center;
@@ -492,10 +493,23 @@ tbody tr:nth-child(even) {
 }
 .connect-card {
   width: min(440px, 100%);
+  min-width: 0;
+  overflow-wrap: anywhere;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 22px;
+}
+#k1-profile-form,
+#k1-profile-form label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+#k1-profile {
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 .connect-card h1 {
   font-size: 19px;
@@ -509,7 +523,15 @@ footer {
   font-size: 11px;
   gap: 6px;
 }
+#state {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
 #notice {
+  flex-shrink: 0;
+  max-width: 60%;
   margin-left: auto;
   color: #d3c4ff;
   white-space: nowrap;
