@@ -1,4 +1,5 @@
 import "./chart.css";
+import { liveBatteryPlot } from "./battery-history";
 
 const width = 270;
 const height = 120;
@@ -210,7 +211,9 @@ export function chart(kind: Kind, demo: boolean): string {
         )
         .join("") +
       "</svg></k1-chart-plot>"
-    : '<div class="plot"><span class="no-series">Нет телеметрии</span></div>';
+    : kind === "battery"
+      ? liveBatteryPlot()
+      : '<div class="plot"><span class="no-series">Нет телеметрии</span></div>';
   const legend =
     demo && kind === "temperature"
       ? '<div class="chart-legend" aria-label="Демонстрационные ряды температур">' +

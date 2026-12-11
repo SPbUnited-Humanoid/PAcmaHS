@@ -1,4 +1,5 @@
 import "./workspace.css";
+import { BatteryHistory, renderLiveBattery } from "./battery-history";
 import { startAppUpdates } from "./app-update";
 import { dualSenseIndicator, watchDualSense } from "./dualsense";
 import { exportLayout } from "./layout-export";
@@ -94,6 +95,7 @@ let workspace = freshWorkspace();
 let selection = "";
 let demo = false;
 let snapshot: K1Snapshot | null = null;
+const liveBatteryHistory = new BatteryHistory();
 let liveLabel: string | null = null;
 let liveEpoch = 0;
 let liveTimer: number | undefined;
@@ -377,7 +379,20 @@ async function loadK1Profiles(): Promise<void> {
   }
 }
 
+function repaintBattery(): void {
+  const plot = panelElements
+    .get("battery")
+    ?.querySelector<HTMLElement>("[data-live-battery]");
+  if (plot) renderLiveBattery(plot, liveBatteryHistory.view());
+}
+
+function resetBatteryHistory(): void {
+  liveBatteryHistory.reset();
+  repaintBattery();
+}
+
 function cancelLivePoll(): void {
+  resetBatteryHistory();
   liveEpoch++;
   clearTimeout(liveTimer);
   liveLabel = null;
@@ -386,6 +401,8 @@ function cancelLivePoll(): void {
 
 function applyLive(next: K1Snapshot | null): void {
   snapshot = next;
+  liveBatteryHistory.update(next, Date.now());
+  repaintBattery();
   const joints = panelElements.get("joints")?.querySelector("tbody");
   if (joints && statusTab === "Joints") {
     const updated = document.createElement("template");
@@ -466,6 +483,7 @@ profileForm.addEventListener("submit", async (event) => {
     if (wasDemo) {
       panelElements.clear();
       snapshot = next;
+      liveBatteryHistory.update(next, Date.now());
       draw();
     } else {
       applyLive(next);
@@ -620,6 +638,8 @@ function renderPanel(id: Panel): HTMLElement {
       bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot),
     );
   bindJoystick(card);
+  const battery = card.querySelector<HTMLElement>("[data-live-battery]");
+  if (battery) renderLiveBattery(battery, liveBatteryHistory.view());
   const handle = card.querySelector("header")!;
   handle.title = "Перетащить панель к краю другой панели";
   handle.addEventListener("pointerdown", (start) => {
