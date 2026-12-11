@@ -9,6 +9,9 @@ on:
       - "scripts/build-k1-windows-reader.mjs"
       - "src-tauri/k1-native-reader/**"
       - "src-tauri/tauri.k1-macos.conf.json"
+      - "src-tauri/tauri.conf.json"
+      - "src-tauri/tauri.bundle.conf.json"
+      - "src/motors/assets/*-LICENSE.txt"
 
 permissions:
   contents: read

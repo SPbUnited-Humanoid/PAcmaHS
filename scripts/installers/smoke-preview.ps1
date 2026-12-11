@@ -93,6 +93,8 @@ try {
     foreach ($path in @($binary, $reader, (Join-Path $currentDir 'licenses/cyclonedds-LICENSE'), (Join-Path $currentDir 'licenses/cyclonedds-NOTICE.md'))) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing installed file $path." }
     }
+    node (Join-Path $PSScriptRoot 'bundle-resources.mjs') verify $currentDir
+    if ($LASTEXITCODE -ne 0) { throw 'Installed Inno resources do not match the Tauri manifest.' }
     if ($RequireSignature) { Assert-Signature $binary; Assert-Signature $reader }
     if ((& $reader --protocol-version) -ne '1' -or $LASTEXITCODE -ne 0) { throw 'The installed K1 helper did not report protocol v1.' }
 

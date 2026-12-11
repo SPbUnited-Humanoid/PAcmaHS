@@ -38,6 +38,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "{#Payload}\pacmahs.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\pacmahs-k1-sdk-reader.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\licenses\*"; DestDir: "{app}\licenses"
+Source: "{#Resources}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "{#WebViewInstaller}"; DestName: "MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy noencryption
 
 [Icons]
