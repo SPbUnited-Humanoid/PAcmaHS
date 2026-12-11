@@ -1,5 +1,5 @@
-/* Identical layout/hit boxes in the three visual modes. */
-#dock .dock-rail {
+/* Focus guides use the same bounds for painting and hit-testing. */
+:where(#dock, .dock-outer-layer) .dock-rail {
   --lane: 27px;
   --near: 0;
   --ink: #c8b9ec;
@@ -12,25 +12,25 @@
   isolation: isolate;
   pointer-events: auto;
 }
-#dock .dock-rail[data-side="left"] {
+:where(#dock, .dock-outer-layer) .dock-rail[data-side="left"] {
   left: 0;
   top: 0;
   bottom: 0;
   width: var(--lane);
 }
-#dock .dock-rail[data-side="right"] {
+:where(#dock, .dock-outer-layer) .dock-rail[data-side="right"] {
   right: 0;
   top: 0;
   bottom: 0;
   width: var(--lane);
 }
-#dock .dock-rail[data-side="top"] {
+:where(#dock, .dock-outer-layer) .dock-rail[data-side="top"] {
   top: 0;
   left: 0;
   right: 0;
   height: var(--lane);
 }
-#dock .dock-rail[data-side="bottom"] {
+:where(#dock, .dock-outer-layer) .dock-rail[data-side="bottom"] {
   bottom: 0;
   left: 0;
   right: 0;
@@ -46,7 +46,7 @@
   .dock-rail:is([data-side="top"], [data-side="bottom"]) {
   right: var(--lane);
 }
-#dock .dock-rail svg {
+:where(#dock, .dock-outer-layer) .dock-rail svg {
   display: block;
   width: 12px;
   height: 12px;
@@ -54,8 +54,8 @@
   pointer-events: none;
   transition: opacity 0.13s ease-out;
 }
-#dock .dock-rail::before,
-#dock .dock-rail::after {
+:where(#dock, .dock-outer-layer) .dock-rail::before,
+:where(#dock, .dock-outer-layer) .dock-rail::after {
   content: "";
   position: absolute;
   opacity: 0;
@@ -63,30 +63,30 @@
   transition: opacity 0.13s ease-out;
 }
 /* 2 · Soft local backdrop: distance changes opacity, never geometry. */
-#dock .dock-rail::before {
+:where(#dock, .dock-outer-layer) .dock-rail::before {
   inset: 2px;
   border-radius: 4px;
   background: #b8a4ed;
   opacity: calc(0.018 + 0.13 * var(--near));
 }
-#dock .dock-rail::after {
+:where(#dock, .dock-outer-layer) .dock-rail::after {
   inset: 5px;
   border: 1px solid currentColor;
   border-radius: 3px;
   opacity: calc(0.08 + 0.32 * var(--near));
 }
-#dock .dock-rail[data-under-pointer]::before {
+:where(#dock, .dock-outer-layer) .dock-rail[data-under-pointer]::before {
   opacity: 0.25;
 }
-#dock .dock-rail[data-under-pointer]::after {
+:where(#dock, .dock-outer-layer) .dock-rail[data-under-pointer]::after {
   color: #e0d1ff;
   opacity: 0.96;
 }
-#dock .dock-rail svg {
+:where(#dock, .dock-outer-layer) .dock-rail svg {
   opacity: calc(0.07 + 0.45 * var(--near));
   z-index: 1;
 }
-#dock .dock-rail[data-under-pointer] svg {
+:where(#dock, .dock-outer-layer) .dock-rail[data-under-pointer] svg {
   color: #f0e5ff;
   opacity: 1;
 }
@@ -122,9 +122,60 @@
   background: #40364e;
 }
 @media (prefers-reduced-motion: reduce) {
-  #dock .dock-rail svg,
-  #dock .dock-rail::before,
-  #dock .dock-rail::after {
+  :where(#dock, .dock-outer-layer) .dock-rail svg,
+  :where(#dock, .dock-outer-layer) .dock-rail::before,
+  :where(#dock, .dock-outer-layer) .dock-rail::after {
     transition: none;
   }
+}
+
+.dock-outer-layer {
+  position: fixed;
+  z-index: 18;
+  pointer-events: none;
+}
+.dock-outer-layer .dock-rail {
+  --lane: 13px;
+}
+.dock-outer-layer .dock-rail:is([data-side="left"], [data-side="right"]) {
+  top: var(--lane);
+  bottom: var(--lane);
+}
+.dock-outer-layer .dock-rail::before {
+  inset: 1px;
+}
+.dock-outer-layer .dock-rail::after {
+  inset: 2px;
+}
+.dock-outer-caption {
+  position: absolute;
+  z-index: 1;
+  white-space: nowrap;
+  font:
+    600 11px -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  color: #eee3fa;
+  background: #373044;
+  border: 1px solid #736289;
+  border-radius: 4px;
+  padding: 3px 6px;
+  pointer-events: none;
+  opacity: 0;
+}
+.dock-outer-layer [data-under-pointer] .dock-outer-caption {
+  opacity: 1;
+}
+.dock-outer-layer [data-side="right"] .dock-outer-caption {
+  right: 16px;
+}
+.dock-outer-layer [data-side="left"] .dock-outer-caption {
+  left: 16px;
+}
+.dock-outer-layer [data-side="top"] .dock-outer-caption {
+  top: 16px;
+}
+.dock-outer-layer [data-side="bottom"] .dock-outer-caption {
+  bottom: 16px;
 }

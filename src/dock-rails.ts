@@ -57,6 +57,27 @@ export function insertAtRail(
   return visit(rest);
 }
 
+// Outer docking wraps the whole remaining workspace. A local rail splits
+// just one pane; wrapping keeps the other rows/columns in their original order.
+function insertAtWorkspaceEdge(
+  base: Layout,
+  moving: Panel,
+  edge: Edge,
+): Layout {
+  const horizontal = edge === "left" || edge === "right";
+  const axis = horizontal ? "row" : "column";
+  const after = edge === "right" || edge === "bottom";
+  if (base.kind === "split" && base.axis === axis) {
+    const outer = after ? base.b : base.a;
+    if (outer.kind === "panel" && outer.id === moving) return base;
+  }
+  const rest = remove(base, moving);
+  if (!rest) return base;
+  return after
+    ? split(axis, 0.74, rest, panel(moving))
+    : split(axis, 0.26, panel(moving), rest);
+}
+
 const glyph: Record<Edge, string> = {
   left: "M12 4 6 10l6 6",
   right: "M8 4l6 6-6 6",
@@ -65,7 +86,7 @@ const glyph: Record<Edge, string> = {
 };
 const faces: Edge[] = ["left", "right", "top", "bottom"];
 export interface SlotPlan {
-  target: DockTarget;
+  target: DockTarget | { id: "workspace"; edge: Edge };
   tree: Layout;
   visible: Layout;
   key: string;
@@ -76,6 +97,7 @@ interface Lane {
 }
 export function attachRails(
   canvas: HTMLElement,
+  viewport: HTMLElement,
   panes: Map<Panel, HTMLElement>,
   base: Layout,
   moving: Panel,
@@ -86,33 +108,82 @@ export function attachRails(
   const lanes = new Map<HTMLElement, Lane>();
   const source = panes.get(moving)!;
   source.dataset.railSource = "";
+
+  const outer = document.createElement("div");
+  outer.className = "dock-outer-layer";
+  outer.setAttribute("aria-hidden", "true");
+  const placeOuter = () => {
+    const box = viewport.getBoundingClientRect();
+    outer.style.left = box.left + "px";
+    outer.style.top = box.top + "px";
+    outer.style.width = viewport.clientWidth + "px";
+    outer.style.height = viewport.clientHeight + "px";
+  };
+  const makeLane = (
+    parent: HTMLElement,
+    target: SlotPlan["target"],
+    tree: Layout,
+  ) => {
+    const visible = compact ? compactLayout(tree) : tree;
+    const [w, h] = minimum(visible);
+    // Keep the committed visible mode identical to its preview. In compact
+    // mode a full-height column is unavailable, rather than misleading.
+    if (w > maxWidth || h + (compact ? 180 : 0) > maxHeight) return;
+    if (
+      target.id === "workspace" &&
+      compact &&
+      minimum(tree)[0] <= viewport.clientWidth - 8
+    )
+      return;
+    const el = document.createElement("i");
+    el.className = "dock-rail";
+    el.dataset.side = target.edge;
+    el.dataset.for = target.id;
+    el.setAttribute("aria-hidden", "true");
+    el.innerHTML =
+      '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path/></svg>';
+    el.querySelector("path")!.setAttribute("d", glyph[target.edge]);
+    if (target.id === "workspace") {
+      const label = document.createElement("span");
+      label.className = "dock-outer-caption";
+      label.textContent =
+        target.edge === "left" || target.edge === "right"
+          ? "На всю высоту"
+          : "На всю ширину";
+      el.append(label);
+    }
+    parent.append(el);
+    lanes.set(el, {
+      el,
+      own: { target, tree, visible, key: JSON.stringify(visible) },
+    });
+  };
   for (const [id, pane] of panes) {
     if (id === moving || !canvas.contains(pane)) continue;
     for (const edge of faces) {
       if (compact && (edge === "left" || edge === "right")) continue;
       const target = { id, edge };
-      const tree = insertAtRail(base, moving, target, compact);
-      const visible = compact ? compactLayout(tree) : tree;
-      const [w, h] = minimum(visible);
-      if (w > maxWidth || h + (compact ? 180 : 0) > maxHeight) continue;
-      const own = { target, tree, visible, key: JSON.stringify(visible) };
-      const el = document.createElement("i");
-      el.className = "dock-rail";
-      el.dataset.side = edge;
-      el.dataset.for = id;
-      el.setAttribute("aria-hidden", "true");
-      el.innerHTML =
-        '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path/></svg>';
-      pane.append(el);
-      lanes.set(el, { el, own });
-      el.querySelector("path")!.setAttribute("d", glyph[edge]);
+      makeLane(pane, target, insertAtRail(base, moving, target, compact));
     }
+  }
+  for (const edge of faces) {
+    if (compact && (edge === "left" || edge === "right")) continue;
+    makeLane(
+      outer,
+      { id: "workspace", edge },
+      insertAtWorkspaceEdge(base, moving, edge),
+    );
+  }
+  if (outer.childElementCount) {
+    placeOuter();
+    document.body.append(outer);
   }
   let raf = 0,
     lastX = 0,
     lastY = 0,
     stopAt = 0;
   function refresh(now: number) {
+    if (outer.isConnected) placeOuter();
     const active = hit(lastX, lastY).lane?.el;
     // Read every on-screen rectangle first, then update only presentation.
     const distances = [...lanes.keys()].map((el) => {
@@ -150,12 +221,12 @@ export function attachRails(
     if (px === x && py === y) return;
     const here = hit(x, y),
       there = hit(px, py);
-    const pane = here.pane;
-    if (!pane || pane === source || !canvas.contains(pane)) return;
     if (here.lane) {
       if (here.lane === there.lane) return;
       return here.lane.own;
     }
+    const pane = here.pane;
+    if (!pane || pane === source || !canvas.contains(pane)) return;
     // A fast sample can jump over a rail into a panel's centre. Accept only
     // a rail that the segment passed through on the actual painted pane.
     // Ask the browser at that precise point too (slot occlusion / FLIP).
@@ -182,6 +253,7 @@ export function attachRails(
     dispose() {
       if (raf) cancelAnimationFrame(raf);
       delete source.dataset.railSource;
+      outer.remove();
       for (const el of lanes.keys()) el.remove();
       lanes.clear();
     },

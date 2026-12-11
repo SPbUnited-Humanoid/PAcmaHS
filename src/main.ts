@@ -861,7 +861,8 @@ function beginDockDrag(
       slot.dataset.target = plan.target.id;
       slot.dataset.edge = plan.target.edge;
       flip(plan.visible, true);
-      panelElements.get(plan.target.id)!.dataset.dock = plan.target.edge;
+      if (isPanel(plan.target.id))
+        panelElements.get(plan.target.id)!.dataset.dock = plan.target.edge;
     } else {
       if (projected) {
         projected = undefined;
@@ -879,6 +880,7 @@ function beginDockDrag(
     ghost = createPanelDragPreview(card, bounds);
     rails = attachRails(
       canvas,
+      viewport,
       panelElements,
       base,
       id,

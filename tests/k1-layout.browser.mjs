@@ -186,7 +186,7 @@ test("dragging a panel by its header previews and persists the new placement", a
     await page.mouse.move(header.x + header.width / 2, header.y + 12);
     await page.mouse.down();
     await page.mouse.move(
-      target.x + target.width - 4,
+      target.x + target.width - 18,
       target.y + target.height / 2,
       {
         steps: 12,
@@ -363,7 +363,7 @@ test("Escape cancels a docking preview without committing on subsequent release"
     await page.mouse.move(head.x + head.width / 2, head.y + 12);
     await page.mouse.down();
     await page.mouse.move(
-      target.x + target.width - 6,
+      target.x + target.width - 18,
       target.y + target.height / 2,
       { steps: 10 },
     );
@@ -666,3 +666,104 @@ test("uses visible focus rails without reordering other panels", async () => {
     await page.close();
   }
 });
+
+for (const edge of ["right", "left", "top", "bottom"]) {
+  test(
+    "docks to the full workspace " +
+      edge +
+      " edge without reordering the three rows",
+    async () => {
+      const page = await fixture.browser.newPage({
+        viewport: { width: 1440, height: 1040 },
+        reducedMotion: "reduce",
+      });
+      try {
+        await page.goto(fixture.url);
+        const panel = (id) => ({ kind: "panel", id });
+        const split = (axis, ratio, a, b) => ({
+          kind: "split",
+          axis,
+          ratio,
+          a,
+          b,
+        });
+        const active = split(
+          "column",
+          0.35,
+          panel("camera"),
+          split(
+            "column",
+            0.5,
+            panel("joints"),
+            split("row", 0.55, panel("head"), panel("motion")),
+          ),
+        );
+        await page.evaluate(
+          (active) =>
+            localStorage.setItem(
+              "pacmahs.workspace.layouts",
+              JSON.stringify({ version: 1, active, saved: [] }),
+            ),
+          active,
+        );
+        await page.reload();
+
+        const dock = page.locator("#dock");
+        const source = dock.locator("[data-panel=motion]");
+        const grip = await source.locator(".panel-header").boundingBox();
+        const bounds = await dock.boundingBox();
+        assert(grip && bounds);
+        const x = grip.x + grip.width * 0.4,
+          y = grip.y + 12;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + 8, y);
+        const edgeGuide = page.locator(
+          '.dock-outer-layer .dock-rail[data-side="' + edge + '"]',
+        );
+        await edgeGuide.waitFor({ timeout: 1750 });
+        const r = await edgeGuide.boundingBox();
+        assert(r);
+        await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+        const slot = page.locator(
+          "[data-dock-slot=motion][data-target=workspace]",
+        );
+        await slot.waitFor({ timeout: 2500 });
+        const planned = await slot.boundingBox();
+        assert(planned);
+        const near = (a, b) =>
+          assert(Math.abs(a - b) <= 1, a + " not near " + b);
+        if (edge === "right" || edge === "left") {
+          near(planned.height, bounds.height);
+          near(planned.y, bounds.y);
+          near(
+            edge === "right" ? planned.x + planned.width : planned.x,
+            edge === "right" ? bounds.x + bounds.width : bounds.x,
+          );
+        } else {
+          near(planned.width, bounds.width);
+          near(planned.x, bounds.x);
+          near(
+            edge === "bottom" ? planned.y + planned.height : planned.y,
+            edge === "bottom" ? bounds.y + bounds.height : bounds.y,
+          );
+        }
+        const rows = await Promise.all(
+          ["camera", "joints", "head"].map((id) =>
+            dock.locator("[data-panel=" + id + "]").boundingBox(),
+          ),
+        );
+        assert(rows[0].y < rows[1].y && rows[1].y < rows[2].y);
+        assert.equal(rows[0].x, rows[1].x);
+        assert.equal(rows[1].x, rows[2].x);
+        await page.mouse.up();
+        assert.deepEqual(await source.boundingBox(), planned);
+        assert.equal(await page.locator(".dock-outer-layer").count(), 0);
+        await page.reload();
+        assert.deepEqual(await source.boundingBox(), planned);
+      } finally {
+        await page.close();
+      }
+    },
+  );
+}

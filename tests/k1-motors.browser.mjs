@@ -245,7 +245,7 @@ test("docking next to Camera keeps readable temperatures and restores the panel 
     await page.mouse.move(header.x + header.width / 2, header.y + 12);
     await page.mouse.down();
     await page.mouse.move(
-      target.x + target.width - 4,
+      target.x + target.width - 18,
       target.y + target.height / 2,
       { steps: 12 },
     );
