@@ -1,65 +1,50 @@
 name: Desktop Release
 
 on:
-  pull_request:
+  push:
     branches: [main]
-    types: [closed]
 
 permissions:
   contents: read
 
 concurrency:
   group: desktop-release
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   prepare:
-    name: Validate release candidate
-    if: >-
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.head.ref == 'dev' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.ref == 'refs/heads/main' &&
-      startsWith(github.event.pull_request.title, 'Release ')
+    name: Identify merged PR and release version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
+      eligible: ${{ steps.candidate.outputs.eligible }}
       version: ${{ steps.candidate.outputs.version }}
       prerelease: ${{ steps.candidate.outputs.prerelease }}
-      sha: ${{ steps.candidate.outputs.sha }}
+      notes: ${{ steps.candidate.outputs.notes }}
     steps:
-      - name: Check out the exact merged commit
+      - name: Check out the exact merged commit and its tags
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Validate release metadata and check tag
+      - name: Resolve release candidate
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: |
           set -euo pipefail
-          node scripts/release-candidate.mjs
-          version="$(node -p "require('./package.json').version")"
-          sha="$(git rev-parse HEAD)"
-          test "$sha" = "$MERGE_SHA"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq ".[] | select(.ref == \"refs/tags/v$version\") | .object.sha")"
-          if [[ -n "$existing" && "$existing" != "$sha" ]]; then
-            echo "::error::Tag v$version already points to a different commit."
-            exit 1
-          fi
-
-  code:
-    needs: prepare
-    uses: ./.github/workflows/code-tests.yml
-    with:
-      checkout_ref: ${{ needs.prepare.outputs.sha }}
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/merged-prs.json"
+          node scripts/release-candidate.mjs "$RUNNER_TEMP/merged-prs.json"
 
   desktop:
-    needs: [prepare, code]
+    needs: prepare
+    if: needs.prepare.outputs.eligible == 'true'
     name: ${{ matrix.platform }} · Check, build, verify
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 52
@@ -89,7 +74,7 @@ jobs:
       - name: Check out the exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up Node.js
@@ -128,6 +113,11 @@ jobs:
             Windows) test "$TARGET" = x86_64-pc-windows-msvc ;;
             *) echo "::error::Unsupported runner: $RUNNER_OS"; exit 1 ;;
           esac
+
+      - name: Apply the release version to package metadata
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/release-candidate.mjs --apply
 
       - name: Build installer
         run: >-
@@ -182,7 +172,7 @@ jobs:
       - name: Check out the exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Download the installers verified by this run
@@ -196,7 +186,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
-          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
@@ -216,7 +207,7 @@ jobs:
           stage release-artifacts/PAcmaHS-windows-x64-nsis "$win"
           stage release-artifacts/PAcmaHS-ubuntu-x64-deb "$linux"
           stage release-artifacts/PAcmaHS-macos-arm64-dmg "$mac"
-          node scripts/release-notes.mjs "$VERSION" > release-files/notes.md
+          printf '%s' "$RELEASE_NOTES" | base64 --decode > release-files/notes.md
           (
             cd release-files
             sha256sum -- "$win" "$linux" "$mac" > SHA256SUMS.txt
