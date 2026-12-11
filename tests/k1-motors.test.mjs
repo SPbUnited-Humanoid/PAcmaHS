@@ -175,3 +175,25 @@ test("CAD atlas has 22 separately addressable actuator IDs in manual/SDK order, 
   }
   assert.ok(data[14].y < data[15].y && data[20].y < data[21].y);
 });
+
+test("visible shoulder caps and interactive overlays use the same CAD paths", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const asset = (name) =>
+    readFile(new URL("../src/motors/assets/" + name, import.meta.url), "utf8");
+  const [svg, data] = await Promise.all([
+    asset("k1-front.svg"),
+    asset("drive-parts.json"),
+  ]);
+  assert.doesNotMatch(svg, /<image\b/);
+  const { parts } = JSON.parse(data);
+  for (const [id, side] of [
+    [3, "Left"],
+    [7, "Right"],
+  ]) {
+    const cap = svg.match(
+      new RegExp(`<path id="part-${side}_Arm_2_accent"[^>]+ d="([^"]+)"`),
+    );
+    assert.ok(cap, `missing ${side} shoulder cap`);
+    assert.equal(cap[1], parts.find((part) => part.id === id).pathSvg);
+  }
+});
