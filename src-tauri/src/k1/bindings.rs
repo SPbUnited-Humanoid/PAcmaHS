@@ -1,0 +1,194 @@
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use super::{SdkTarget, sdk_target};
+
+const MAX_BYTES: u64 = 24 * 1024;
+
+#[derive(Clone, Debug)]
+pub(super) struct Participant(String);
+
+impl Participant {
+    fn parse(value: String) -> Result<Self, &'static str> {
+        if value.len() != 32
+            || !value.bytes().all(|b| b.is_ascii_hexdigit())
+            || value.bytes().all(|b| b == b'0')
+        {
+            return Err("Invalid DDS participant GUID");
+        }
+        Ok(Self(value.to_ascii_lowercase()))
+    }
+
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RobotChoice {
+    pub id: String,
+    pub label: String,
+}
+
+struct Binding {
+    choice: RobotChoice,
+    target: SdkTarget,
+    low: Participant,
+    battery: Option<Participant>,
+}
+
+#[derive(Default)]
+pub struct RobotBindings(HashMap<String, Binding>);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    version: u8,
+    robots: Vec<Profile>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Profile {
+    id: String,
+    label: String,
+    host_ipv4: String,
+    #[serde(default)]
+    domain_id: u16,
+    low_state_guid: String,
+    battery_guid: Option<String>,
+}
+
+impl RobotBindings {
+    /// Local, operator-provisioned pins. They are not automatic discovery or DDS
+    /// authentication. The WebView can choose a profile, not add trusted pins.
+    pub fn load(path: &Path) -> Result<Self, &'static str> {
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(_) => return Err("Cannot read robot bindings"),
+        };
+        if !file.metadata().is_ok_and(|m| m.is_file()) {
+            return Err("Expected a regular robot bindings file");
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "Cannot read robot bindings")?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err("Robot bindings file is too large");
+        }
+        Self::decode(&bytes)
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, &'static str> {
+        let manifest: Manifest =
+            serde_json::from_slice(bytes).map_err(|_| "Invalid robot bindings JSON")?;
+        if manifest.version != 1 || manifest.robots.len() > 32 {
+            return Err("Unsupported robot bindings schema or too many profiles");
+        }
+        let mut ids = HashSet::new();
+        let mut authorities = HashMap::new();
+        let mut entries = HashMap::new();
+        for profile in manifest.robots {
+            if profile.id.is_empty()
+                || profile.id.len() > 64
+                || !profile
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                || !ids.insert(profile.id.clone())
+                || profile.label.trim().is_empty()
+                || profile.label.chars().count() > 80
+                || profile.label.chars().any(char::is_control)
+            {
+                return Err("Invalid or duplicate robot profile");
+            }
+
+            let target = sdk_target(&profile.host_ipv4, profile.domain_id)
+                .map_err(|_| "Invalid robot interface or DDS domain")?;
+            let low = Participant::parse(profile.low_state_guid)?;
+            let battery = profile.battery_guid.map(Participant::parse).transpose()?;
+
+            // The LowState and battery of one robot can share a participant,
+            // but two different robots in one domain must never share a pin.
+            for guid in std::iter::once(&low).chain(battery.as_ref()) {
+                let key = (target.domain_id, guid.0.clone());
+                if let Some(other) = authorities.insert(key, profile.id.clone())
+                    && other != profile.id
+                {
+                    return Err("A DDS participant belongs to more than one profile");
+                }
+            }
+
+            entries.insert(
+                profile.id.clone(),
+                Binding {
+                    choice: RobotChoice {
+                        id: profile.id,
+                        label: profile.label.trim().into(),
+                    },
+                    target,
+                    low,
+                    battery,
+                },
+            );
+        }
+        Ok(Self(entries))
+    }
+
+    pub fn choices(&self) -> Vec<RobotChoice> {
+        let mut choices: Vec<_> = self.0.values().map(|b| b.choice.clone()).collect();
+        choices.sort_by(|a, b| a.label.cmp(&b.label).then(a.id.cmp(&b.id)));
+        choices
+    }
+
+    pub(super) fn target(
+        &self,
+        id: &str,
+    ) -> Option<(SdkTarget, &Participant, Option<&Participant>)> {
+        self.0
+            .get(id)
+            .map(|p| (p.target, &p.low, p.battery.as_ref()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    const A: &str = "0123456789ABCDEF0123456789ABCDEF";
+    const B: &str = "00000000000000000000000000000001";
+
+    fn profile(id: &str, low: &str, battery: Option<&str>) -> serde_json::Value {
+        json!({"id":id,"label":id,"hostIpv4":"127.0.0.1","domainId":101,"lowStateGuid":low,"batteryGuid":battery})
+    }
+
+    fn decode(profiles: serde_json::Value) -> Result<RobotBindings, &'static str> {
+        RobotBindings::decode(&serde_json::to_vec(&json!({"version":1,"robots":profiles})).unwrap())
+    }
+
+    #[test]
+    fn only_lookup_configured_ids_and_keep_battery_independent() {
+        let entries = decode(json!([profile("a", A, Some(B))])).unwrap();
+        assert_eq!(entries.choices()[0].id, "a");
+        let (target, low, battery) = entries.target("a").unwrap();
+        assert_eq!(target.domain_id, 101);
+        assert_eq!(low.as_str(), A.to_ascii_lowercase());
+        assert_eq!(battery.unwrap().as_str(), B);
+        assert!(entries.target("b").is_none());
+    }
+
+    #[test]
+    fn reject_invalid_guids_duplicate_ids_and_cross_robot_reuse() {
+        assert!(decode(json!([profile("a", "garbage", None)])).is_err());
+        assert!(decode(json!([profile("a", A, None), profile("a", B, None)])).is_err());
+        assert!(decode(json!([profile("a", A, Some(B)), profile("b", B, None)])).is_err());
+        assert!(decode(json!([profile("a", A, Some(A))])).is_ok());
+    }
+}

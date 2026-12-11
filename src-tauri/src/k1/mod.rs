@@ -1,11 +1,14 @@
+mod bindings;
 mod dto;
 mod sdk;
 mod telemetry;
 
+pub use bindings::{RobotBindings, RobotChoice};
 pub use dto::*;
 pub use telemetry::{Battery, ImuReading, JointReading};
 
 use std::net::Ipv4Addr;
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -54,6 +57,31 @@ impl K1Core {
                 session.snapshot()
             }
         }
+    }
+
+    pub fn connect_pinned(
+        &self,
+        profiles: &RobotBindings,
+        robot_id: &str,
+        reader_path: &Path,
+    ) -> K1Snapshot {
+        let mut session = self.session();
+        // Always stop the old feed, even when the new selection is unavailable.
+        *session = Session::disconnected(Reason::UserDisconnected);
+        *session = match profiles.target(robot_id) {
+            Some((target, low, battery)) => {
+                match SdkReader::start_pinned(reader_path, target, low, battery) {
+                    Ok(reader) => Session::Stock {
+                        target,
+                        started: Instant::now(),
+                        reader,
+                    },
+                    Err(reason) => Session::unavailable(Source::StockSdk, reason, Some(target)),
+                }
+            }
+            None => Session::unavailable(Source::StockSdk, Reason::TargetIdentityUnverified, None),
+        };
+        session.snapshot()
     }
 
     pub fn disconnect(&self) -> K1Snapshot {

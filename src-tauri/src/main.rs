@@ -6,7 +6,8 @@ mod layout_export;
 mod layout_menu;
 
 use dualsense::{DualSense, Sample};
-use pacmahs::k1::{ConnectRequest, K1Core, K1Snapshot};
+use pacmahs::k1::{ConnectRequest, K1Core, K1Snapshot, RobotBindings, RobotChoice};
+use std::path::PathBuf;
 use tauri::{Manager, RunEvent, State};
 
 #[tauri::command(async)]
@@ -27,6 +28,59 @@ fn k1_connect(
         return core.connect_from_ui(request);
     }
     core.snapshot()
+}
+
+fn k1_profile_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("k1-bindings.json"))
+        .map_err(|_| "Не удалось определить папку профилей K1.".into())
+}
+
+fn packaged_k1_reader() -> Result<PathBuf, String> {
+    let executable = std::env::current_exe().map_err(|_| "Не найден путь к PAcmaHS.")?;
+    Ok(executable.with_file_name(if cfg!(target_os = "windows") {
+        "pacmahs-k1-sdk-reader.exe"
+    } else {
+        "pacmahs-k1-sdk-reader"
+    }))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct K1Choices {
+    profiles: Vec<RobotChoice>,
+    reader_available: bool,
+}
+
+#[tauri::command(async)]
+fn k1_list_profiles(app: tauri::AppHandle) -> Result<K1Choices, String> {
+    let path = k1_profile_path(&app)?;
+    let profiles = RobotBindings::load(&path)
+        .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
+    Ok(K1Choices {
+        profiles: profiles.choices(),
+        reader_available: packaged_k1_reader()?.is_file(),
+    })
+}
+
+#[tauri::command(async)]
+fn k1_connect_pinned(
+    app: tauri::AppHandle,
+    core: State<'_, K1Core>,
+    updates: State<'_, app_update::Updates>,
+    robot_id: String,
+) -> Result<K1Snapshot, String> {
+    let gate = updates
+        .installing
+        .lock()
+        .map_err(|_| "Не удалось проверить состояние обновления.")?;
+    if *gate {
+        return Err("Дождись завершения обновления приложения.".into());
+    }
+    let profiles = RobotBindings::load(&k1_profile_path(&app)?)
+        .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
+    Ok(core.connect_pinned(&profiles, &robot_id, &packaged_k1_reader()?))
 }
 
 #[tauri::command(async)]
@@ -74,6 +128,8 @@ fn main() {
             k1_get_snapshot,
             k1_connect,
             k1_disconnect,
+            k1_list_profiles,
+            k1_connect_pinned,
             export_layout_backup,
             layout_menu::sync_layout_menu,
             dualsense_snapshot,
