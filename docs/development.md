@@ -42,24 +42,28 @@ sudo apt install make build-essential pkg-config curl wget file libssl-dev libxd
 
 В корне проекта проверьте `node --version`, `npm --version`, `rustc --version` и `cargo --version`. Системные зависимости перечислены в разделе [«Требования»](#требования).
 
-| Действие                               | Команда                |
-| -------------------------------------- | ---------------------- |
-| Установить зависимости из lock-файла   | `npm ci`               |
-| Открыть окно в режиме разработки       | `npm run dev`          |
-| Отформатировать файлы проекта          | `npm run format`       |
-| Проверить форматирование               | `npm run format:check` |
-| Проверить TypeScript и компиляцию Rust | `npm run check`        |
-| Собрать бинарник для текущей ОС        | `npm run build`        |
+| Действие                                 | Команда                |
+| ---------------------------------------- | ---------------------- |
+| Установить зависимости из lock-файла     | `npm ci`               |
+| Открыть окно в режиме разработки         | `npm run dev`          |
+| Отформатировать файлы проекта            | `npm run format`       |
+| Проверить форматирование                 | `npm run format:check` |
+| Проверить TypeScript и компиляцию Rust   | `npm run check`        |
+| Собрать бинарник для текущей ОС          | `npm run build`        |
+| Открыть отдельное веб-превью (без Tauri) | `npm run dev:ui`       |
+| Запустить модульные тесты JS             | `npm run test:unit`    |
+| Запустить тесты Rust                     | `npm run test:rust`    |
+| Запустить браузерные тесты               | `npm run test:ui`      |
 
 Для запуска готового бинарника на Ubuntu или macOS выполните `./src-tauri/target/release/pacmahs`. В PowerShell выполните `.\src-tauri\target\release\pacmahs.exe`.
 
-Для сборки установщика используйте команду Desktop Release для своей ОС. Если архитектура отличается, укажите соответствующую цель Rust. Например, на Intel Mac используйте `x86_64-apple-darwin`.
+Для сборки такого же типа пакета, как в Desktop Release, сначала выполните `node scripts/stage-k1-reader.mjs`, затем команду ниже. Эти сборки не подписываются. Опубликованные целевые платформы: Windows x64, Ubuntu x64 и macOS arm64.
 
-| ОС          | Команда                                                                                                                                             |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Windows x64 | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --target x86_64-pc-windows-msvc --bundles nsis --no-sign --ci -- --locked`  |
-| Ubuntu x64  | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --target x86_64-unknown-linux-gnu --bundles deb --no-sign --ci -- --locked` |
-| macOS arm64 | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --target aarch64-apple-darwin --bundles dmg --no-sign --ci -- --locked`     |
+| ОС          | Команда                                                                                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Windows x64 | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.k1-windows.conf.json --target x86_64-pc-windows-msvc --bundles nsis --no-sign --ci -- --locked` |
+| Ubuntu x64  | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.k1-linux.conf.json --target x86_64-unknown-linux-gnu --bundles deb --no-sign --ci -- --locked`  |
+| macOS arm64 | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.k1-macos.conf.json --target aarch64-apple-darwin --bundles dmg --no-sign --ci -- --locked`      |
 
 Откройте `*-setup.exe` или `.dmg` из каталога сборки. На Ubuntu передайте путь к файлу локального пакета в `sudo dpkg -i -- <путь-к-файлу.deb>`.
 
@@ -166,7 +170,7 @@ Windows-мастер не содержит полный WebView2 Runtime. Есл
 - `signed` — встроенный обновлятор с проверкой подписи. Без публичного или закрытого ключа выпуск остановится. Если публичный ключ задан в режиме `manual`, workflow также остановится, чтобы не выпустить случайно сборку без обновлятора.
 
 В режиме `signed` PAcmaHS проверяет стабильный релиз в фоне при запуске.
-Открыть попап повторно можно из меню **Обновления → Проверить обновления**.
+Открыть попап повторно можно из меню **PAcmaHS → Проверить обновления**.
 Скачивание и установка требуют отдельных нажатий. Если идёт подключение к
 реальному K1, перед установкой отключитесь от робота.
 
