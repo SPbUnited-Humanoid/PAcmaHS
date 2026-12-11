@@ -111,12 +111,15 @@
   padding: 7px 0;
   color: #bdc9d3;
 }
-.mi summary {
-  font-size: 12px;
-  cursor: pointer;
+.mi-options h3 {
+  margin: 0 0 5px;
   color: #dfe6ed;
+  font-size: 12px;
+  font-weight: 650;
   line-height: 1.35;
-  min-height: 22px;
+}
+.mi-limits [data-mi-note]:empty {
+  display: none;
 }
 .mi-options label {
   display: flex;
@@ -242,6 +245,22 @@
   }
   .mi-options {
     padding: 4px 0;
+  }
+  .mi-limits {
+    gap: 5px;
+  }
+  .mi-limits label {
+    grid-template-columns: minmax(0, 1fr) 48px;
+    align-items: center;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  .mi-limits input[type="number"] {
+    padding: 3px 4px;
+  }
+  .mi-limits button {
+    min-height: 24px;
+    padding: 2px 6px;
   }
   .mi-figure,
   .mi-detail {

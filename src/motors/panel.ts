@@ -131,8 +131,8 @@ export function bindMotors(
   <div class="mi-scroll">
   <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Температура физических приводов"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div></section>
   <aside class="mi-rail"><div class="mi-controls">
-  <details class="mi-options"><summary>Параметры на карте</summary><div>${keys.map((k) => `<label><input type="checkbox" data-mi-pin="${k}"/>${metrics[k].label}</label>`).join("")}</div></details>
-  <details class="mi-options"><summary>Пороги температуры</summary><form class="mi-limits"><small>Общие для 22 моторов. Только для отображения, не заводские пределы.</small><label>Предупреждение, °C<input name="warning" type="number" min="0" max="255" step="any" required /></label><label>Ошибка, °C<input name="error" type="number" min="0" max="255" step="any" required /></label><button type="submit">Применить</button><small role="status" data-mi-note></small></form></details></div>
+  <section class="mi-options" aria-label="Параметры на карте"><h3>Параметры на карте</h3><div>${keys.map((k) => `<label><input type="checkbox" data-mi-pin="${k}"/>${metrics[k].label}</label>`).join("")}</div></section>
+  <section class="mi-options" aria-label="Пороги температуры"><h3>Пороги температуры</h3><form class="mi-limits"><label>Предупреждение, °C<input name="warning" type="number" min="0" max="255" step="any" required /></label><label>Ошибка, °C<input name="error" type="number" min="0" max="255" step="any" required /></label><button type="submit">Применить</button><small role="status" data-mi-note></small></form></section></div>
   <section class="mi-detail" aria-label="Выбранный привод"></section></aside></div></div>`;
   root.querySelectorAll<HTMLInputElement>("[data-mi-pin]").forEach((x) => {
     x.checked = pref.pins.includes(x.dataset.miPin as Metric);
@@ -262,8 +262,7 @@ export function bindMotors(
     }
     pref.warning = warning.valueAsNumber;
     pref.error = error.valueAsNumber;
-    root.querySelector("[data-mi-note]")!.textContent =
-      "Пороги применены ко всем приводам.";
+    root.querySelector("[data-mi-note]")!.textContent = "";
     persist();
     render();
   });

@@ -91,14 +91,14 @@ test("the front SVG and 22 contours share one vector frame and all compact targe
 test("checkbox settings persist; temperature alerts survive when temperature is unchecked", () =>
   withPanel({ width: 1280, height: 800 }, async (page) => {
     await page.locator("#demo").click();
-    await page.getByText("Параметры на карте", { exact: true }).click();
     await page.locator('[data-mi-pin="temperature"]').uncheck();
     assert.equal(await page.locator(".mi-call rect").count(), 0);
     await page.locator('[data-mi-pin="velocity"]').check();
-    await page.getByText("Пороги температуры", { exact: true }).click();
     await page.locator('[name="warning"]').fill("42");
     await page.locator('[name="error"]').fill("45");
     await page.getByRole("button", { name: "Применить" }).click();
+    assert.equal(await page.locator("[data-mi-note]").textContent(), "");
+    assert.equal(await page.getByText(/Общие для 22 моторов/).count(), 0);
     const warn = page.locator('.mi-call[data-mi-id="3"]');
     const error = page.locator('.mi-call[data-mi-id="4"]');
     assert.equal(await warn.getAttribute("data-level"), "warning");
@@ -168,8 +168,14 @@ test("module can be added and closed without changing the preset; narrow rail do
   withPanel({ width: 490, height: 580 }, async (page) => {
     const graphic = page.locator(".mi-mini");
     await page.locator("#demo").click();
-    for (const item of await page.locator(".mi-options summary").all())
-      await item.click();
+    assert.equal(
+      await page.locator(".mi-options details, .mi-options summary").count(),
+      0,
+    );
+    for (const item of await page
+      .locator(".mi-options input, .mi-limits button")
+      .all())
+      assert.ok(await item.isVisible());
     const over = await page
       .locator(".mi")
       .evaluate((e) => e.scrollWidth - e.clientWidth);
@@ -187,7 +193,6 @@ test("module can be added and closed without changing the preset; narrow rail do
     assert.match(await tag.textContent(), /^\d+ °C$/);
     await page.locator('[data-mi-pin="velocity"]').uncheck();
     await page.locator('[data-mi-pin="temperature"]').check();
-    await page.getByText("Параметры на карте", { exact: true }).click();
     await tag.focus();
     await page.keyboard.press("Enter");
     assert.equal(await tag.evaluate((e) => e === document.activeElement), true);
@@ -360,7 +365,6 @@ test("only measured detail fields render, and a valid zero is large in a single-
     assert.deepEqual(await page.locator(".mi-minitag").allTextContents(), [
       "0 °C",
     ]);
-    await page.getByText("Параметры на карте", { exact: true }).click();
     await page.locator('[data-mi-pin="temperature"]').uncheck();
     await page.locator('[data-mi-pin="velocity"]').check();
     assert.equal(await page.locator(".mi-call rect, .mi-rowbtn").count(), 0);
