@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod dualsense;
 mod layout_export;
+
+use dualsense::{DualSense, Sample};
 
 use pacmahs::k1::{ConnectRequest, K1Core, K1Snapshot};
 use tauri::{Manager, RunEvent, State};
@@ -32,14 +35,25 @@ fn export_layout_backup(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn dualsense_snapshot(input: State<'_, DualSense>) -> Option<Sample> {
+    input.snapshot()
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(K1Core::default())
+        .manage(DualSense::default())
+        .setup(|app| {
+            app.state::<DualSense>().start();
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             k1_get_snapshot,
             k1_connect,
             k1_disconnect,
-            export_layout_backup
+            export_layout_backup,
+            dualsense_snapshot
         ])
         .build(tauri::generate_context!())
         .expect("failed to build PAcmaHS")

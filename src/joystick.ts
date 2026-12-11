@@ -8,6 +8,47 @@ const zero = (): Position => ({ x: 0, y: 0 });
 const initial = (): State => ({ mode: "spring", xy: zero(), rotation: zero() });
 const controllers = { motion: initial(), head: initial() };
 
+export type HardwareJoystick = {
+  walkX: number;
+  walkY: number;
+  turn: number;
+  headX: number;
+  headY: number;
+};
+let hardware: HardwareJoystick | null = null;
+const repaint = new WeakMap<HTMLElement, () => void>();
+
+export function setHardwareJoystick(next: HardwareJoystick | null): void {
+  const active =
+    next && Object.values(next).some((value) => value !== 0) ? next : null;
+  if (
+    active === hardware ||
+    (active &&
+      hardware &&
+      active.walkX === hardware.walkX &&
+      active.walkY === hardware.walkY &&
+      active.turn === hardware.turn &&
+      active.headX === hardware.headX &&
+      active.headY === hardware.headY)
+  )
+    return;
+  hardware = active;
+  document
+    .querySelectorAll<HTMLElement>("[data-controller]")
+    .forEach((e) => repaint.get(e)?.());
+}
+
+function inputFor(kind: Controller, channel: Channel): Position | null {
+  if (!hardware) return null;
+  const values =
+    kind === "head"
+      ? { x: hardware.headX, y: hardware.headY }
+      : channel === "rotation"
+        ? { x: hardware.turn, y: 0 }
+        : { x: hardware.walkX, y: hardware.walkY };
+  return values.x || values.y ? values : null;
+}
+
 export function joystickMarkup(
   kind: Controller,
   feedback?: { pitchRad: number; yawRad: number },
@@ -64,15 +105,20 @@ export function bindJoystick(panel: HTMLElement): void {
   mode.value = state.mode;
 
   const paint = () => {
+    const xy = inputFor(kind, "xy") ?? state.xy;
+    const rotation = inputFor(kind, "rotation") ?? state.rotation;
     for (const pad of pads) {
-      const { x, y } = state[pad.dataset.joystickPad as Channel];
-      pad.style.setProperty("--joystick-x", String(x));
-      pad.style.setProperty("--joystick-y", String(y));
+      const point = pad.dataset.joystickPad === "rotation" ? rotation : xy;
+      const fromHardware =
+        inputFor(kind, pad.dataset.joystickPad as Channel) !== null;
+      pad.toggleAttribute("data-gamepad-active", fromHardware);
+      pad.style.setProperty("--joystick-x", String(point.x));
+      pad.style.setProperty("--joystick-y", String(point.y));
     }
     const values =
       kind === "motion"
-        ? { X: state.xy.x, Y: state.xy.y, THETA: state.rotation.x }
-        : { PITCH: state.xy.y, YAW: state.xy.x };
+        ? { X: xy.x, Y: xy.y, THETA: rotation.x }
+        : { PITCH: xy.y, YAW: xy.x };
     for (const [axis, number] of Object.entries(values))
       root.querySelector<HTMLElement>(`[data-axis="${axis}"]`)!.textContent = (
         Math.abs(number) < 0.005 ? 0 : number
@@ -180,5 +226,6 @@ export function bindJoystick(panel: HTMLElement): void {
       if (state.mode === "spring" && activePointer === null) center(pad);
     });
   }
+  repaint.set(root, paint);
   paint();
 }

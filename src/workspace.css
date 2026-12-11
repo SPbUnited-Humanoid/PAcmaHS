@@ -509,6 +509,26 @@ footer {
   text-overflow: ellipsis;
   overflow: hidden;
 }
+#dualsense {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 26px;
+  color: #ff7474;
+}
+#dualsense svg {
+  width: 23px;
+  height: 17px;
+}
+#dualsense[data-connected="true"] {
+  color: #70dd98;
+}
+#dualsense[data-connected="true"] .dualsense-slash {
+  display: none;
+}
+.joystick-pad[data-gamepad-active] {
+  --controller-highlight: #70dd98;
+  border-color: var(--controller-highlight);
+}
 dialog {
   background: #28272b;
   border: 1px solid #554f60;

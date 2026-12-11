@@ -1,4 +1,5 @@
 import "./workspace.css";
+import { dualSenseIndicator, watchDualSense } from "./dualsense";
 import { exportLayout } from "./layout-export";
 import { bindJoystick, finishJoystickGestures } from "./joystick";
 import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
@@ -58,13 +59,14 @@ document.body.innerHTML = `
       <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Штатный K1 без изменений кода на роботе. Рабочий транспорт ещё не подключён к интерфейсу. Эта сборка не подключается к устройству и не отправляет команды.</p><button id="preview">Открыть панели в демо-режиме</button></div></section>
     </main>
   </div>
-  <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span></footer>
+  <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span>${dualSenseIndicator}</footer>
   <dialog id="confirm-dialog" aria-labelledby="confirm-label"><form method="dialog"><p id="confirm-label"></p><div><button value="cancel" autofocus>Отмена</button><button value="accept" class="primary">Подтвердить</button></div></form></dialog>
   <dialog id="save-dialog"><form><h2>Сохранить раскладку</h2><label>Название<input id="name" maxlength="60" required autocomplete="off"></label><p id="save-error" role="status"></p><div><button type="button" id="cancel">Отмена</button><button class="primary">Сохранить</button></div></form></dialog>
 `;
 
 const element = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
+watchDualSense(element("dualsense"));
 const canvas = element("dock");
 const viewport = element("canvas");
 const picker = element<HTMLSelectElement>("layouts");
