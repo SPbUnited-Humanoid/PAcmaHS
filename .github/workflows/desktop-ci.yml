@@ -139,6 +139,9 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: node scripts/release-candidate.mjs --apply
 
+      - name: Stage and test the K1 read-only sidecar
+        run: node scripts/stage-k1-reader.mjs
+
       - name: Build installer
         shell: bash
         env:
@@ -148,6 +151,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           TARGET: ${{ matrix.target }}
           BUNDLE: ${{ matrix.bundle }}
+          K1_CONFIG_PLATFORMS: '{"Windows":"windows","Linux":"linux","macOS":"macos"}'
         run: |
           set -euo pipefail
           signing=(--no-sign)
@@ -156,7 +160,8 @@ jobs:
             signing=()
           fi
           node scripts/update-release.mjs configure updater-build.json
-          npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json --config updater-build.json \
+          k1_platform="$(node -p 'JSON.parse(process.env.K1_CONFIG_PLATFORMS)[process.env.RUNNER_OS]')"
+          npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json --config "src-tauri/tauri.k1-$k1_platform.conf.json" --config updater-build.json \
             --target "$TARGET" --bundles "$BUNDLE" "${signing[@]}" --ci -- --locked
 
       - name: Install Linux smoke-test dependencies
