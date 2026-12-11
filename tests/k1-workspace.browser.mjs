@@ -181,3 +181,38 @@ test("compact pane heights survive saving, reload and preset switching without c
     },
     { width: 800, height: 600 },
   ));
+
+test("reopening a named layout preserves working edits and Update targets it by stable name", async () =>
+  withPage(async (page) => {
+    await page.locator("#save").click();
+    await page.locator("#name").fill("Match");
+    await page.locator("#save-dialog .primary").click();
+    await page.locator('[data-panel="head"] button.close').click();
+    await page.reload();
+    await page.locator("#update").waitFor();
+    assert.equal(
+      await page.locator("#layouts option:checked").textContent(),
+      "Match",
+    );
+    assert.equal(await page.locator('[data-panel="head"]').count(), 0);
+    await page.locator("#update").click();
+    const saved = await page.evaluate(
+      (k) => JSON.parse(localStorage.getItem(k)),
+      key,
+    );
+    assert.deepEqual(saved.active, saved.saved[0].tree);
+    saved.saved.unshift({ name: "Unrelated", tree: makePanel("motion") });
+    await page.evaluate(
+      ([key, raw]) => localStorage.setItem(key, raw),
+      [key, JSON.stringify(saved)],
+    );
+    await page.reload();
+    assert.equal(
+      await page.locator("#layouts option:checked").textContent(),
+      "Match",
+    );
+    await page.locator("#layouts").selectOption({ label: "Текущая" });
+    await page.reload();
+    await page.locator("#dock").waitFor();
+    assert.equal(await page.locator("#update").isVisible(), false);
+  }));

@@ -103,6 +103,7 @@ function syncRecovery(): void {
 }
 try {
   workspace = loadWorkspace() ?? workspace;
+  restoreSelection();
 } catch {
   storageBlocked = true;
   notice(
@@ -171,6 +172,12 @@ function confirmChange(message: string): Promise<boolean> {
   });
 }
 
+function restoreSelection(): void {
+  const pos = workspace.saved.findIndex(
+    (entry) => entry.name === workspace.selectedName,
+  );
+  selection = pos < 0 ? "" : "s:" + pos;
+}
 function syncControls(): void {
   picker.replaceChildren(
     new Option("Текущая", ""),
@@ -459,11 +466,19 @@ function draw(): void {
 
 picker.addEventListener("change", () => {
   const [kind, index] = picker.value.split(":");
-  if (!kind) return;
+  if (!kind) {
+    selection = "";
+    delete workspace.selectedName;
+    syncControls();
+    persist();
+    return;
+  }
   const source =
     kind === "p" ? presets[Number(index)] : workspace.saved[Number(index)];
   if (source) {
     selection = picker.value;
+    workspace.selectedName =
+      kind === "s" ? workspace.saved[Number(index)].name : undefined;
     workspace.active = structuredClone(source.tree);
     workspace.compact =
       kind === "s"
@@ -510,6 +525,7 @@ dialog.querySelector("form")!.addEventListener("submit", (event) => {
     tree: structuredClone(workspace.active),
     compact: workspace.compact?.slice(),
   });
+  workspace.selectedName = label;
   selection = "s:" + (workspace.saved.length - 1);
   dialog.close();
   draw();
@@ -531,6 +547,7 @@ element("delete").addEventListener("click", async () => {
   )
     return;
   workspace.saved.splice(Number(selection.slice(2)), 1);
+  delete workspace.selectedName;
   selection = "";
   draw();
   persist("Раскладка удалена");
@@ -570,7 +587,7 @@ input.addEventListener("change", async () => {
       syncRecovery();
     }
     workspace = imported;
-    selection = "";
+    restoreSelection();
     draw();
     persist("Раскладки импортированы");
   } catch {

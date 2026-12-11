@@ -1,4 +1,4 @@
-import { decode, type Layout } from "./layout";
+import { decode, panels, type Layout } from "./layout";
 
 const key = "pacmahs.workspace.layouts";
 const archivePrefix = key + ".recovery.";
@@ -7,13 +7,15 @@ export type SavedLayout = { name: string; tree: Layout | null } & CompactSizes;
 export type Workspace = {
   active: Layout | null;
   saved: SavedLayout[];
+  // Saved names are unique and immutable; unlike an array index an identity survives reordering.
+  selectedName?: string;
 } & CompactSizes;
 
 function compactSizes(value: unknown): CompactSizes {
   // Optional additive preference: v1 clients ignore it; a damaged preference
   // must not make an otherwise readable layout unusable.
   return Array.isArray(value) &&
-    value.length < 6 &&
+    value.length < Object.keys(panels).length &&
     value.every((n) => typeof n === "number" && n > 0 && n < 1)
     ? { compact: value }
     : {};
@@ -43,7 +45,14 @@ export function parseWorkspace(json: string): Workspace {
     names.add(name);
     return { name, tree: decode(tree), ...compactSizes(compact) };
   });
-  return { active: decode(data.active), saved, ...compactSizes(data.compact) };
+  return {
+    active: decode(data.active),
+    saved,
+    ...compactSizes(data.compact),
+    ...(typeof data.selectedName === "string" && names.has(data.selectedName)
+      ? { selectedName: data.selectedName }
+      : {}),
+  };
 }
 
 export const serialize = (workspace: Workspace): string =>
