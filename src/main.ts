@@ -52,6 +52,7 @@ document.body.innerHTML = `
     </main>
   </div>
   <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span></footer>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-label"><form method="dialog"><p id="confirm-label"></p><div><button value="cancel" autofocus>Отмена</button><button value="accept" class="primary">Подтвердить</button></div></form></dialog>
   <dialog id="save-dialog"><form><h2>Сохранить раскладку</h2><label>Название<input id="name" maxlength="60" required autocomplete="off"></label><p id="save-error" role="status"></p><div><button type="button" id="cancel">Отмена</button><button class="primary">Сохранить</button></div></form></dialog>
 `;
 
@@ -93,6 +94,21 @@ function persist(message?: string): void {
   } catch {
     notice("Не удалось сохранить раскладку. Экспортируй резервную копию.");
   }
+}
+
+function confirmChange(message: string): Promise<boolean> {
+  const confirmDialog = element<HTMLDialogElement>("confirm-dialog");
+  if (confirmDialog.open) return Promise.resolve(false);
+  element("confirm-label").textContent = message;
+  confirmDialog.returnValue = "cancel";
+  return new Promise((resolve) => {
+    confirmDialog.addEventListener(
+      "close",
+      () => resolve(confirmDialog.returnValue === "accept"),
+      { once: true },
+    );
+    confirmDialog.showModal();
+  });
 }
 
 function syncControls(): void {
@@ -435,10 +451,12 @@ element("update").addEventListener("click", () => {
   saved.tree = structuredClone(workspace.active);
   persist("Раскладка «" + saved.name + "» обновлена");
 });
-element("delete").addEventListener("click", () => {
+element("delete").addEventListener("click", async () => {
   if (!selection.startsWith("s:")) return;
   if (
-    !confirm("Удалить сохранённую раскладку? Текущая сетка останется открытой.")
+    !(await confirmChange(
+      "Удалить сохранённую раскладку? Текущая сетка останется открытой.",
+    ))
   )
     return;
   workspace.saved.splice(Number(selection.slice(2)), 1);
@@ -467,7 +485,11 @@ input.addEventListener("change", async () => {
   }
   try {
     const imported = parseWorkspace(await entry.text());
-    if (!confirm("Заменить текущую сетку и сохранённые раскладки из файла?"))
+    if (
+      !(await confirmChange(
+        "Заменить текущую сетку и сохранённые раскладки из файла?",
+      ))
+    )
       return;
     workspace = imported;
     selection = "";

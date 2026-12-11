@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { workspaceBrowser } from "./browser-fixture.mjs";
+
+const fixture = workspaceBrowser();
+const key = "pacmahs.workspace.layouts";
+const makePanel = (id) => ({ kind: "panel", id });
+const backup = (name, id = "battery") =>
+  JSON.stringify({
+    version: 1,
+    active: makePanel(id),
+    saved: [{ name, tree: makePanel(id) }],
+  });
+async function withPage(callback, viewport = { width: 1200, height: 800 }) {
+  const page = await fixture.browser.newPage({ viewport });
+  try {
+    await page.goto(fixture.url);
+    await page.locator("#dock article").first().waitFor();
+    await callback(page);
+  } finally {
+    await page.close();
+  }
+}
+
+test("import and delete require an explicit in-app confirmation", async () =>
+  withPage(async (page) => {
+    const data = {
+      name: "backup.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(backup("Match")),
+    };
+    await page.locator("#file").setInputFiles(data);
+    await page.locator("#confirm-dialog button[value=cancel]").click();
+    assert.equal(await page.locator("#dock article").count(), 6);
+    await page.locator("#file").setInputFiles(data);
+    await page.locator("#confirm-dialog button[value=accept]").click();
+    await page.locator('[data-panel="battery"]:only-child').waitFor();
+    const picker = page.locator("#layouts");
+    await picker.selectOption({ label: "Match" });
+    await page.locator("#delete").click();
+    await page.keyboard.press("Escape");
+    assert.equal(
+      await picker.locator("option").filter({ hasText: "Match" }).count(),
+      1,
+    );
+    await page.locator("#delete").click();
+    await page.locator("#confirm-dialog button[value=accept]").click();
+    await page.waitForFunction(
+      () =>
+        !Array.from(document.querySelector("#layouts").options).some(
+          (o) => o.text === "Match",
+        ),
+    );
+    assert.equal(await page.locator("#dock article").count(), 1);
+  }));
