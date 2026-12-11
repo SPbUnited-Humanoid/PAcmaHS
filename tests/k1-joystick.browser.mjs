@@ -1,28 +1,8 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
-import { chromium, webkit } from "playwright";
-import { createServer } from "vite";
+import { test } from "node:test";
+import { workspaceBrowser } from "./browser-fixture.mjs";
 
-let server, browser, url;
-
-before(async () => {
-  server = await createServer({
-    configFile: false,
-    server: { host: "127.0.0.1", port: 0 },
-  });
-  await server.listen();
-  url = "http://127.0.0.1:" + server.httpServer.address().port;
-  const engine = process.env.PACMAHS_BROWSER === "webkit" ? webkit : chromium;
-  browser = await engine.launch({
-    ...(process.env.PACMAHS_CHROMIUM_PATH && engine === chromium
-      ? { executablePath: process.env.PACMAHS_CHROMIUM_PATH }
-      : {}),
-  });
-});
-after(async () => {
-  await browser?.close();
-  await server?.close();
-});
+const fixture = workspaceBrowser();
 
 const axis = (root, name) =>
   root.locator(`[data-axis="${name}"]`).textContent();
@@ -44,11 +24,11 @@ async function drag(page, pad) {
 }
 
 test("motion pad tracks the pointer, springs back, and supports a fixed setting", async () => {
-  const page = await browser.newPage({
+  const page = await fixture.browser.newPage({
     viewport: { width: 1100, height: 690 },
   });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     const root = page.locator('[data-controller="motion"]');
     const pad = root.locator('[data-joystick-pad="xy"]');
     const mode = root.locator("select");
@@ -84,9 +64,11 @@ test("motion pad tracks the pointer, springs back, and supports a fixed setting"
 });
 
 test("head pad works in compact layout, with cancellation and keyboard input", async () => {
-  const page = await browser.newPage({ viewport: { width: 690, height: 560 } });
+  const page = await fixture.browser.newPage({
+    viewport: { width: 690, height: 560 },
+  });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     const root = page.locator('[data-controller="head"]');
     const pad = root.locator('[data-joystick-pad="xy"]');
     await pad.evaluate((element) => {

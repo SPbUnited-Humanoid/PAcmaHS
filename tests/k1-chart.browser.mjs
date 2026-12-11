@@ -1,35 +1,15 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
-import { chromium, webkit } from "playwright";
-import { createServer } from "vite";
+import { test } from "node:test";
+import { workspaceBrowser } from "./browser-fixture.mjs";
 
-let browser, server, url;
-
-before(async () => {
-  server = await createServer({
-    configFile: false,
-    server: { host: "127.0.0.1", port: 0 },
-  });
-  await server.listen();
-  url = "http://127.0.0.1:" + server.httpServer.address().port;
-  const engine = process.env.PACMAHS_BROWSER === "webkit" ? webkit : chromium;
-  browser = await engine.launch({
-    ...(process.env.PACMAHS_CHROMIUM_PATH && engine === chromium
-      ? { executablePath: process.env.PACMAHS_CHROMIUM_PATH }
-      : {}),
-  });
-});
-after(async () => {
-  await browser?.close();
-  await server?.close();
-});
+const fixture = workspaceBrowser();
 
 async function withPage(callback) {
-  const page = await browser.newPage({
+  const page = await fixture.browser.newPage({
     viewport: { width: 1200, height: 900 },
   });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     page.setDefaultTimeout(2_000);
     await callback(page);
   } finally {

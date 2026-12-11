@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
-import { chromium, webkit } from "playwright";
-import { createServer } from "vite";
+import { test } from "node:test";
+import { workspaceBrowser } from "./browser-fixture.mjs";
 
 const sizes = [
   { width: 1440, height: 900, wide: true },
@@ -13,26 +12,7 @@ const sizes = [
   { width: 480, height: 520, wide: false },
 ];
 
-let server, browser, url;
-
-before(async () => {
-  server = await createServer({
-    configFile: false,
-    server: { host: "127.0.0.1", port: 0 },
-  });
-  await server.listen();
-  url = "http://127.0.0.1:" + server.httpServer.address().port;
-  const engine = process.env.PACMAHS_BROWSER === "webkit" ? webkit : chromium;
-  browser = await engine.launch({
-    ...(process.env.PACMAHS_CHROMIUM_PATH && engine === chromium
-      ? { executablePath: process.env.PACMAHS_CHROMIUM_PATH }
-      : {}),
-  });
-});
-after(async () => {
-  await browser?.close();
-  await server?.close();
-});
+const fixture = workspaceBrowser();
 
 async function geometry(page) {
   return page.evaluate(() => {
@@ -99,9 +79,9 @@ function assertGeometry(result, size) {
 
 for (const size of sizes) {
   test("Studio preset at " + size.width + "×" + size.height, async () => {
-    const page = await browser.newPage({ viewport: size });
+    const page = await fixture.browser.newPage({ viewport: size });
     try {
-      await page.goto(url);
+      await page.goto(fixture.url);
       await page.waitForFunction(
         () => document.querySelectorAll("article").length === 6,
       );
@@ -118,9 +98,9 @@ for (const size of sizes) {
 }
 
 test("resizing narrow and back restores the original grid", async () => {
-  const page = await browser.newPage({ viewport: sizes[0] });
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     await page.waitForFunction(
       () => document.querySelectorAll("article").length === 6,
     );
@@ -140,10 +120,10 @@ test("resizing narrow and back restores the original grid", async () => {
 });
 
 test("every nested split fills its track during continuous window resizing", async () => {
-  const page = await browser.newPage({ viewport: sizes[0] });
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
   const errors = [];
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     await page.waitForFunction(
       () => document.querySelectorAll("article").length === 6,
     );
@@ -190,9 +170,9 @@ test("every nested split fills its track during continuous window resizing", asy
 });
 
 test("dragging a panel by its header previews and persists the new placement", async () => {
-  const page = await browser.newPage({ viewport: sizes[0] });
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     const battery = page.locator('[data-panel="battery"]');
     const camera = page.locator('[data-panel="camera"]');
     const header = await battery.locator(".panel-header").boundingBox();
@@ -226,9 +206,9 @@ test("dragging a panel by its header previews and persists the new placement", a
 });
 
 test("hovering a status row highlights only that row", async () => {
-  const page = await browser.newPage({ viewport: sizes[0] });
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     const rows = page.locator('[data-panel="joints"] tbody tr');
     const initial = await rows
       .first()
@@ -255,9 +235,9 @@ test("hovering a status row highlights only that row", async () => {
 });
 
 test("releasing a dragged panel outside the dock leaves the layout unchanged", async () => {
-  const page = await browser.newPage({ viewport: sizes[0] });
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
   try {
-    await page.goto(url);
+    await page.goto(fixture.url);
     const dock = page.locator("#dock");
     const header = await dock
       .locator('[data-panel="battery"] .panel-header')

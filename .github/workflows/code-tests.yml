@@ -45,7 +45,7 @@ jobs:
         include:
           - platform: Ubuntu x64
             runner: ubuntu-24.04
-            browser: chromium
+            browser: webkit
           - platform: Windows x64
             runner: windows-2022
             browser: chromium
@@ -65,7 +65,7 @@ jobs:
       - run: npm ci
       - name: Install browser and Linux dependencies
         if: runner.os == 'Linux'
-        run: npm exec --no -- playwright install --with-deps chromium
+        run: npm exec --no -- playwright install --with-deps ${{ matrix.browser }}
       - name: Install browser
         if: runner.os != 'Linux'
         run: npm exec --no -- playwright install ${{ matrix.browser }}
