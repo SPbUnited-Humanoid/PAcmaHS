@@ -23,7 +23,7 @@
 
 ## Геометрия и лицензия
 
-Новая SVG-проекция получена из [модели NUSim](https://github.com/NUbots/NUSim/blob/37f2b3fd806308291facc4d465dce45d39e10810/mujoco/models/k1/VENDORED.md), основанной на STL Booster. Вид строго спереди, плечи отведены примерно на 7° относительно позы ready. Поза не повторяет измеренные углы.
+Новая SVG-проекция получена из [модели NUSim](https://github.com/NUbots/NUSim/blob/37f2b3fd806308291facc4d465dce45d39e10810/mujoco/models/k1/VENDORED.md), основанной на STL Booster. Вид строго спереди, плечи отведены примерно на 7° относительно позы ready. Поза не повторяет измеренные углы. Внешний контур и границы деталей строятся из проекций STL-треугольников. Перекрытия вычисляются по глубине поверхности: рисунок не обводит растровый рендер.
 
 Положение и ориентация 22 приводов заданы [параллельной моделью Booster K1](https://github.com/BoosterRobotics/booster_assets/blob/12a97516f57469078707afb587a5f84c1cb110d1/robots/K1/K1_22dof_parallel.xml). У голеностопов используются физические верхний и нижний приводы внутри голени, не виртуальные оси стопы.
 
@@ -35,4 +35,13 @@
 
 [Лицензия Booster](../src/motors/assets/Booster-LICENSE.txt) и [лицензия NUSim](../src/motors/assets/NUSim-LICENSE.txt) поставляются с установщиками в каталоге ресурсов `third-party`. Прежний скрипт render-k1-motors.py выпускал старую PNG-карту с приблизительными контурами; он не источник новых отметок.
 
-Для повторной проверки привязки используйте `scripts/project-k1-motor-axes.py` с двумя указанными XML (MuJoCo и NumPy) и `--check-svg src/motors/assets/k1-front.svg`. Скрипт проверяет 18 общих осей в обеих моделях, затем проецирует четыре физические оси голеней.
+Для повторной проверки привязки используйте `scripts/project-k1-motor-axes.py` с двумя указанными XML (MuJoCo и NumPy) и `--output /tmp/k1-zones.json`. Скрипт проверяет 18 общих осей в обеих моделях, затем проецирует четыре физические оси голеней. Сравните координаты с `src/motors/assets/zones.json`.
+
+Чтобы пересобрать рисунок, нужен исходный каталог модели NUSim с STL, Python с MuJoCo, NumPy и Shapely 2.x, а также компилятор C++17:
+
+```sh
+python scripts/render-k1-front-svg.py /path/to/K1_22dof.xml \
+  src/motors/assets/drive-parts.json src/motors/assets/k1-front.svg
+```
+
+Генератор проверяет исходную позу и систему координат по атласу. Контуры приводов он не меняет.

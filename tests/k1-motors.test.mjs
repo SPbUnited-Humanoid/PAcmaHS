@@ -197,3 +197,35 @@ test("visible shoulder caps and interactive overlays use the same CAD paths", as
     assert.equal(cap[1], parts.find((part) => part.id === id).pathSvg);
   }
 });
+
+test("front SVG is vector-only and retains the outline frame and individual mesh contours", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const svg = await readFile(
+    new URL("../src/motors/assets/k1-front.svg", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(svg, /<(?:image|feImage|foreignObject)\b|data:image/i);
+  assert.match(svg, /viewBox="0 0 1482 2236"/);
+  const outline = svg.match(/<path id="robot-outline"[^>]+ d="([^"]+)"/);
+  assert.ok(outline);
+  const points = [
+    ...outline[1].matchAll(/[ML](-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g),
+  ];
+  const xs = points.map((p) => Number(p[1]));
+  const ys = points.map((p) => Number(p[2]));
+  for (const [actual, expected] of [
+    [Math.min(...xs), 38],
+    [Math.min(...ys), 38],
+    [Math.max(...xs), 1443.128],
+    [Math.max(...ys), 2198],
+  ]) {
+    assert.ok(Math.abs(actual - expected) < 0.3);
+  }
+  const names = [...svg.matchAll(/<path id="part-([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(names.length, 35);
+  assert.equal(new Set(names).size, names.length);
+  assert.ok(names.includes("K1logo_logo"));
+  assert.ok(
+    names.includes("Left_Foot_joint") && names.includes("Right_Foot_joint"),
+  );
+});
