@@ -4,7 +4,9 @@ cd "$(dirname "$0")/../.."
 
 target=aarch64-apple-darwin
 version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
-release="src-tauri/target/$target/release"
+target_dir=$(cd src-tauri && cargo metadata --no-deps --format-version 1 |
+  node -pe 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).target_directory')
+release="$target_dir/$target/release"
 stage=src-tauri/target/k1-macos-stage
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

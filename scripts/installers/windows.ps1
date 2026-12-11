@@ -5,13 +5,23 @@ $root = Resolve-Path (Join-Path $PSScriptRoot '../..')
 $target = 'x86_64-pc-windows-msvc'
 $tauri = Join-Path $root 'src-tauri'
 $stage = Join-Path $tauri 'target/k1-windows-stage'
-$release = Join-Path $tauri "target/$target/release"
-$payload = Join-Path $release 'inno-payload'
 $version = (Get-Content (Join-Path $tauri 'tauri.conf.json') -Raw | ConvertFrom-Json).version
-$output = Join-Path $release 'bundle/inno'
 
 Push-Location $root
 try {
+    if ($Step -ne 'check') {
+        Push-Location $tauri
+        try {
+            $metadata = cargo metadata --no-deps --format-version 1
+            if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the Cargo target directory.' }
+        } finally {
+            Pop-Location
+        }
+        $release = Join-Path ($metadata | ConvertFrom-Json).target_directory "$target/release"
+        $payload = Join-Path $release 'inno-payload'
+        $output = Join-Path $release 'bundle/inno'
+    }
+
     if ($Step -eq 'stage') {
         node scripts/build-k1-windows-reader.mjs
         if ($LASTEXITCODE -ne 0) { throw 'Windows K1 reader build failed.' }
