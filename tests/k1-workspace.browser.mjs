@@ -137,3 +137,47 @@ for (const variant of ["newer-version", "one-bad-panel"]) {
       }),
   );
 }
+
+test("compact pane heights survive saving, reload and preset switching without changing the wide grid", async () =>
+  withPage(
+    async (page) => {
+      const panel = page.locator('[data-panel="joints"]');
+      const height = () => panel.evaluate((el) => el.offsetHeight);
+      const before = await height();
+      const divider = page.locator("#dock > .split > .gutter");
+      await divider.press("ArrowDown");
+      const changed = await height();
+      assert(changed > before);
+      await page.locator("#save").click();
+      await page.locator("#name").fill("Compact match");
+      await page.locator("#save-dialog .primary").click();
+      const saved = await page.evaluate(
+        (k) => JSON.parse(localStorage.getItem(k)),
+        key,
+      );
+      assert.deepEqual(saved.active, saved.saved[0].tree);
+      assert.deepEqual(saved.compact, saved.saved[0].compact);
+      await page.reload();
+      await panel.waitFor();
+      assert.equal(await height(), changed);
+      await page.locator("#layouts").selectOption({ label: "Диагностика" });
+      await page.locator("#layouts").selectOption({ label: "Compact match" });
+      assert.equal(await height(), changed);
+      await page.setViewportSize({ width: 1400, height: 850 });
+      await page.waitForFunction(
+        () => document.querySelector("#dock").dataset.compact === "false",
+      );
+      assert.equal(
+        await page
+          .locator("#dock > .split > .gutter")
+          .getAttribute("aria-valuenow"),
+        "72",
+      );
+      await page.setViewportSize({ width: 800, height: 600 });
+      await page.waitForFunction(
+        () => document.querySelector("#dock").dataset.compact === "true",
+      );
+      assert.equal(await height(), changed);
+    },
+    { width: 800, height: 600 },
+  ));

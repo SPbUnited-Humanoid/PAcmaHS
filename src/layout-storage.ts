@@ -2,8 +2,22 @@ import { decode, type Layout } from "./layout";
 
 const key = "pacmahs.workspace.layouts";
 const archivePrefix = key + ".recovery.";
-export type SavedLayout = { name: string; tree: Layout | null };
-export type Workspace = { active: Layout | null; saved: SavedLayout[] };
+type CompactSizes = { compact?: number[] };
+export type SavedLayout = { name: string; tree: Layout | null } & CompactSizes;
+export type Workspace = {
+  active: Layout | null;
+  saved: SavedLayout[];
+} & CompactSizes;
+
+function compactSizes(value: unknown): CompactSizes {
+  // Optional additive preference: v1 clients ignore it; a damaged preference
+  // must not make an otherwise readable layout unusable.
+  return Array.isArray(value) &&
+    value.length < 6 &&
+    value.every((n) => typeof n === "number" && n > 0 && n < 1)
+    ? { compact: value }
+    : {};
+}
 
 export function parseWorkspace(json: string): Workspace {
   const data = JSON.parse(json);
@@ -17,7 +31,7 @@ export function parseWorkspace(json: string): Workspace {
   const saved = data.saved.map((entry: unknown): SavedLayout => {
     if (!entry || typeof entry !== "object")
       throw new Error("Неверная раскладка");
-    const { name, tree } = entry as Record<string, unknown>;
+    const { name, tree, compact } = entry as Record<string, unknown>;
     if (
       typeof name !== "string" ||
       !name.trim() ||
@@ -27,9 +41,9 @@ export function parseWorkspace(json: string): Workspace {
     )
       throw new Error("Некорректное имя раскладки");
     names.add(name);
-    return { name, tree: decode(tree) };
+    return { name, tree: decode(tree), ...compactSizes(compact) };
   });
-  return { active: decode(data.active), saved };
+  return { active: decode(data.active), saved, ...compactSizes(data.compact) };
 }
 
 export const serialize = (workspace: Workspace): string =>

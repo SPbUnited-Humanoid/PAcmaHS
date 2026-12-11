@@ -4,6 +4,7 @@ import { bindJoystick } from "./joystick";
 import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
 import {
   compactLayout,
+  compactRatios,
   contains,
   dock,
   gap,
@@ -316,6 +317,7 @@ function renderPanel(id: Panel): HTMLElement {
       const targetId = target?.dataset.panel;
       cleanup();
       if (!target || !isPanel(targetId) || !workspace.active) return;
+      delete workspace.compact;
       workspace.active = dock(
         workspace.active,
         id,
@@ -333,6 +335,7 @@ function renderPanel(id: Panel): HTMLElement {
   });
   card.querySelector("button.close")!.addEventListener("click", () => {
     if (!workspace.active) return;
+    delete workspace.compact;
     workspace.active = remove(workspace.active, id);
     draw();
     persist("Панель закрыта");
@@ -389,6 +392,8 @@ function renderSplit(node: Split): HTMLElement {
   const change = (available: number, requested: number) => {
     if (available <= aMin + bMin) return;
     node.ratio = resizePosition(node, available, requested) / available;
+    if (canvas.dataset.compact === "true" && compactTree)
+      workspace.compact = compactRatios(compactTree);
     grid();
   };
   gutter.addEventListener("pointerdown", (event) => {
@@ -443,7 +448,7 @@ function draw(): void {
   }
   if (compact && compactSource !== workspace.active) {
     compactSource = workspace.active;
-    compactTree = compactLayout(workspace.active);
+    compactTree = compactLayout(workspace.active, workspace.compact);
   }
   const visible = compact && compactTree ? compactTree : workspace.active;
   const [width, height] = minimum(visible);
@@ -460,6 +465,10 @@ picker.addEventListener("change", () => {
   if (source) {
     selection = picker.value;
     workspace.active = structuredClone(source.tree);
+    workspace.compact =
+      kind === "s"
+        ? workspace.saved[Number(index)]?.compact?.slice()
+        : undefined;
     draw();
     persist("Раскладка открыта");
   }
@@ -467,6 +476,7 @@ picker.addEventListener("change", () => {
 adder.addEventListener("change", () => {
   if (!isPanel(adder.value) || contains(workspace.active, adder.value)) return;
   const next = panel(adder.value);
+  delete workspace.compact;
   workspace.active = workspace.active
     ? split("column", 0.7, workspace.active, next)
     : next;
@@ -498,6 +508,7 @@ dialog.querySelector("form")!.addEventListener("submit", (event) => {
   workspace.saved.push({
     name: label,
     tree: structuredClone(workspace.active),
+    compact: workspace.compact?.slice(),
   });
   selection = "s:" + (workspace.saved.length - 1);
   dialog.close();
@@ -508,6 +519,7 @@ element("update").addEventListener("click", () => {
   const saved = workspace.saved[Number(selection.slice(2))];
   if (!selection.startsWith("s:") || !saved) return;
   saved.tree = structuredClone(workspace.active);
+  saved.compact = workspace.compact?.slice();
   persist("Раскладка «" + saved.name + "» обновлена");
 });
 element("delete").addEventListener("click", async () => {

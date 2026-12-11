@@ -89,7 +89,11 @@ function orderedPanels(node: Layout): Panel[] {
     : [...orderedPanels(node.a), ...orderedPanels(node.b)];
 }
 
-export function compactLayout(node: Layout): Layout {
+export function compactRatios(node: Layout): number[] {
+  return node.kind === "panel" ? [] : [node.ratio, ...compactRatios(node.b)];
+}
+
+export function compactLayout(node: Layout, ratios?: number[]): Layout {
   const ids = orderedPanels(node);
   const stack = (at: number): Layout => {
     const current = panel(ids[at]);
@@ -99,7 +103,8 @@ export function compactLayout(node: Layout): Layout {
     const restHeight = minimum(rest)[1] + 30 * (ids.length - at - 1);
     return split(
       "column",
-      firstHeight / (firstHeight + restHeight),
+      (ratios?.length === ids.length - 1 ? ratios[at] : undefined) ??
+        firstHeight / (firstHeight + restHeight),
       current,
       rest,
     );
