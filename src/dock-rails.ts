@@ -1,5 +1,8 @@
 import {
   dock,
+  gap,
+  resizePosition,
+  contains,
   panel,
   remove,
   split,
@@ -9,7 +12,7 @@ import {
   minimum,
   compactLayout,
 } from "./layout";
-import type { DockTarget } from "./dock-preview";
+import { dockDuration, dockEasing, type DockTarget } from "./dock-preview";
 
 // When two siblings are already a row/column, their shared seam is a SINGLE
 // insertion point. Give the incoming panel one third of the row while leaving
@@ -91,8 +94,41 @@ export interface SlotPlan {
   visible: Layout;
   key: string;
 }
+// Crossing a perpendicular split means there are at least two panels along
+// this edge. Otherwise a single local guide already serves the whole side.
+function hasFullEdge(node: Layout, edge: Edge): boolean {
+  const horizontal = edge === "left" || edge === "right";
+  while (node.kind === "split") {
+    if (node.axis !== (horizontal ? "row" : "column")) return false;
+    node = edge === "left" || edge === "top" ? node.a : node.b;
+  }
+  return true;
+}
+
+// The guides disappear on release. Predict the unpadded slot from the same
+// split ratios and minima as the CSS grid without forcing a second layout.
+export function landingSize(
+  node: Layout,
+  id: Panel,
+  width: number,
+  height: number,
+) {
+  while (node.kind === "split") {
+    const row = node.axis === "row";
+    const available = (row ? width : height) - gap;
+    const a = resizePosition(node, available, available * node.ratio);
+    const first = contains(node.a, id);
+    const extent = first ? a : available - a;
+    if (row) width = extent;
+    else height = extent;
+    node = first ? node.a : node.b;
+  }
+  return Math.round(width) + " × " + Math.round(height) + " px";
+}
+
 interface Lane {
-  el: HTMLElement;
+  rect?: DOMRect;
+  near?: string;
   own: SlotPlan;
 }
 export function attachRails(
@@ -104,6 +140,8 @@ export function attachRails(
   compact: boolean,
   maxWidth: number,
   maxHeight: number,
+  view: DOMRect,
+  animating: () => boolean,
 ) {
   const lanes = new Map<HTMLElement, Lane>();
   const source = panes.get(moving)!;
@@ -112,13 +150,12 @@ export function attachRails(
   const outer = document.createElement("div");
   outer.className = "dock-outer-layer";
   outer.setAttribute("aria-hidden", "true");
-  const placeOuter = () => {
-    const box = viewport.getBoundingClientRect();
-    outer.style.left = box.left + "px";
-    outer.style.top = box.top + "px";
-    outer.style.width = viewport.clientWidth + "px";
-    outer.style.height = viewport.clientHeight + "px";
-  };
+  const outerLanes = new Map<Edge, HTMLElement>();
+  // The viewport is fixed throughout a gesture. A window resize cancels it.
+  outer.style.left = view.left + "px";
+  outer.style.top = view.top + "px";
+  outer.style.width = view.width + "px";
+  outer.style.height = view.height + "px";
   const makeLane = (
     parent: HTMLElement,
     target: SlotPlan["target"],
@@ -129,12 +166,6 @@ export function attachRails(
     // Keep the committed visible mode identical to its preview. In compact
     // mode a full-height column is unavailable, rather than misleading.
     if (w > maxWidth || h + (compact ? 180 : 0) > maxHeight) return;
-    if (
-      target.id === "workspace" &&
-      compact &&
-      minimum(tree)[0] <= viewport.clientWidth - 8
-    )
-      return;
     const el = document.createElement("i");
     el.className = "dock-rail";
     el.dataset.side = target.edge;
@@ -151,10 +182,9 @@ export function attachRails(
           ? "На всю высоту"
           : "На всю ширину";
       el.append(label);
-    }
-    parent.append(el);
+      outerLanes.set(target.edge, el);
+    } else parent.append(el);
     lanes.set(el, {
-      el,
       own: { target, tree, visible, key: JSON.stringify(visible) },
     });
   };
@@ -166,49 +196,123 @@ export function attachRails(
       makeLane(pane, target, insertAtRail(base, moving, target, compact));
     }
   }
-  for (const edge of faces) {
-    if (compact && (edge === "left" || edge === "right")) continue;
-    makeLane(
-      outer,
-      { id: "workspace", edge },
-      insertAtWorkspaceEdge(base, moving, edge),
-    );
+  if (!compact) {
+    for (const edge of faces)
+      makeLane(
+        outer,
+        { id: "workspace", edge },
+        insertAtWorkspaceEdge(base, moving, edge),
+      );
   }
-  if (outer.childElementCount) {
-    placeOuter();
-    document.body.append(outer);
-  }
+
   let raf = 0,
     lastX = 0,
-    lastY = 0,
-    stopAt = 0;
-  function refresh(now: number) {
-    if (outer.isConnected) placeOuter();
-    const active = hit(lastX, lastY).lane?.el;
-    // Read every on-screen rectangle first, then update only presentation.
-    const distances = [...lanes.keys()].map((el) => {
-      const r = el.getBoundingClientRect();
-      return [
-        el,
-        Math.hypot(
-          Math.max(r.left - lastX, 0, lastX - r.right),
-          Math.max(r.top - lastY, 0, lastY - r.bottom),
-        ),
-      ] as const;
-    });
-    for (const [el, d] of distances) {
-      const near = Math.max(0, 1 - d / 168);
-      el.style.setProperty("--near", near.toFixed(3));
-      el.toggleAttribute("data-under-pointer", el === active);
+    lastY = 0;
+  function invalidate() {
+    for (const lane of lanes.values()) lane.rect = undefined;
+  }
+  function frame(visible: Layout, active?: SlotPlan["target"]) {
+    invalidate();
+    if (!outerLanes.size) return;
+    const [w, h] = minimum(visible);
+    const available = (edge: Edge) =>
+      outerLanes.has(edge) &&
+      (!hasFullEdge(visible, edge) ||
+        (active?.id === "workspace" && active.edge === edge));
+    // Reserve only spare room in the current layout. A scrolled stack cannot
+    // expose a horizontal guide without painting over its visible content.
+    const inset = (a: Edge, b: Edge, spare: number) => {
+      const count = Number(available(a)) + Number(available(b));
+      const size = count ? Math.min(13, Math.floor(spare / count)) : 0;
+      return size >= 8 ? size : 0;
+    };
+    const x = inset("left", "right", maxWidth - w);
+    const y = inset("top", "bottom", view.height - 8 - h);
+    const space = (edge: Edge) =>
+      available(edge) ? (edge === "left" || edge === "right" ? x : y) : 0;
+    canvas.style.padding = [
+      space("top"),
+      space("right"),
+      space("bottom"),
+      space("left"),
+    ]
+      .map((n) => n + "px")
+      .join(" ");
+    outer.style.setProperty("--rail-top", space("top") + "px");
+    outer.style.setProperty("--rail-bottom", space("bottom") + "px");
+    for (const [edge, el] of outerLanes) {
+      const width = space(edge);
+      if (width) {
+        el.style.setProperty("--lane", width + "px");
+        el.toggleAttribute("data-narrow", width < 13);
+        if (!el.parentElement) outer.append(el);
+      } else el.remove();
     }
-    raf = now < stopAt ? requestAnimationFrame(refresh) : 0;
+    if (!outer.childElementCount) outer.remove();
+    else if (!outer.isConnected) document.body.append(outer);
+  }
+  // Slide newly exposed rails in from outside the viewport with exactly
+  // the same easing as the panes. This also handles a second projection
+  // interrupting the first FLIP, using only its already measured rectangles.
+  function reveal(before: DOMRect[]) {
+    if (!outer.isConnected) return;
+    const free: Record<Edge, number> = {
+      left: Math.min(...before.map((r) => r.left - view.left)),
+      right: Math.min(...before.map((r) => view.right - r.right)),
+      top: Math.min(...before.map((r) => r.top - view.top)),
+      bottom: Math.min(...before.map((r) => view.bottom - r.bottom)),
+    };
+    for (const [edge, el] of outerLanes) {
+      for (const animation of el.getAnimations()) animation.cancel();
+      if (!el.isConnected) continue;
+      const width = parseFloat(el.style.getPropertyValue("--lane"));
+      const offset = width - Math.max(0, free[edge]);
+      if (offset <= 0) continue;
+      const dir = edge === "left" || edge === "top" ? -1 : 1;
+      const axis = edge === "left" || edge === "right" ? "X" : "Y";
+      el.animate(
+        [
+          { transform: "translate" + axis + "(" + dir * offset + "px)" },
+          { transform: "none" },
+        ],
+        { duration: dockDuration, easing: dockEasing },
+      );
+    }
+  }
+  function refresh() {
+    const active = hit(lastX, lastY).lane;
+    const moving = animating();
+    // Batch reads, and reuse guide rectangles until a new projection, a
+    // scroll, or a FLIP animation can change their actual painted bounds.
+    for (const [el, lane] of lanes)
+      if (el.isConnected) lane.rect ??= el.getBoundingClientRect();
+    for (const [el, lane] of lanes) {
+      const r = lane.rect;
+      if (!r) continue;
+      const d = Math.hypot(
+        Math.max(r.left - lastX, 0, lastX - r.right),
+        Math.max(r.top - lastY, 0, lastY - r.bottom),
+      );
+      const near = Math.max(0, 1 - d / 168).toFixed(3);
+      if (lane.near !== near) {
+        el.style.setProperty("--near", near);
+        lane.near = near;
+      }
+      el.toggleAttribute("data-under-pointer", lane === active);
+      if (moving) lane.rect = undefined;
+    }
+    raf = moving ? requestAnimationFrame(refresh) : 0;
   }
   function focus(x: number, y: number) {
     lastX = x;
     lastY = y;
-    stopAt = performance.now() + 240;
     if (!raf) raf = requestAnimationFrame(refresh);
   }
+  function scroll() {
+    invalidate();
+    focus(lastX, lastY);
+  }
+  viewport.addEventListener("scroll", scroll);
   function hit(x: number, y: number) {
     const node = document.elementFromPoint(x, y);
     const el = node?.closest<HTMLElement>(".dock-rail");
@@ -250,8 +354,12 @@ export function attachRails(
   return {
     crossed,
     focus,
+    frame,
+    reveal,
     dispose() {
       if (raf) cancelAnimationFrame(raf);
+      viewport.removeEventListener("scroll", scroll);
+      canvas.style.removeProperty("padding");
       delete source.dataset.railSource;
       outer.remove();
       for (const el of lanes.keys()) el.remove();

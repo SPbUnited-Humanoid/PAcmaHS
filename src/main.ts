@@ -1,6 +1,6 @@
 import "./workspace.css";
 import "./dock-rails.css";
-import { attachRails, type SlotPlan } from "./dock-rails";
+import { attachRails, landingSize, type SlotPlan } from "./dock-rails";
 import { BatteryHistory, renderLiveBattery } from "./battery-history";
 import { startAppUpdates } from "./app-update";
 import { dualSenseIndicator, watchDualSense } from "./dualsense";
@@ -777,6 +777,13 @@ function beginDockDrag(
   const original = compact && compactTree ? compactTree : base;
   const pointer = start.pointerId;
   const bounds = card.getBoundingClientRect();
+  const area = viewport.getBoundingClientRect();
+  const view = new DOMRect(
+    area.left,
+    area.top,
+    viewport.clientWidth,
+    viewport.clientHeight,
+  );
   const maxWidth = canvas.clientWidth;
   const maxHeight = canvas.clientHeight;
   const sourceScroll = snapshotDockScroll(card);
@@ -803,39 +810,33 @@ function beginDockDrag(
   let ghost: HTMLElement | undefined;
   let projected: { tree: Layout; visible: Layout } | undefined;
 
-  const outside = (x: number, y: number) => {
-    const view = viewport.getBoundingClientRect();
-    return (
-      x < view.left ||
-      x >= view.left + viewport.clientWidth ||
-      y < view.top ||
-      y >= view.top + viewport.clientHeight
-    );
-  };
-  const measure = () => {
-    if (!slot.isConnected) return;
-    const rect = slot.getBoundingClientRect();
-    size.textContent =
-      Math.round(rect.width) + " × " + Math.round(rect.height) + " px";
-  };
-  const flip = (tree: Layout, reserve: boolean) => {
+  const outside = (x: number, y: number) =>
+    x < view.left || x >= view.right || y < view.top || y >= view.bottom;
+  // Read each side of a layout change once. The initial reserve and its
+  // release move the existing panes without reparenting or resizing per frame.
+  const transition = (change: () => void) => {
+    if (reduceDockMotion()) {
+      change();
+      return;
+    }
     const before = new Map(
       [...panelElements.values()]
         .filter((pane) => pane.isConnected)
         .map((pane) => [pane, pane.getBoundingClientRect()] as const),
     );
+    if (slot.isConnected) before.set(card, slot.getBoundingClientRect());
     for (const [pane, animation] of animations) {
       animation.cancel();
       delete pane.dataset.dockAnimating;
     }
     animations.clear();
-    mountDockLayout(tree, compact, reserve ? [id, slot] : undefined);
-    restoreSourceScroll();
+    change();
     const after = [...before]
       .filter(([pane]) => pane.isConnected)
       .map(
         ([pane, rect]) => [pane, rect, pane.getBoundingClientRect()] as const,
       );
+    rails?.reveal([...before.values()]);
     for (const [pane, from, to] of after) {
       const animation = animateDockPanel(pane, from, to);
       if (!animation) continue;
@@ -849,7 +850,20 @@ function beginDockDrag(
       };
       animation.onfinish = animation.oncancel = clear;
     }
-    measure();
+  };
+  const flip = (tree: Layout, target?: SlotPlan["target"]) => {
+    transition(() => {
+      rails?.frame(tree, target);
+      if (target) {
+        const height = Math.max(
+          view.height - 8,
+          minimum(tree)[1] + (compact ? 180 : 0),
+        );
+        size.textContent = landingSize(tree, id, maxWidth, height);
+      }
+      mountDockLayout(tree, compact, target ? [id, slot] : undefined);
+      restoreSourceScroll();
+    });
   };
   const shift = (plan?: SlotPlan) => {
     const key = plan?.key ?? "";
@@ -860,13 +874,13 @@ function beginDockDrag(
       projected = plan;
       slot.dataset.target = plan.target.id;
       slot.dataset.edge = plan.target.edge;
-      flip(plan.visible, true);
+      flip(plan.visible, plan.target);
       if (isPanel(plan.target.id))
         panelElements.get(plan.target.id)!.dataset.dock = plan.target.edge;
     } else {
       if (projected) {
         projected = undefined;
-        flip(original, false);
+        flip(original);
       }
     }
   };
@@ -878,16 +892,21 @@ function beginDockDrag(
     document.body.classList.add("docking-panel");
     canvas.dataset.dragging = "true";
     ghost = createPanelDragPreview(card, bounds);
-    rails = attachRails(
-      canvas,
-      viewport,
-      panelElements,
-      base,
-      id,
-      compact,
-      maxWidth,
-      maxHeight,
-    );
+    transition(() => {
+      rails = attachRails(
+        canvas,
+        viewport,
+        panelElements,
+        base,
+        id,
+        compact,
+        maxWidth,
+        maxHeight,
+        view,
+        () => animations.size > 0,
+      );
+      rails.frame(original);
+    });
   };
   const positionGhost = (x: number, y: number) => {
     if (!ghost) return;
@@ -921,9 +940,15 @@ function beginDockDrag(
     delete canvas.dataset.dragging;
   };
   const abort = () => {
-    cleanup();
-    ghost?.remove();
-    if (projected) flip(original, false);
+    if (!ghost) return cleanup();
+    ghost.remove();
+    transition(() => {
+      cleanup();
+      if (projected) {
+        mountDockLayout(original, compact);
+        restoreSourceScroll();
+      }
+    });
   };
   const keydown = (key: KeyboardEvent) => {
     if (key.key === "Escape") {
@@ -961,11 +986,13 @@ function beginDockDrag(
       return;
     }
     const landing = ghost.getBoundingClientRect();
-    cleanup();
-    // The projected grid is already mounted. Do not recreate it or restart
-    // sibling animations on release. Replace only the reserved slot.
-    slot.replaceWith(card);
-    restoreSourceScroll();
+    // The projected grid is already mounted. Replace only the reserved
+    // slot and return the guide space to the grid in the same frame.
+    transition(() => {
+      cleanup();
+      slot.replaceWith(card);
+      restoreSourceScroll();
+    });
     workspace.active = projected.tree;
     delete workspace.compact;
     compactSource = compact ? workspace.active : null;

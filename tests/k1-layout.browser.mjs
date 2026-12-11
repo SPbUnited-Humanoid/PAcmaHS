@@ -204,6 +204,7 @@ test("dragging a panel by its header previews and persists the new placement", a
     await slot.waitFor({ timeout: 2000 });
     const planned = await slot.boundingBox();
     assert(planned && planned.width > 0 && planned.height > 0);
+    const landing = await slot.locator("span").textContent();
     await page.waitForFunction(
       () =>
         !document.querySelector('[data-panel="camera"]').getAnimations().length,
@@ -217,7 +218,8 @@ test("dragging a panel by its header previews and persists the new placement", a
       null,
     );
     await page.mouse.up();
-    assert.deepEqual(await battery.boundingBox(), planned);
+    await settledDock(page);
+    checkLanding(await battery.boundingBox(), landing);
     assert.equal(await page.locator(".panel-drag-preview").count(), 0);
     // Saving is synchronous: a reload during the landing animation keeps the move.
     await page.reload();
@@ -255,7 +257,15 @@ for (const viewport of [sizes[0], sizes[3]]) {
       );
       const first = await ghost.boundingBox();
       assert(first);
-      assert.deepEqual(await source.boundingBox(), original);
+      await settledDock(page);
+      const inset = await source.boundingBox();
+      if (viewport.wide) {
+        assert(inset.x > original.x && inset.width < original.width);
+        await checkGuideClearance(page);
+      } else {
+        assert.deepEqual(inset, original);
+        assert.equal(await page.locator(".dock-outer-layer").count(), 0);
+      }
       assert.equal(await ghost.innerText(), await source.innerText());
       assert.equal(await ghost.getAttribute("inert"), "");
       assert.equal(await ghost.getAttribute("aria-hidden"), "true");
@@ -285,6 +295,7 @@ for (const viewport of [sizes[0], sizes[3]]) {
         "none",
       );
       await page.mouse.up();
+      await settledDock(page);
       assert.deepEqual(await source.boundingBox(), original);
     } finally {
       await page.close();
@@ -544,10 +555,12 @@ test("docking preserves a moved table and split resizing uses the new pane", asy
     });
     assert(startScroll > 0);
     const origin = await joints.locator(".panel-header").boundingBox();
-    const camera = await page.locator('[data-panel="camera"]').boundingBox();
-    assert(origin && camera);
+    assert(origin);
     await page.mouse.move(origin.x + origin.width / 2, origin.y + 12);
     await page.mouse.down();
+    await page.mouse.move(origin.x + origin.width / 2 + 8, origin.y + 12);
+    const camera = await page.locator('[data-panel="camera"]').boundingBox();
+    assert(camera);
     await page.mouse.move(camera.x + 5, camera.y + camera.height / 2);
     const slot = page.locator('[data-dock-slot="joints"]');
     await slot.waitFor({ timeout: 2500 });
@@ -591,13 +604,15 @@ test("uses visible focus rails without reordering other panels", async () => {
     const motion = page.locator('[data-panel="motion"]');
     const head = page.locator('[data-panel="head"]');
     const start = await status.locator(".panel-header").boundingBox();
-    const oldMotion = await motion.boundingBox();
-    assert(start && oldMotion);
+    assert(start);
     await page.mouse.move(start.x + start.width * 0.45, start.y + 12);
     await page.mouse.down();
+    await page.mouse.move(start.x + start.width * 0.45 + 8, start.y + 12);
+    const insetMotion = await motion.boundingBox();
+    assert(insetMotion);
     await page.mouse.move(
-      oldMotion.x + 5,
-      oldMotion.y + oldMotion.height * 0.5,
+      insetMotion.x + 5,
+      insetMotion.y + insetMotion.height * 0.5,
     );
     const slot = page.locator('[data-dock-slot="joints"]');
     await slot.waitFor({ timeout: 2000 });
@@ -658,8 +673,9 @@ test("uses visible focus rails without reordering other panels", async () => {
       plan.y + plan.height * 0.5,
     );
     assert.deepEqual(await slot.boundingBox(), plan);
+    const landing = await slot.locator("span").textContent();
     await page.mouse.up();
-    assert.deepEqual(await status.boundingBox(), plan);
+    checkLanding(await status.boundingBox(), landing);
     assert.deepEqual(await order(), originalOrder);
     assert.equal(await page.locator(".dock-rail").count(), 0);
   } finally {
@@ -690,7 +706,9 @@ for (const edge of ["right", "left", "top", "bottom"]) {
         const active = split(
           "column",
           0.35,
-          panel("camera"),
+          edge === "top"
+            ? split("row", 0.6, panel("camera"), panel("battery"))
+            : panel("camera"),
           split(
             "column",
             0.5,
@@ -711,8 +729,8 @@ for (const edge of ["right", "left", "top", "bottom"]) {
         const dock = page.locator("#dock");
         const source = dock.locator("[data-panel=motion]");
         const grip = await source.locator(".panel-header").boundingBox();
-        const bounds = await dock.boundingBox();
-        assert(grip && bounds);
+        const workspace = await dock.boundingBox();
+        assert(grip && workspace);
         const x = grip.x + grip.width * 0.4,
           y = grip.y + 12;
         await page.mouse.move(x, y);
@@ -722,6 +740,13 @@ for (const edge of ["right", "left", "top", "bottom"]) {
           '.dock-outer-layer .dock-rail[data-side="' + edge + '"]',
         );
         await edgeGuide.waitFor({ timeout: 1750 });
+        await checkGuideClearance(page);
+        if (edge !== "top")
+          assert.equal(
+            await page.locator('.dock-outer-layer [data-side="top"]').count(),
+            0,
+            "Camera already covers the top edge",
+          );
         const r = await edgeGuide.boundingBox();
         assert(r);
         await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
@@ -730,7 +755,10 @@ for (const edge of ["right", "left", "top", "bottom"]) {
         );
         await slot.waitFor({ timeout: 2500 });
         const planned = await slot.boundingBox();
-        assert(planned);
+        const landing = await slot.locator("span").textContent();
+        const bounds = await page.locator("#dock > .split").boundingBox();
+        assert(planned && bounds);
+        await checkGuideClearance(page);
         const near = (a, b) =>
           assert(Math.abs(a - b) <= 1, a + " not near " + b);
         if (edge === "right" || edge === "left") {
@@ -757,13 +785,197 @@ for (const edge of ["right", "left", "top", "bottom"]) {
         assert.equal(rows[0].x, rows[1].x);
         assert.equal(rows[1].x, rows[2].x);
         await page.mouse.up();
-        assert.deepEqual(await source.boundingBox(), planned);
+        const result = await source.boundingBox();
+        checkLanding(result, landing);
+        if (edge === "left" || edge === "right") {
+          near(result.height, workspace.height);
+          near(result.y, workspace.y);
+          near(
+            edge === "right" ? result.x + result.width : result.x,
+            edge === "right" ? workspace.x + workspace.width : workspace.x,
+          );
+        } else {
+          near(result.width, workspace.width);
+          near(result.x, workspace.x);
+          near(
+            edge === "bottom" ? result.y + result.height : result.y,
+            edge === "bottom" ? workspace.y + workspace.height : workspace.y,
+          );
+        }
         assert.equal(await page.locator(".dock-outer-layer").count(), 0);
         await page.reload();
-        assert.deepEqual(await source.boundingBox(), planned);
+        assert.deepEqual(await source.boundingBox(), result);
       } finally {
         await page.close();
       }
     },
   );
 }
+
+test("outer guides reserve real space and skip a nested, full-height panel", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: sizes[0],
+    reducedMotion: "reduce",
+  });
+  try {
+    const panel = (id) => ({ kind: "panel", id });
+    const row = (a, b) => ({ kind: "split", axis: "row", ratio: 0.29, a, b });
+    const active = row(row(panel("joints"), panel("head")), {
+      kind: "split",
+      axis: "column",
+      ratio: 0.46,
+      a: panel("camera"),
+      b: panel("motion"),
+    });
+    await page.addInitScript(
+      (active) =>
+        localStorage.setItem(
+          "pacmahs.workspace.layouts",
+          JSON.stringify({ version: 1, active, saved: [] }),
+        ),
+      active,
+    );
+    await page.goto(fixture.url);
+    const header = await page
+      .locator("[data-panel=motion] .panel-header")
+      .boundingBox();
+    assert(header);
+    const before = await geometry(page);
+    const x = header.x + header.width / 2,
+      y = header.y + 12;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 8, y);
+    const guides = page.locator(".dock-outer-layer .dock-rail:visible");
+    assert.deepEqual(
+      (await guides.evaluateAll((ns) => ns.map((n) => n.dataset.side))).sort(),
+      ["bottom", "right", "top"],
+    );
+    const inset = await geometry(page);
+    assert(inset.panel[0].box.top > before.panel[0].box.top);
+    await checkGuideClearance(page);
+    const local = page.locator(".dock-rail[data-for=joints][data-side=left]");
+    const l = await local.boundingBox();
+    assert(l);
+    await page.mouse.move(l.x + l.width / 2, l.y + l.height / 2);
+    await page
+      .locator("[data-dock-slot=motion][data-target=joints]")
+      .waitFor({ timeout: 2000 });
+    await checkGuideClearance(page);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    assert.deepEqual(await geometry(page), before);
+    assert.equal(await guides.count(), 0);
+  } finally {
+    await page.close();
+  }
+});
+
+async function checkGuideClearance(page) {
+  const overlaps = await page.evaluate(() => {
+    const panes = [
+      ...document.querySelectorAll("#dock article,#dock [data-dock-slot]"),
+    ].map((e) => e.getBoundingClientRect());
+    return [...document.querySelectorAll(".dock-outer-layer .dock-rail")]
+      .filter((e) => {
+        const r = e.getBoundingClientRect();
+        return (
+          r.width &&
+          r.height &&
+          panes.some(
+            (p) =>
+              Math.min(p.right, r.right) > Math.max(p.left, r.left) + 0.5 &&
+              Math.min(p.bottom, r.bottom) > Math.max(p.top, r.top) + 0.5,
+          )
+        );
+      })
+      .map((e) => e.dataset.side);
+  });
+  assert.deepEqual(overlaps, [], "workspace rails stay outside every pane");
+}
+
+async function settledDock(page) {
+  await page.waitForFunction(
+    () => !document.querySelector("#dock [data-dock-animating]"),
+  );
+}
+
+function checkLanding(box, label) {
+  assert(box && label);
+  const [width, height] = label.split(" × ").map(parseFloat);
+  assert(
+    Math.abs(width - box.width) <= 1 && Math.abs(height - box.height) <= 1,
+    label + " should match " + box.width + " × " + box.height,
+  );
+}
+
+test("tight grids trim or omit side guides without crossing panel minima", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 860, height: 860 },
+    reducedMotion: "reduce",
+  });
+  try {
+    await page.addInitScript(() => {
+      const row = {
+        kind: "split",
+        axis: "row",
+        ratio: 0.5,
+        a: { kind: "panel", id: "camera" },
+        b: { kind: "panel", id: "joints" },
+      };
+      const active = {
+        kind: "split",
+        axis: "column",
+        ratio: 0.6,
+        a: row,
+        b: { kind: "panel", id: "motion" },
+      };
+      localStorage.setItem(
+        "pacmahs.workspace.layouts",
+        JSON.stringify({ version: 1, active, saved: [] }),
+      );
+    });
+    await page.goto(fixture.url);
+    const dock = page.locator("#dock");
+    const width = (await dock.boundingBox()).width;
+    // Leave room for 9 px on each side, then just 3 px (not a usable guide).
+    for (const spare of [18, 6]) {
+      await page.setViewportSize({
+        width: 860 - Math.round(width) + 390 + 6 + 306 + spare,
+        height: 860,
+      });
+      const before = await geometry(page);
+      const grip = await page
+        .locator("[data-panel=joints] .panel-header")
+        .boundingBox();
+      assert(grip);
+      const x = grip.x + grip.width / 2,
+        y = grip.y + 13;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 8, y);
+      const side = page.locator(
+        ".dock-outer-layer :is([data-side=left],[data-side=right])",
+      );
+      assert.equal(await side.count(), spare === 18 ? 2 : 0);
+      if (spare === 18)
+        assert.equal((await side.first().boundingBox()).width, 9);
+      const during = await geometry(page);
+      const minimum = {
+        camera: [390, 236],
+        joints: [306, 226],
+        motion: [228, 176],
+      };
+      for (const { id, box } of during.panel) {
+        const [w, h] = minimum[id];
+        assert(box.width >= w && box.height >= h, id + " must stay usable");
+      }
+      await checkGuideClearance(page);
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      assert.deepEqual(await geometry(page), before);
+    }
+  } finally {
+    await page.close();
+  }
+});
