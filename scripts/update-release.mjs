@@ -34,6 +34,19 @@ export function updaterConfig(pubkey) {
   };
 }
 
+export function updatePolicy(mode, pubkey) {
+  mode = mode?.trim() || "manual";
+  if (mode !== "manual" && mode !== "signed")
+    throw new Error("PACMAHS_UPDATE_MODE must be manual or signed");
+  if (mode === "manual" && pubkey?.trim())
+    throw new Error(
+      "Set PACMAHS_UPDATE_MODE=signed when configuring an updater public key",
+    );
+  if (mode === "signed" && !pubkey?.trim())
+    throw new Error("Signed updates require PACMAHS_UPDATER_PUBLIC_KEY");
+  return { mode, config: updaterConfig(pubkey?.trim()) };
+}
+
 function candidate(dir, filter) {
   const names = readdirSync(dir).filter((file) => filter.test(file));
   if (names.length !== 1)
@@ -83,14 +96,12 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   const [, , action, a, b, c, d] = process.argv;
-  if (action === "configure")
-    writeFileSync(
-      a,
-      JSON.stringify(
-        updaterConfig(process.env.PACMAHS_UPDATER_PUBLIC_KEY?.trim()),
-      ),
-    );
-  else if (action === "stage") stage(a, b, c);
+  if (action === "mode" || action === "configure") {
+    const key = process.env.PACMAHS_UPDATER_PUBLIC_KEY?.trim();
+    const { mode, config } = updatePolicy(process.env.PACMAHS_UPDATE_MODE, key);
+    if (action === "mode") console.log(mode);
+    else writeFileSync(a, JSON.stringify(config));
+  } else if (action === "stage") stage(a, b, c);
   else if (action === "manifest") manifest(a, b, c, readFileSync(d, "utf8"));
   else throw new Error("Unknown updater packaging action");
 }

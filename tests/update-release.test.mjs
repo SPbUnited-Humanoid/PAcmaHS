@@ -9,7 +9,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { manifest, stage, updaterConfig } from "../scripts/update-release.mjs";
+import {
+  manifest,
+  stage,
+  updatePolicy,
+  updaterConfig,
+} from "../scripts/update-release.mjs";
 
 test("release updater build requires a Tauri-formatted public key", () => {
   assert.deepEqual(updaterConfig(), {});
@@ -62,4 +67,23 @@ test("manifest lists all three installer formats; missing signature aborts publi
   } finally {
     rmSync(root, { force: true, recursive: true });
   }
+});
+
+test("manual is the default, but an invalid or incomplete signing setup never downgrades silently", () => {
+  const key = Buffer.from(
+    "untrusted comment: minisign public key\nTEST",
+  ).toString("base64");
+  assert.deepEqual(updatePolicy(), { mode: "manual", config: {} });
+  assert.equal(updatePolicy("manual").mode, "manual");
+  assert.deepEqual(updatePolicy("signed", key), {
+    mode: "signed",
+    config: updaterConfig(key),
+  });
+  assert.throws(() => updatePolicy("auto"), /manual or signed/);
+  assert.throws(
+    () => updatePolicy("signed", "  "),
+    /PACMAHS_UPDATER_PUBLIC_KEY/,
+  );
+  assert.throws(() => updatePolicy("signed", "not-a-key"), /public key/);
+  assert.throws(() => updatePolicy("manual", key), /signed/);
 });
