@@ -147,137 +147,92 @@ test("reparenting a captured spring pad centers it and preserves later input", a
   }
 });
 
-async function gamepadPage(width) {
+test("every spring release animates from the rendered handle, including quick repeat drags", async () => {
   const page = await fixture.browser.newPage({
-    viewport: { width, height: 690 },
+    viewport: { width: 1100, height: 690 },
+    reducedMotion: "no-preference",
   });
-  await page.addInitScript(() => {
-    window.gamepadSample = { status: "waiting" };
-    window.isTauri = true;
-    window.__TAURI_INTERNALS__ = {
-      invoke: async (command) => {
-        if (command !== "gamepad_sample") throw Error(command);
-        const snapshot = window.gamepadSample;
-        window.gamepadSampleRead = snapshot;
-        return snapshot;
-      },
-    };
-  });
-  await page.goto(fixture.url);
-  await page.bringToFront();
-  return page;
-}
-
-const connected = {
-  status: "connected",
-  name: "DualSense Wireless Controller",
-  leftX: 0,
-  leftY: 0,
-  rightX: 0,
-  rightY: 0,
-  rotation: 0,
-};
-
-async function sample(page, values) {
-  await page.evaluate((value) => (window.gamepadSample = value), values);
-}
-
-const waitForSample = (page) =>
-  page.waitForFunction(() => window.gamepadSampleRead === window.gamepadSample);
-
-const expectAxis = (page, controller, name, value) =>
-  page.waitForFunction(
-    ([controller, name, value]) =>
-      document.querySelector(
-        `[data-controller="${controller}"] [data-axis="${name}"]`,
-      ).textContent === value,
-    [controller, name, value],
-    { timeout: 3000 },
-  );
-
-test("DualSense moves both sticks and rotation, springs back, and supports a fixed setting", async () => {
-  const page = await gamepadPage(1100);
   try {
-    await sample(page, {
-      ...connected,
-      leftX: 1,
-      leftY: -1,
-      rightX: -1,
-      rightY: 1,
-      rotation: 1,
-    });
-    await expectAxis(page, "motion", "X", "1.00");
-    await expectAxis(page, "motion", "Y", "-1.00");
-    await expectAxis(page, "motion", "THETA", "1.00");
-    await expectAxis(page, "head", "YAW", "-1.00");
-    await expectAxis(page, "head", "PITCH", "1.00");
-    const root = page.locator('[data-controller="motion"]');
-    const pad = root.locator('[data-joystick-pad="xy"]');
-    assert.equal(
-      await pad.evaluate((e) => e.style.getPropertyValue("--joystick-x")),
-      "1",
-    );
-    assert.match(await root.textContent(), /DualSense Wireless Controller/);
-
-    await sample(page, { ...connected, leftX: 0.02, rightY: -0.02 });
-    await expectAxis(page, "motion", "X", "0.00");
-    await expectAxis(page, "motion", "THETA", "0.00");
-    await expectAxis(page, "head", "PITCH", "0.00");
-
-    await root.locator("select").selectOption("fixed");
-    await sample(page, { ...connected, leftX: -1, rightX: 1 });
-    await expectAxis(page, "motion", "X", "-1.00");
-    await expectAxis(page, "head", "YAW", "1.00");
-    await sample(page, { status: "waiting" });
-    await expectAxis(page, "head", "YAW", "0.00");
-    assert.equal(await axis(root, "X"), "-1.00");
-    assert.match(await root.textContent(), /Подключи DualSense/);
-
-    await sample(page, connected);
-    await waitForSample(page);
-    await sample(page, { ...connected, leftX: 1 });
-    await expectAxis(page, "motion", "X", "1.00");
-    await sample(page, connected);
-    await waitForSample(page);
-    assert.equal(await axis(root, "X"), "1.00");
+    await page.goto(fixture.url);
+    for (const [kind, channel] of [
+      ["motion", "xy"],
+      ["motion", "rotation"],
+      ["head", "xy"],
+    ]) {
+      const pad = page.locator(
+        `[data-controller="${kind}"] [data-joystick-pad="${channel}"]`,
+      );
+      await pad.scrollIntoViewIfNeeded();
+      const bounds = await pad.boundingBox();
+      for (const direction of [1, -1, 1, -1]) {
+        await page.mouse.move(
+          bounds.x + bounds.width * (0.5 + 0.3 * direction),
+          bounds.y + bounds.height * 0.5,
+        );
+        // No intermediate layout read or wait between down and up.
+        await page.mouse.down();
+        await page.mouse.up();
+        const values = await pad.locator("i").evaluate((knob) => {
+          const animation = knob.getAnimations()[0];
+          if (!animation) return null;
+          animation.pause();
+          const positions = [0, 60, 160].map((time) => {
+            animation.currentTime = time;
+            return (
+              knob.getBoundingClientRect().x +
+              knob.getBoundingClientRect().width / 2
+            );
+          });
+          // Start the next interaction while the previous effect is still active.
+          animation.currentTime = 60;
+          return positions;
+        });
+        assert.ok(values, `${kind}/${channel}: every release should animate`);
+        const [start, middle, end] = values;
+        assert.ok((start - end) * direction > 10);
+        assert.ok((start - middle) * direction > 1);
+        assert.ok((middle - end) * direction > 1);
+        assert.ok(Math.abs(end - (bounds.x + bounds.width / 2)) <= 1);
+      }
+    }
   } finally {
     await page.close();
   }
 });
 
-test("DualSense input stops on Escape and blur and yields to a pointer drag", async () => {
-  const page = await gamepadPage(690);
+test("negative THETA keeps its minus sign inside the readout without moving the pad", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 480, height: 520 },
+  });
   try {
-    const active = { ...connected, leftX: -1 };
+    await page.goto(fixture.url);
     const root = page.locator('[data-controller="motion"]');
-    const pad = root.locator('[data-joystick-pad="xy"]');
-    await sample(page, active);
-    await expectAxis(page, "motion", "X", "-1.00");
-
-    await pad.press("Escape");
-    assert.equal(await axis(root, "X"), "0.00");
-    await sample(page, { ...active, rightY: 1 });
-    await expectAxis(page, "head", "PITCH", "1.00");
-    assert.equal(await axis(root, "X"), "0.00");
-
-    await sample(page, connected);
-    await expectAxis(page, "head", "PITCH", "0.00");
-    await sample(page, active);
-    await expectAxis(page, "motion", "X", "-1.00");
-    await drag(page, pad);
-    await sample(page, { ...active, rightY: 1 });
-    await expectAxis(page, "head", "PITCH", "1.00");
-    assert.ok(Number(await axis(root, "X")) > 0.5);
-    await page.mouse.up();
-    assert.equal(await axis(root, "X"), "0.00");
-
-    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-    await expectAxis(page, "head", "PITCH", "0.00");
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await sample(page, connected);
-    await waitForSample(page);
-    await sample(page, { ...connected, leftX: 1 });
-    await expectAxis(page, "motion", "X", "1.00");
+    const pad = root.locator('[data-joystick-pad="rotation"]');
+    await pad.scrollIntoViewIfNeeded();
+    await root.locator("select").selectOption("fixed");
+    const before = await pad.boundingBox();
+    await page.mouse.click(before.x + 3, before.y + before.height / 2);
+    assert.equal(await axis(root, "THETA"), "-1.00");
+    assert.ok(Math.abs((await pad.boundingBox()).width - before.width) < 0.25);
+    assert.ok(
+      await root.locator('[data-axis="THETA"]').evaluate((value) => {
+        const label = value.previousElementSibling;
+        const textBox = (node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect();
+        };
+        const a = textBox(label),
+          b = textBox(value),
+          row = value.parentElement.getBoundingClientRect();
+        return (
+          a.right + 1 <= b.left &&
+          b.right <= row.right - 2 &&
+          b.left >= row.left
+        );
+      }),
+      "THETA and the signed value must not overlap or spill outside the row",
+    );
   } finally {
     await page.close();
   }

@@ -1,4 +1,4 @@
-use super::{DUALSENSE_PRODUCTS, GamepadSample, SONY_VENDOR, dualsense_report};
+use super::{DUALSENSE_PRODUCTS, DualSense, SONY_VENDOR, dualsense_report};
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFIndex, CFNumber, CFRunLoop, CFRunLoopRunResult, CFString,
     kCFRunLoopDefaultMode,
@@ -9,13 +9,21 @@ use objc2_io_kit::{
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::{Mutex, Weak};
+use std::sync::Arc;
 
-type ActiveReport = Cell<Option<(*mut c_void, [f32; 5])>>;
+struct ReportHandler {
+    reader: DualSense,
+    active: Cell<Option<*mut c_void>>,
+    session: Cell<u32>,
+}
 
-pub(super) fn read_gamepad(destination: Weak<Mutex<GamepadSample>>) {
-    let active = ActiveReport::default();
-    let context = NonNull::from(&active).cast::<c_void>().as_ptr();
+pub(super) fn read_dualsense(reader: DualSense) {
+    let handler = ReportHandler {
+        reader,
+        active: Cell::new(None),
+        session: Cell::new(0),
+    };
+    let context = NonNull::from(&handler).cast::<c_void>().as_ptr();
     let manager = IOHIDManager::new(None, kIOHIDOptionsTypeNone);
     let vendor_key = CFString::from_static_str("VendorID");
     let product_key = CFString::from_static_str("ProductID");
@@ -38,35 +46,17 @@ pub(super) fn read_gamepad(destination: Weak<Mutex<GamepadSample>>) {
     }
 
     if manager.open(kIOHIDOptionsTypeNone) == kIOReturnSuccess {
-        loop {
+        while Arc::strong_count(&handler.reader.0) > 1 {
             let result = CFRunLoop::run_in_mode(Some(mode), 0.1, true);
-            let Some(destination) = destination.upgrade() else {
-                break;
-            };
             if matches!(
                 result,
                 CFRunLoopRunResult::Finished | CFRunLoopRunResult::Stopped
             ) {
-                *destination.lock().unwrap() = GamepadSample::Unavailable;
                 break;
             }
-            *destination.lock().unwrap() = match active.get() {
-                Some((_, [left_x, left_y, right_x, right_y, rotation])) => {
-                    GamepadSample::Connected {
-                        name: "DualSense".into(),
-                        left_x,
-                        left_y,
-                        right_x,
-                        right_y,
-                        rotation,
-                    }
-                }
-                None => GamepadSample::Waiting,
-            };
         }
         manager.close(kIOHIDOptionsTypeNone);
-    } else if let Some(destination) = destination.upgrade() {
-        *destination.lock().unwrap() = GamepadSample::Unavailable;
+        handler.reader.record(None);
     }
     unsafe { manager.unschedule_from_run_loop(&run_loop, mode) };
 }
@@ -84,13 +74,20 @@ unsafe extern "C-unwind" fn input_report(
         return;
     }
     // IOKit owns both pointers during the callback.
-    let active = unsafe { &*context.cast::<ActiveReport>() };
-    if active.get().is_some_and(|(device, _)| device != sender) {
+    let handler = unsafe { &*context.cast::<ReportHandler>() };
+    let active = handler.active.get();
+    if active.is_some_and(|device| device != sender) {
         return;
     }
     let bytes = unsafe { std::slice::from_raw_parts(bytes.as_ptr(), length as usize) };
-    if let Some(axes) = dualsense_report::decode(bytes) {
-        active.set(Some((sender, axes)));
+    let session = handler
+        .session
+        .get()
+        .wrapping_add(u32::from(active.is_none()));
+    if let Some(sample) = dualsense_report::decode(bytes, session) {
+        handler.active.set(Some(sender));
+        handler.session.set(session);
+        handler.reader.record(Some(sample));
     }
 }
 
@@ -100,11 +97,9 @@ unsafe extern "C-unwind" fn device_removed(
     _sender: *mut c_void,
     device: NonNull<IOHIDDevice>,
 ) {
-    let active = unsafe { &*context.cast::<ActiveReport>() };
-    if active
-        .get()
-        .is_some_and(|(sender, _)| sender == device.as_ptr().cast())
-    {
-        active.set(None);
+    let handler = unsafe { &*context.cast::<ReportHandler>() };
+    if handler.active.get() == Some(device.as_ptr().cast()) {
+        handler.active.set(None);
+        handler.reader.record(None);
     }
 }
