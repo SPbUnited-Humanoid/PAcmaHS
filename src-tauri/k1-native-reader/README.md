@@ -43,3 +43,11 @@ The app must first establish a verified mapping from its selected robot to
 publisher identities. That mapping is not implemented here. Do not select the
 first visible writer, reuse the LowState GUID as proof of the battery emitter,
 or treat loopback as a stock-firmware or physical-network pass.
+
+Windows uses the C descriptors committed under `generated/` because Cyclone
+DDS 0.10.5's native `idlc.exe` fast-fails on this schema on the CI runner.
+The descriptors are generated from the same IDL with the unmodified compiler on
+macOS or Linux, not maintained separately by hand. After changing `telemetry.idl`,
+run `python3 generate-wire.py --idlc /path/to/cyclone-0.10.5/bin/idlc` on macOS
+or Linux. Add `--check` to verify that the outputs exactly match regeneration.
+CMake refuses to compile the Windows descriptors if the IDL fingerprint changes.

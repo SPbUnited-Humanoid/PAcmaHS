@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFile,
-  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -71,10 +70,6 @@ async function main(args) {
     const ddsBuild = join(work, "dds-build");
     const ddsInstall = join(work, "dds-install");
     const readerBuild = join(work, "reader-build");
-    // Hosted Windows checkouts can be on D: with TEMP on C:. Keep the
-    // IDL input and idlc working/output directories on the same volume.
-    const localReaderSource = join(work, "reader-source");
-    await cp(readerSource, localReaderSource, { recursive: true });
     const response = await fetch(
       `https://codeload.github.com/eclipse-cyclonedds/cyclonedds/tar.gz/${revision}`,
       {
@@ -107,7 +102,7 @@ async function main(args) {
       staticRuntime,
       `-DCMAKE_INSTALL_PREFIX=${ddsInstall}`,
       "-DBUILD_SHARED_LIBS=OFF",
-      "-DBUILD_IDLC=ON",
+      "-DBUILD_IDLC=OFF",
       "-DBUILD_DDSPERF=OFF",
       "-DBUILD_TESTING=OFF",
       "-DENABLE_SHM=OFF",
@@ -127,13 +122,14 @@ async function main(args) {
 
     cmake(
       "-S",
-      localReaderSource,
+      readerSource,
       "-B",
       readerBuild,
       ...generator,
       staticRuntime,
       `-DCMAKE_PREFIX_PATH=${ddsInstall}`,
       "-DBUILD_TESTING=ON",
+      "-DPACMAHS_K1_USE_PREGENERATED_WIRE=ON",
     );
     cmake("--build", readerBuild, "--config", "Release", "--parallel");
     const reader = join(readerBuild, "Release", `${stem}.exe`);
