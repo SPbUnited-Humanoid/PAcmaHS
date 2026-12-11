@@ -169,6 +169,8 @@ doctor() {
                 probe "Пакет $package отсутствует. См. команды apt в docs/development.md." has_ubuntu_package "$package"
             done
             probe 'Компилятор C недоступен. Проверьте build-essential и PATH.' command -v cc
+            probe 'Для сборки помощника K1 нужен CMake. Установите пакет cmake.' cmake --version
+            probe 'Для проверки помощника K1 нужен Python 3. Установите пакет python3.' python3 --version
             probe 'pkg-config недоступен. Проверьте пакет pkg-config и PATH.' command -v pkg-config
             ;;
         macos)
@@ -213,7 +215,10 @@ bundle() (
             ;;
         macos) bash scripts/installers/macos.sh ;;
         linux)
+            [[ $arch == x86_64 ]] || fail 'Пакет Ubuntu с помощником K1 поддерживается только на x86_64.'
+            node scripts/stage-k1-reader.mjs &&
             npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json \
+                --config src-tauri/tauri.k1-linux.conf.json \
                 --target "$target" --bundles "$bundle_kind" --no-sign --ci -- --locked
             ;;
     esac 2>&1 | tee "$log"
@@ -230,7 +235,7 @@ install() {
         windows) exec "$installer" ;;
         linux)
             local install_command
-            printf -v install_command 'sudo dpkg -i -- %q' "$installer"
+            printf -v install_command 'sudo apt install %q' "$(realpath "$installer")"
             message 'Инфо' 36 "Чтобы установить локальный пакет, выполните из корня проекта: $install_command"
             ;;
         macos)
