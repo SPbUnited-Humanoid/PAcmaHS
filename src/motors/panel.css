@@ -492,3 +492,28 @@
   stroke: white;
   stroke-width: 2;
 }
+
+/* The orange cap already has a fill in the robot SVG. Use the same path
+   only as the hit area and as its single outline; leave its original color. */
+.mi-model-parts path[data-model-part="external"] {
+  fill-opacity: 0;
+  pointer-events: all;
+  stroke: var(--alarm, #1b2230);
+  stroke-linejoin: round;
+}
+.mi-model-parts
+  path[data-model-part="external"]:is(
+    :hover,
+    :focus-visible,
+    [data-active="true"]
+  ) {
+  stroke: var(--alarm, #fff);
+  stroke-width: 1.6;
+}
+.mi-model-parts
+  path[data-model-part="external"]:is(
+    [data-level="warning"],
+    [data-level="error"]
+  ) {
+  stroke-width: 2;
+}

@@ -137,7 +137,9 @@ def svg_for(parts, visible, drive_data):
             d = recorded
         if d:
             n += 1
-            svg.append(f'<path id="part-{name}" data-body="{escape(body)}" fill="{color}" d="{d}"/>')
+            # The live panel draws the only shoulder outline, on the same path.
+            stroke = ' stroke="none"' if name in CAP_IDS else ""
+            svg.append(f'<path id="part-{name}" data-body="{escape(body)}" fill="{color}"{stroke} d="{d}"/>')
     print(f"Vector SVG: {n} visible mesh parts", flush=True)
     return "\n".join([*svg, "</g>", "</svg>"]) + "\n"
 

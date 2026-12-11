@@ -403,3 +403,38 @@ test("retired mode and pins are migrated in storage without losing thresholds or
       },
     );
   }));
+
+test("shoulder covers retain the orange SVG fill and use one outline for selection and heat", () =>
+  withPanel({ width: 1240, height: 820 }, async (page) => {
+    await page.locator("#demo").click();
+    const map = page.locator(".mi-map");
+    const attrs = await map.locator("image").evaluate(async (el) => {
+      const text = await (await fetch(el.getAttribute("href"))).text();
+      return ["Left", "Right"].map((side) => {
+        const path = new DOMParser()
+          .parseFromString(text, "image/svg+xml")
+          .getElementById("part-" + side + "_Arm_2_accent");
+        return [path.getAttribute("fill"), path.getAttribute("stroke")];
+      });
+    });
+    assert.deepEqual(attrs, [
+      ["#f46c20", "none"],
+      ["#f46c20", "none"],
+    ]);
+    const shoulder = map.locator(
+      '[data-model-part="external"][data-mi-id="3"]',
+    );
+    const paint = () =>
+      shoulder.evaluate((el) => {
+        const { fillOpacity, stroke } = getComputedStyle(el);
+        return [fillOpacity, stroke];
+      });
+    assert.deepEqual(await paint(), ["0", "rgb(27, 34, 48)"]);
+    await shoulder.click();
+    assert.match(await page.locator(".mi-detail h3").innerText(), /#03/);
+    assert.deepEqual(await paint(), ["0", "rgb(255, 255, 255)"]);
+    await page.locator('[name="warning"]').fill("42");
+    await page.locator('[name="error"]').fill("45");
+    await page.getByRole("button", { name: "Применить" }).click();
+    assert.deepEqual(await paint(), ["0", "rgb(255, 208, 119)"]);
+  }));
