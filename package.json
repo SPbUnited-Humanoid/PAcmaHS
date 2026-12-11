@@ -9,12 +9,15 @@
   "scripts": {
     "dev": "tauri dev",
     "dev:frontend": "vite",
+    "dev:ui": "vite --host 127.0.0.1 --port 0",
     "format": "prettier --write . && cargo fmt --manifest-path src-tauri/Cargo.toml",
     "format:check": "prettier --check . && cargo fmt --manifest-path src-tauri/Cargo.toml -- --check",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && cargo check --locked --manifest-path src-tauri/Cargo.toml",
     "build": "tauri build -- --locked",
     "build:frontend": "npm run typecheck && vite build",
+    "test:unit": "node --experimental-strip-types --test \"tests/*.test.mjs\"",
+    "test:rust": "cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "test:ui": "node --test \"tests/*.browser.mjs\""
   },
   "devDependencies": {

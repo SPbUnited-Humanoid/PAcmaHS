@@ -36,10 +36,10 @@ jobs:
       - run: npm ci
       - run: npm run format:check
       - run: npm run check
-      - name: Run layout unit tests
-        run: node --test "tests/*.test.mjs"
+      - name: Run Node.js unit tests
+        run: npm run test:unit
       - name: Run Rust tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+        run: npm run test:rust
 
   layout:
     name: Layout · ${{ matrix.platform }}
