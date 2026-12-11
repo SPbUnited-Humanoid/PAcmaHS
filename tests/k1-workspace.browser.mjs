@@ -83,3 +83,57 @@ test("desktop export sends only JSON to the bounded native writer and reports th
     ]);
     assert.equal(JSON.parse(exports[0].args.contents).version, 1);
   }));
+
+for (const variant of ["newer-version", "one-bad-panel"]) {
+  test(
+    "normal edits preserve unreadable storage and explicit recovery archives it: " +
+      variant,
+    async () =>
+      withPage(async (page) => {
+        const malformed = JSON.parse(backup("Valid layout"));
+        if (variant === "newer-version") malformed.version = 2;
+        else
+          malformed.saved.push({
+            name: "Bad layout",
+            tree: makePanel("unsupported"),
+          });
+        const original = JSON.stringify(malformed, null, 3);
+        await page.evaluate(
+          ([key, raw]) => localStorage.setItem(key, raw),
+          [key, original],
+        );
+        await page.reload();
+        await page.locator('[data-panel="head"] button.close').click();
+        assert.equal(
+          await page.evaluate((k) => localStorage.getItem(k), key),
+          original,
+        );
+        await page.locator("#repair-storage").click();
+        await page.keyboard.press("Escape");
+        assert.equal(
+          await page.evaluate((k) => localStorage.getItem(k), key),
+          original,
+        );
+        await page.locator("#repair-storage").click();
+        await page.locator("#confirm-dialog [value=accept]").click();
+        await page.locator("#repair-storage").waitFor({ state: "hidden" });
+        const read = () =>
+          page.evaluate(
+            (k) => ({
+              data: JSON.parse(localStorage.getItem(k)),
+              copies: Object.keys(localStorage)
+                .filter((n) => n.startsWith(k + ".recovery."))
+                .map((n) => localStorage.getItem(n)),
+            }),
+            key,
+          );
+        assert.deepEqual((await read()).copies, [original]);
+        assert.equal((await read()).data.version, 1);
+        await page.reload();
+        await page.locator("summary").click();
+        await page.locator("#export-raw").waitFor();
+        assert.deepEqual((await read()).copies, [original]);
+        assert.equal(await page.locator('[data-panel="head"]').count(), 0);
+      }),
+  );
+}

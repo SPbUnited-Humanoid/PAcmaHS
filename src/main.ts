@@ -22,6 +22,10 @@ import {
 } from "./layout";
 import {
   loadWorkspace,
+  recoveryCopies,
+  recoveryLabel,
+  rawCopy,
+  replaceUnreadable,
   parseWorkspace,
   saveWorkspace,
   serialize,
@@ -38,13 +42,14 @@ document.body.innerHTML = `
       <section id="dashboard">
         <header class="toolbar">
           <label>Раскладка <select id="layouts" aria-label="Выбрать раскладку"></select></label>
+          <button id="repair-storage" hidden>Восстановить сохранение…</button>
           <button id="save">Сохранить как…</button>
           <button id="update" hidden>Обновить</button>
           <button id="delete" hidden>Удалить раскладку</button>
           <select id="add" aria-label="Добавить панель"></select>
           <span class="space"></span>
           <button id="demo" aria-pressed="false">Демо</button>
-          <details class="backup"><summary>Резервная копия</summary><div><button id="export">Экспорт JSON</button><button id="import">Импорт JSON</button></div></details>
+          <details class="backup"><summary>Резервная копия</summary><div><button id="export">Экспорт JSON</button><button id="import">Импорт JSON</button><select id="raw-copies" aria-label="Исходный файл раскладок" hidden></select><button id="export-raw" hidden>Скачать исходник</button></div></details>
           <input type="file" id="file" accept=".json,application/json" hidden />
         </header>
         <div class="canvas" id="canvas"><div id="dock"></div></div>
@@ -82,13 +87,66 @@ const shouldCompact = () =>
 const notice = (message: string) => {
   element("notice").textContent = message;
 };
+let storageBlocked = false;
+function syncRecovery(): void {
+  element("repair-storage").hidden = !storageBlocked;
+  const copies = element<HTMLSelectElement>("raw-copies");
+  const ids = storageBlocked ? ["current"] : [];
+  try {
+    ids.push(...recoveryCopies());
+  } catch {
+    /* Browser storage itself may be disabled. */
+  }
+  copies.replaceChildren(...ids.map((id) => new Option(recoveryLabel(id), id)));
+  copies.hidden = element("export-raw").hidden = !ids.length;
+}
 try {
   workspace = loadWorkspace() ?? workspace;
 } catch {
-  notice("Не удалось прочитать сохранённые раскладки. Открыта стандартная.");
+  storageBlocked = true;
+  notice(
+    "Исходные раскладки сохранены без изменений. Автосохранение отключено.",
+  );
 }
+syncRecovery();
+element("repair-storage").addEventListener("click", async () => {
+  if (
+    !storageBlocked ||
+    !(await confirmChange(
+      "Сохранить текущую сетку вместо нечитаемых данных? Исходный файл останется в резервных копиях.",
+    ))
+  )
+    return;
+  try {
+    replaceUnreadable(workspace);
+    storageBlocked = false;
+    syncRecovery();
+    notice(
+      "Сохранение восстановлено. Исходный файл доступен в резервных копиях.",
+    );
+  } catch {
+    notice(
+      "Исходник не заменён. Скачай его из резервных копий и проверь свободное место.",
+    );
+  }
+});
+element("export-raw").addEventListener("click", () => {
+  try {
+    const raw = rawCopy(element<HTMLSelectElement>("raw-copies").value);
+    if (raw === null) throw new Error();
+    void writeExport(raw, true);
+  } catch {
+    notice("Не удалось прочитать исходный файл.");
+  }
+});
 
 function persist(message?: string): void {
+  if (storageBlocked) {
+    notice(
+      "Изменения только в этом окне: исходные данные защищены. Выбери «Восстановить сохранение…».",
+    );
+    return;
+  }
   try {
     saveWorkspace(workspace);
     if (message) notice(message);
@@ -494,6 +552,11 @@ input.addEventListener("change", async () => {
       ))
     )
       return;
+    if (storageBlocked) {
+      replaceUnreadable(imported);
+      storageBlocked = false;
+      syncRecovery();
+    }
     workspace = imported;
     selection = "";
     draw();
