@@ -13,13 +13,16 @@ test("native layout menu manages the same workspace and removes duplicate contro
   try {
     await page.addInitScript(() => {
       window.isTauri = true;
+      const callbacks = [];
       window.__TAURI_INTERNALS__ = {
-        transformCallback: (handler) => {
-          window.onLayout = handler;
-          return 42;
-        },
+        transformCallback: (handler) => callbacks.push(handler) - 1,
         invoke: async (method, args) => {
-          if (method === "plugin:event|listen") return 7;
+          if (method === "check_app_update") return null;
+          if (method === "plugin:event|listen") {
+            if (args.event === "workspace-layout-action")
+              window.onLayout = callbacks[args.handler];
+            return 7;
+          }
           if (method === "sync_layout_menu") {
             window.layoutMenu = args;
             return;

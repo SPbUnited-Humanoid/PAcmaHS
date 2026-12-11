@@ -34,6 +34,7 @@ test("DualSense shows connection, drives both joystick panels, and drops input o
       window.polls = 0;
       window.__TAURI_INTERNALS__ = {
         invoke: async (name) => {
+          if (name === "check_app_update") return null;
           window.calls.add(name);
           if (name !== "dualsense_snapshot") throw new Error(name);
           window.polls++;

@@ -1,4 +1,5 @@
 import "./workspace.css";
+import { startAppUpdates } from "./app-update";
 import { dualSenseIndicator, watchDualSense } from "./dualsense";
 import { exportLayout } from "./layout-export";
 import { bindJoystick, finishJoystickGestures } from "./joystick";
@@ -751,6 +752,7 @@ element("preview").addEventListener("click", () => {
 switchPage("dashboard");
 draw();
 void nativeLayouts.start();
+startAppUpdates(notice);
 
 new ResizeObserver(() => {
   if (
