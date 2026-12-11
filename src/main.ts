@@ -89,7 +89,6 @@ document.body.innerHTML = `
 
 const element = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
-bindBehaviorMap(element("behavior-map"));
 watchDualSense(element("dualsense"));
 const canvas = element("dock");
 const viewport = element("canvas");
@@ -667,6 +666,7 @@ disconnect.addEventListener("click", () => void setDemo(false));
 function switchPage(page: string): void {
   cancelDockDrag?.();
   if (page === "connection") void loadK1Profiles();
+  if (page === "behavior-map") bindBehaviorMap(element(page));
   for (const id of ["dashboard", "connection", "behavior-map"])
     element(id).hidden = id !== page;
   for (const button of document.querySelectorAll<HTMLButtonElement>(

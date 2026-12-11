@@ -2,9 +2,16 @@ import "./behavior-map.css";
 // Archived RoboCup Demo maps: game.xml plus its eight included subtrees,
 // from robocup-behavior-maps (base 3e15f4b). The dashboard telemetry reader
 // does not carry BehaviorTreeSnapshot; the only active highlight is a fixture.
-import fullMap from "./behavior-map/full.svg";
-import waitingMap from "./behavior-map/sidebar-offline.svg";
-import demoMap from "./behavior-map/sidebar-demo.svg";
+import fullMap from "./behavior-map/full.svg?raw";
+import waitingMap from "./behavior-map/sidebar-offline.svg?raw";
+import demoMap from "./behavior-map/sidebar-demo.svg?raw";
+
+// Only bundled SVG assets enter the HTML; never inline user or robot input.
+const artwork = (svg: string, label: string) =>
+  svg.replace(
+    "<svg ",
+    `<svg class="behavior-map-art" role="img" aria-label="${label}" `,
+  );
 
 export const behaviorMapPage = `
   <section id="behavior-map" hidden aria-labelledby="behavior-map-title">
@@ -19,13 +26,14 @@ export const behaviorMapPage = `
       </div>
     </header>
     <div class="behavior-map-scroll" tabindex="0" role="region" aria-label="Полная карта XML">
-      <img src="${fullMap}" width="1830" height="4015" alt="Полная карта RoboCup Demo: MainTree и восемь поддеревьев. Вложенные блоки показывают действия, условия и переменные." draggable="false" decoding="async">
-    </div>
+      </div>
   </section>`;
 
 export function bindBehaviorMap(page: HTMLElement): void {
-  const image = page.querySelector("img")!;
   const viewport = page.querySelector<HTMLElement>(".behavior-map-scroll")!;
+  if (viewport.firstElementChild) return;
+  viewport.innerHTML = `${artwork(fullMap, "Полная карта RoboCup Demo: MainTree и восемь поддеревьев. Вложенные блоки показывают действия, условия и переменные.")}`;
+  const image = viewport.querySelector<SVGSVGElement>(".behavior-map-art")!;
   const output = page.querySelector("output")!;
   const fit = page.querySelector<HTMLButtonElement>('[data-map-zoom="fit"]')!;
   const plus = page.querySelector<HTMLButtonElement>('[data-map-zoom="in"]')!;
@@ -51,6 +59,6 @@ export function bindBehaviorMap(page: HTMLElement): void {
 export function behaviorMapPanel(demo: boolean): string {
   return `<div class="behavior-map-mini-scroll" tabindex="0" role="region" aria-label="Игровые развилки">
     <p class="behavior-map-source">${demo ? "Демо · пример игрового состояния" : "Нет данных о решениях · показана схема"}</p>
-    <img src="${demo ? demoMap : waitingMap}" width="380" height="790" alt="${demo ? "Игровые развилки: пример PLAY, striker, chase" : "Игровые развилки без подсветки: нет снимка поведения"}" draggable="false">
+    ${artwork(demo ? demoMap : waitingMap, demo ? "Игровые развилки: пример PLAY, striker, chase" : "Игровые развилки без подсветки: нет снимка поведения")}
   </div>`;
 }

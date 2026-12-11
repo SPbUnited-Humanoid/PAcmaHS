@@ -20,15 +20,9 @@ test("the complete vector map has its own scrollable tab and keeps layouts intac
     assert.equal(await tab.getAttribute("aria-current"), "page");
     assert.equal(await page.locator("#dashboard").isVisible(), false);
     const view = page.locator(".behavior-map-scroll");
-    const image = view.locator("img");
-    await page.waitForFunction(
-      () => document.querySelector("#behavior-map img").naturalWidth === 1830,
-    );
-    const res = await page.request.get(
-      new URL(await image.getAttribute("src"), fixture.url).href,
-    );
-    assert.match(res.headers()["content-type"], /image\/svg\+xml/);
-    const svg = await res.text();
+    const image = view.locator("svg.behavior-map-art");
+    assert.equal(await image.getAttribute("width"), "1830");
+    const svg = await image.evaluate((el) => el.outerHTML);
     for (const tree of [
       "MainTree",
       "StrikerPlay",
@@ -77,24 +71,106 @@ test("compact gameplay panel is opt-in, persists only after adding and distingui
     await page.locator("#add").selectOption("behavior");
     const panel = page.locator(id);
     const source = panel.locator(".behavior-map-source");
-    const img = panel.locator("img");
+    const img = panel.locator("svg.behavior-map-art");
     await panel.waitFor();
     assert.match(await source.textContent(), /Нет данных/);
-    const before = await img.getAttribute("src");
+    const before = await img.getAttribute("aria-label");
     await page.locator("#demo").click();
     await panel.getByText("Демо · пример игрового состояния").waitFor();
-    assert.notEqual(await img.getAttribute("src"), before);
+    assert.notEqual(await img.getAttribute("aria-label"), before);
     assert.equal(await img.getAttribute("width"), "380");
     assert.equal(await img.getAttribute("height"), "790");
     await page.reload();
     await panel.getByText("Нет данных о решениях · показана схема").waitFor();
-    assert.equal(await img.getAttribute("src"), before);
+    assert.equal(await img.getAttribute("aria-label"), before);
     await panel.locator(".close").click();
     assert.equal(await panel.count(), 0);
     assert.equal(
       await page.locator('#add option[value="behavior"]').count(),
       1,
     );
+  } finally {
+    await page.close();
+  }
+});
+
+async function hoverAt(page, art, x, y) {
+  const pos = await art.evaluate(
+    (svg, [x, y]) => {
+      const p = svg.createSVGPoint();
+      p.x = x;
+      p.y = y;
+      const screen = p.matrixTransform(svg.getScreenCTM());
+      return [screen.x, screen.y];
+    },
+    [x, y],
+  );
+  await page.mouse.move(...pos);
+}
+const hovered = (art) =>
+  art.evaluate((svg) =>
+    [...svg.querySelectorAll(".map-hit")]
+      .filter(
+        (rect) =>
+          Number(getComputedStyle(rect).strokeOpacity) > 0 &&
+          !["none", "transparent", "rgba(0, 0, 0, 0)"].includes(
+            getComputedStyle(rect).stroke,
+          ),
+      )
+      .map((r) => [
+        r.parentNode.classList[0],
+        Number(r.getAttribute("x")),
+        Number(r.getAttribute("y")),
+      ]),
+  );
+test("map hover follows the nested path in full and compact views without changing the layout or the demo decision", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 1440, height: 980 },
+  });
+  try {
+    await page.goto(fixture.url);
+    await nav(page, "behavior-map").click();
+    const full = page.locator("#behavior-map svg.behavior-map-art");
+    const fullPath = [
+      ["map-zone", 22, 108],
+      ["map-zone", 34, 156],
+      ["map-zone", 46, 201],
+      ["map-row", 51, 212],
+    ];
+    await hoverAt(page, full, 65, 219);
+    assert.deepEqual(await hovered(full), fullPath);
+    await page.locator('[data-map-zoom="in"]').click();
+    await hoverAt(page, full, 65, 219);
+    assert.deepEqual(await hovered(full), fullPath);
+    await page.locator('[data-map-zoom="fit"]').hover();
+    assert.deepEqual(await hovered(full), []);
+
+    await nav(page, "dashboard").click();
+    await page.locator("#layouts").selectOption("p:2");
+    await page.locator("#add").selectOption("behavior");
+    await page.locator('[data-panel="motors"] .close').click();
+    await page.locator("#demo").click();
+    await page.getByText("Демо · пример игрового состояния").waitFor();
+    const compact = page.locator(`${id} svg.behavior-map-art`);
+    const selected = compact.locator('rect[y="251"]:not(.map-hit)').first();
+    const fill = await selected.getAttribute("fill");
+    const bounds = await compact.boundingBox();
+    await hoverAt(page, compact, 85, 263);
+    assert.deepEqual(await hovered(compact), [
+      ["map-zone", 22, 121],
+      ["map-zone", 26, 196],
+      ["map-row", 27, 251],
+    ]);
+    await hoverAt(page, compact, 85, 280);
+    assert.deepEqual(await hovered(compact), [
+      ["map-zone", 22, 121],
+      ["map-zone", 26, 196],
+      ["map-row", 27, 269],
+    ]);
+    assert.equal(await selected.getAttribute("fill"), fill);
+    assert.deepEqual(await compact.boundingBox(), bounds);
+    await nav(page, "connection").hover();
+    assert.deepEqual(await hovered(compact), []);
   } finally {
     await page.close();
   }
