@@ -124,7 +124,7 @@ pub fn sync_layout_menu(
     demo: bool,
 ) -> Result<(), String> {
     if entries.len() > 80
-        || panels.len() > 7
+        || panels.len() > 8
         || entries.iter().any(|e| {
             e.label.len() > 360
                 || e.choice.len() > 380
@@ -136,7 +136,14 @@ pub fn sync_layout_menu(
             p.label.len() > 120
                 || !matches!(
                     p.id.as_str(),
-                    "motors" | "joints" | "camera" | "motion" | "head" | "battery" | "temperatures"
+                    "motors"
+                        | "joints"
+                        | "camera"
+                        | "motion"
+                        | "head"
+                        | "battery"
+                        | "temperatures"
+                        | "behavior"
                 )
         })
     {

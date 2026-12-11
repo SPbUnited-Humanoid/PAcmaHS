@@ -1,0 +1,56 @@
+import "./behavior-map.css";
+// Archived RoboCup Demo maps: game.xml plus its eight included subtrees,
+// from robocup-behavior-maps (base 3e15f4b). The dashboard telemetry reader
+// does not carry BehaviorTreeSnapshot; the only active highlight is a fixture.
+import fullMap from "./behavior-map/full.svg";
+import waitingMap from "./behavior-map/sidebar-offline.svg";
+import demoMap from "./behavior-map/sidebar-demo.svg";
+
+export const behaviorMapPage = `
+  <section id="behavior-map" hidden aria-labelledby="behavior-map-title">
+    <header class="behavior-map-toolbar">
+      <h1 id="behavior-map-title">Карта поведения</h1>
+      <p>RoboCup Demo · game.xml · 9 деревьев · 164 узла · без телеметрии</p>
+      <div class="behavior-map-zoom" role="group" aria-label="Масштаб карты">
+        <button type="button" data-map-zoom="out" aria-label="Уменьшить карту">−</button>
+        <output aria-live="polite"></output>
+        <button type="button" data-map-zoom="in" aria-label="Увеличить карту">+</button>
+        <button type="button" data-map-zoom="fit" aria-pressed="true">По ширине</button>
+      </div>
+    </header>
+    <div class="behavior-map-scroll" tabindex="0" role="region" aria-label="Полная карта XML">
+      <img src="${fullMap}" width="1830" height="4015" alt="Полная карта RoboCup Demo: MainTree и восемь поддеревьев. Вложенные блоки показывают действия, условия и переменные." draggable="false" decoding="async">
+    </div>
+  </section>`;
+
+export function bindBehaviorMap(page: HTMLElement): void {
+  const image = page.querySelector("img")!;
+  const viewport = page.querySelector<HTMLElement>(".behavior-map-scroll")!;
+  const output = page.querySelector("output")!;
+  const fit = page.querySelector<HTMLButtonElement>('[data-map-zoom="fit"]')!;
+  const plus = page.querySelector<HTMLButtonElement>('[data-map-zoom="in"]')!;
+  const minus = page.querySelector<HTMLButtonElement>('[data-map-zoom="out"]')!;
+  let scale: number | null = null;
+  const fitted = () => Math.min(1, viewport.clientWidth / 1830);
+  const zoom = (next: number | null) => {
+    scale = next;
+    image.style.inlineSize = next === null ? "" : `${1830 * next}px`;
+    fit.setAttribute("aria-pressed", String(next === null));
+    output.value = next === null ? "Авто" : `${Math.round(next * 100)} %`;
+    plus.disabled = next === 2;
+    minus.disabled = next === 0.1;
+  };
+  const step = (factor: number) =>
+    zoom(Math.min(2, Math.max(0.1, (scale ?? fitted()) * factor)));
+  plus.addEventListener("click", () => step(1.25));
+  minus.addEventListener("click", () => step(0.8));
+  fit.addEventListener("click", () => zoom(null));
+  zoom(null);
+}
+
+export function behaviorMapPanel(demo: boolean): string {
+  return `<div class="behavior-map-mini-scroll" tabindex="0" role="region" aria-label="Игровые развилки">
+    <p class="behavior-map-source">${demo ? "Демо · пример игрового состояния" : "Нет данных о решениях · показана схема"}</p>
+    <img src="${demo ? demoMap : waitingMap}" width="380" height="790" alt="${demo ? "Игровые развилки: пример PLAY, striker, chase" : "Игровые развилки без подсветки: нет снимка поведения"}" draggable="false">
+  </div>`;
+}

@@ -1,6 +1,7 @@
 import "./workspace.css";
 import "./dock-rails.css";
 import { attachRails, landingSize, type SlotPlan } from "./dock-rails";
+import { behaviorMapPage, bindBehaviorMap } from "./behavior-map";
 import { BatteryHistory, renderLiveBattery } from "./battery-history";
 import { startAppUpdates } from "./app-update";
 import { dualSenseIndicator, watchDualSense } from "./dualsense";
@@ -59,7 +60,7 @@ document.body.innerHTML = `
   <div class="shell">
     <aside class="sidebar"><span class="side-label">ROBOTS</span><button class="robot" id="robot">◈ <span>Booster K1<small>Штатный робот</small></span></button><span class="side-label">РАБОЧАЯ ОБЛАСТЬ</span><p>Перетащи заголовок панели к краю другой панели, чтобы изменить сетку.</p></aside>
     <main>
-      <nav class="tabs" aria-label="Рабочая область"><button data-page="dashboard">Booster K1</button><button data-page="connection">Подключение</button></nav>
+      <nav class="tabs" aria-label="Рабочая область"><button data-page="dashboard">Booster K1</button><button data-page="connection">Подключение</button><button data-page="behavior-map">Карта поведения</button></nav>
       <section id="dashboard">
         <header class="toolbar">
           <label data-web-layout-menu>Раскладка <select id="layouts" aria-label="Выбрать раскладку"></select></label>
@@ -77,6 +78,7 @@ document.body.innerHTML = `
         <div class="canvas" id="canvas"><div id="dock"></div></div>
       </section>
       <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Только чтение телеметрии. Приложение не отправляет команды на робота.</p><p id="k1-profile-message" role="status"></p><form id="k1-profile-form" hidden><label>Робот <select id="k1-profile" required></select></label> <button type="submit" class="primary">Подключиться</button></form><button id="k1-stop" type="button" hidden>Отключиться</button> <button id="preview">Открыть панели в демо-режиме</button></div></section>
+      ${behaviorMapPage}
     </main>
   </div>
   <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span>${dualSenseIndicator}</footer>
@@ -87,6 +89,7 @@ document.body.innerHTML = `
 
 const element = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
+bindBehaviorMap(element("behavior-map"));
 watchDualSense(element("dualsense"));
 const canvas = element("dock");
 const viewport = element("canvas");
@@ -664,7 +667,7 @@ disconnect.addEventListener("click", () => void setDemo(false));
 function switchPage(page: string): void {
   cancelDockDrag?.();
   if (page === "connection") void loadK1Profiles();
-  for (const id of ["dashboard", "connection"])
+  for (const id of ["dashboard", "connection", "behavior-map"])
     element(id).hidden = id !== page;
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "[data-page]",
