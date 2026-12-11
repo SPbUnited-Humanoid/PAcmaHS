@@ -255,3 +255,42 @@ test("releasing a dragged panel outside the dock leaves the layout unchanged", a
     await page.close();
   }
 });
+
+test("Escape cancels a docking preview without committing on subsequent release", async () => {
+  const page = await fixture.browser.newPage({ viewport: sizes[0] });
+  try {
+    await page.goto(fixture.url);
+    await page.locator("#dock article").first().waitFor();
+    const before = await geometry(page);
+    const head = await page
+      .locator('[data-panel="battery"] .panel-header')
+      .boundingBox();
+    const target = await page.locator('[data-panel="camera"]').boundingBox();
+    await page.mouse.move(head.x + head.width / 2, head.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(
+      target.x + target.width - 6,
+      target.y + target.height / 2,
+      { steps: 10 },
+    );
+    assert.equal(
+      await page.locator("#dock").getAttribute("data-dragging"),
+      "true",
+    );
+    await page.keyboard.press("Escape");
+    assert.equal(
+      await page.locator("#dock").getAttribute("data-dragging"),
+      null,
+    );
+    await page.mouse.up();
+    assert.deepEqual(await geometry(page), before);
+    assert.equal(
+      await page.evaluate(() =>
+        localStorage.getItem("pacmahs.workspace.layouts"),
+      ),
+      null,
+    );
+  } finally {
+    await page.close();
+  }
+});

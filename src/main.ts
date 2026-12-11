@@ -254,6 +254,8 @@ function clearDrop(): void {
     delete card.dataset.dock;
 }
 
+let cancelDockDrag: (() => void) | undefined;
+
 function renderPanel(id: Panel): HTMLElement {
   const card = document.createElement("article");
   card.className = "panel";
@@ -278,6 +280,7 @@ function renderPanel(id: Panel): HTMLElement {
     )
       return;
 
+    cancelDockDrag?.();
     const pointer = start.pointerId;
     let dragging = false;
     const targetAt = (event: PointerEvent) => {
@@ -288,7 +291,16 @@ function renderPanel(id: Panel): HTMLElement {
         ? target
         : null;
     };
+    const keydown = (key: KeyboardEvent) => {
+      if (key.key === "Escape") {
+        key.preventDefault();
+        cleanup();
+      }
+    };
     const cleanup = () => {
+      if (cancelDockDrag === cleanup) cancelDockDrag = undefined;
+      document.removeEventListener("keydown", keydown, true);
+      window.removeEventListener("blur", cleanup);
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", finish);
       handle.removeEventListener("pointercancel", cancel);
@@ -335,6 +347,9 @@ function renderPanel(id: Panel): HTMLElement {
       persist("Панель перемещена");
     };
     handle.setPointerCapture(pointer);
+    cancelDockDrag = cleanup;
+    document.addEventListener("keydown", keydown, true);
+    window.addEventListener("blur", cleanup);
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", finish);
     handle.addEventListener("pointercancel", cancel);
@@ -441,6 +456,7 @@ function render(node: Layout): HTMLElement {
   return node.kind === "panel" ? renderPanel(node.id) : renderSplit(node);
 }
 function draw(): void {
+  cancelDockDrag?.();
   delete canvas.dataset.dragging;
   syncControls();
   const compact = shouldCompact();
