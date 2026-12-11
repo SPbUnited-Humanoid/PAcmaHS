@@ -1,4 +1,9 @@
 import "./joystick.css";
+import {
+  dualSenseInput,
+  dualSenseMoving,
+  onDualSenseInput,
+} from "./dualsense-input";
 
 type Controller = "motion" | "head";
 type Channel = "xy" | "rotation";
@@ -8,46 +13,12 @@ const zero = (): Position => ({ x: 0, y: 0 });
 const initial = (): State => ({ mode: "spring", xy: zero(), rotation: zero() });
 const controllers = { motion: initial(), head: initial() };
 
-export type HardwareJoystick = {
-  walkX: number;
-  walkY: number;
-  turn: number;
-  headX: number;
-  headY: number;
-};
-let hardware: HardwareJoystick | null = null;
 const repaint = new WeakMap<HTMLElement, () => void>();
-
-export function setHardwareJoystick(next: HardwareJoystick | null): void {
-  const active =
-    next && Object.values(next).some((value) => value !== 0) ? next : null;
-  if (
-    active === hardware ||
-    (active &&
-      hardware &&
-      active.walkX === hardware.walkX &&
-      active.walkY === hardware.walkY &&
-      active.turn === hardware.turn &&
-      active.headX === hardware.headX &&
-      active.headY === hardware.headY)
-  )
-    return;
-  hardware = active;
+onDualSenseInput(() => {
   document
     .querySelectorAll<HTMLElement>("[data-controller]")
-    .forEach((e) => repaint.get(e)?.());
-}
-
-function inputFor(kind: Controller, channel: Channel): Position | null {
-  if (!hardware) return null;
-  const values =
-    kind === "head"
-      ? { x: hardware.headX, y: hardware.headY }
-      : channel === "rotation"
-        ? { x: hardware.turn, y: 0 }
-        : { x: hardware.walkX, y: hardware.walkY };
-  return values.x || values.y ? values : null;
-}
+    .forEach((root) => repaint.get(root)?.());
+});
 
 export function joystickMarkup(
   kind: Controller,
@@ -104,14 +75,27 @@ export function bindJoystick(panel: HTMLElement): void {
   const pads = [...root.querySelectorAll<HTMLElement>("[data-joystick-pad]")];
   mode.value = state.mode;
 
+  let mirroring = false;
+  const useManual = () => {
+    if (!dualSenseMoving(dualSenseInput())) mirroring = false;
+  };
   const paint = () => {
-    const xy = inputFor(kind, "xy") ?? state.xy;
-    const rotation = inputFor(kind, "rotation") ?? state.rotation;
+    const sample = dualSenseInput();
+    if (!sample) mirroring = false;
+    else if (dualSenseMoving(sample)) mirroring = true;
+    const hardware = mirroring ? sample : null;
+    const xy = hardware
+      ? kind === "motion"
+        ? { x: hardware.walkX, y: hardware.walkY }
+        : { x: hardware.headX, y: hardware.headY }
+      : state.xy;
+    const rotation = hardware ? { x: hardware.turn, y: 0 } : state.rotation;
     for (const pad of pads) {
       const point = pad.dataset.joystickPad === "rotation" ? rotation : xy;
-      const fromHardware =
-        inputFor(kind, pad.dataset.joystickPad as Channel) !== null;
-      pad.toggleAttribute("data-gamepad-active", fromHardware);
+      pad.toggleAttribute(
+        "data-gamepad-active",
+        !!hardware && !!(point.x || point.y),
+      );
       pad.style.setProperty("--joystick-x", String(point.x));
       pad.style.setProperty("--joystick-y", String(point.y));
     }
@@ -131,6 +115,7 @@ export function bindJoystick(panel: HTMLElement): void {
     paint();
   };
   mode.addEventListener("change", () => {
+    useManual();
     state.mode = mode.value === "fixed" ? "fixed" : "spring";
     if (state.mode === "spring") pads.forEach(center);
   });
@@ -140,6 +125,7 @@ export function bindJoystick(panel: HTMLElement): void {
     let activePointer: number | null = null;
     const heldKeys = new Set<string>();
     const updatePointer = (event: PointerEvent) => {
+      useManual();
       const box = pad.getBoundingClientRect();
       // Leave space for the handle at the edges; coordinates are always
       // normalized and are deliberately never sent to the robot.
@@ -192,6 +178,7 @@ export function bindJoystick(panel: HTMLElement): void {
         : {}),
     };
     pad.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" || moves[event.key]) useManual();
       if (event.key === "Escape") {
         heldKeys.clear();
         const pointer = activePointer;

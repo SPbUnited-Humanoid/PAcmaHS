@@ -1,7 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { setHardwareJoystick, type HardwareJoystick } from "./joystick";
+import { publishDualSenseInput, type DualSenseInput } from "./dualsense-input";
 
-type Sample = HardwareJoystick & { session: number };
+type Sample = Omit<DualSenseInput, "turn"> & {
+  session: number;
+  leftTrigger: number;
+  rightTrigger: number;
+};
 
 export const dualSenseIndicator = `
   <span id="dualsense" role="status" data-connected="false"
@@ -25,6 +29,9 @@ const axis = (value: number) => {
   );
 };
 
+const trigger = (value: number) =>
+  Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+
 export function watchDualSense(indicator: HTMLElement): void {
   if (!isTauri()) return;
   let session: number | undefined;
@@ -33,7 +40,7 @@ export function watchDualSense(indicator: HTMLElement): void {
   const reset = () => {
     ready = false;
     focusEpoch++;
-    setHardwareJoystick(null);
+    publishDualSenseInput(null);
   };
   window.addEventListener("blur", reset);
   document.addEventListener("visibilitychange", reset);
@@ -50,7 +57,7 @@ export function watchDualSense(indicator: HTMLElement): void {
     if (indicator.dataset.connected !== String(connected)) {
       indicator.dataset.connected = String(connected);
       const label = connected
-        ? "DualSense подключён: левый стик — ходьба, правый — поворот, крестовина — голова. Команды роботу отключены."
+        ? "DualSense подключён: левый стик — ходьба, правый — голова, L2 и R2 — поворот. Команды роботу отключены."
         : "DualSense не подключён";
       indicator.setAttribute("aria-label", label);
       indicator.title = label;
@@ -63,18 +70,25 @@ export function watchDualSense(indicator: HTMLElement): void {
       document.hasFocus() &&
       !document.hidden
     ) {
+      const left = trigger(sample.leftTrigger);
+      const right = trigger(sample.rightTrigger);
       const values = {
         walkX: axis(sample.walkX),
         walkY: axis(sample.walkY),
-        turn: axis(sample.turn),
+        turn: right - left,
         headX: axis(sample.headX),
         headY: axis(sample.headY),
       };
-      if (Object.values(values).every((value) => value === 0)) ready = true;
-      setHardwareJoystick(ready ? values : null);
+      if (
+        left === 0 &&
+        right === 0 &&
+        Object.values(values).every((value) => value === 0)
+      )
+        ready = true;
+      publishDualSenseInput(ready ? values : null);
     } else {
       ready = false;
-      setHardwareJoystick(null);
+      publishDualSenseInput(null);
     }
     window.setTimeout(poll, connected ? 24 : 200);
   }

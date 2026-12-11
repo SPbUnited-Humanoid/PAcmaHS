@@ -3,7 +3,15 @@ import { test } from "node:test";
 import { workspaceBrowser } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
-const neutral = { session: 1, walkX: 0, walkY: 0, turn: 0, headX: 0, headY: 0 };
+const neutral = {
+  session: 1,
+  walkX: 0,
+  walkY: 0,
+  leftTrigger: 0,
+  rightTrigger: 0,
+  headX: 0,
+  headY: 0,
+};
 const controller = (page, kind) => page.locator(`[data-controller="${kind}"]`);
 const read = (kind, axis) =>
   `[data-controller="${kind}"] [data-axis="${axis}"]`;
@@ -44,21 +52,15 @@ test("DualSense shows connection, drives both joystick panels, and drops input o
       page.evaluate((sample) => {
         window.pad = sample;
       }, sample);
-    const sampleNeutral = async () => {
-      const before = await page.evaluate(() => {
-        window.pad = {
-          session: 1,
-          walkX: 0,
-          walkY: 0,
-          turn: 0,
-          headX: 0,
-          headY: 0,
-        };
+    const apply = async (sample) => {
+      const before = await page.evaluate((sample) => {
+        window.pad = sample;
         return window.polls;
-      });
+      }, sample);
       // A second poll is only scheduled after the first result is applied.
       await page.waitForFunction((count) => window.polls >= count + 2, before);
     };
+    const sampleNeutral = () => apply(neutral);
 
     await publish({ ...neutral, walkX: 1 });
     await page.waitForFunction(
@@ -76,13 +78,14 @@ test("DualSense shows connection, drives both joystick panels, and drops input o
       ...neutral,
       walkX: 1,
       walkY: -1,
-      turn: 1,
+      leftTrigger: 0.25,
+      rightTrigger: 0.75,
       headX: -1,
       headY: 1,
     });
     await wait(page, "motion", "X", "1.00");
     await wait(page, "motion", "Y", "-1.00");
-    await wait(page, "motion", "THETA", "1.00");
+    await wait(page, "motion", "THETA", "0.50");
     await wait(page, "head", "YAW", "-1.00");
     await wait(page, "head", "PITCH", "1.00");
 
@@ -94,13 +97,43 @@ test("DualSense shows connection, drives both joystick panels, and drops input o
     await wait(page, "motion", "THETA", "0.00");
     await wait(page, "head", "PITCH", "0.00");
     await sampleNeutral();
-    await publish({ ...neutral, walkX: 0.05, turn: -1 });
+    await publish({ ...neutral, walkX: 0.05, leftTrigger: 1 });
     await wait(page, "motion", "THETA", "-1.00");
     assert.equal(
       await page.locator(read("motion", "X")).textContent(),
       "0.00",
       "stick drift is ignored",
     );
+    await apply({ ...neutral, leftTrigger: 0.6, rightTrigger: 0.6 });
+    await wait(page, "motion", "THETA", "0.00");
+    await page.locator('[data-panel="motion"] .close').click();
+    await page.locator('[data-panel="head"] .close').click();
+    assert.equal(await page.locator("[data-controller]").count(), 0);
+    await page.locator('[data-page="connection"]').click();
+    await apply({
+      ...neutral,
+      walkY: 1,
+      headX: -1,
+      leftTrigger: 0.8,
+      rightTrigger: 0.3,
+    });
+    const held = await page.evaluate(async () => {
+      const { dualSenseInput } = await import("/src/dualsense-input.ts");
+      return dualSenseInput();
+    });
+    assert.deepEqual(held, {
+      walkX: 0,
+      walkY: 1,
+      headX: -1,
+      headY: 0,
+      turn: -0.5,
+    });
+    await page.locator('[data-page="dashboard"]').click();
+    await page.locator("#add").selectOption("motion");
+    await page.locator("#add").selectOption("head");
+    await wait(page, "motion", "Y", "1.00");
+    await wait(page, "motion", "THETA", "-0.50");
+    await wait(page, "head", "YAW", "-1.00");
     await publish(null);
     await status.locator(".dualsense-slash").waitFor();
     await wait(page, "motion", "THETA", "0.00");

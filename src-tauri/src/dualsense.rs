@@ -12,7 +12,8 @@ pub struct Sample {
     pub session: u32,
     pub walk_x: f32,
     pub walk_y: f32,
-    pub turn: f32,
+    pub left_trigger: f32,
+    pub right_trigger: f32,
     pub head_x: f32,
     pub head_y: f32,
 }
@@ -65,16 +66,18 @@ impl DualSense {
                     let sample = active
                         .and_then(|id| gilrs.connected_gamepad(id))
                         .map(|pad| {
-                            let press = |button| i8::from(pad.is_pressed(button)) as f32;
+                            let trigger =
+                                |button| pad.button_data(button).map_or(0., |data| data.value());
                             (
                                 Instant::now(),
                                 Sample {
                                     session,
                                     walk_x: pad.value(Axis::LeftStickX),
                                     walk_y: pad.value(Axis::LeftStickY),
-                                    turn: pad.value(Axis::RightStickX),
-                                    head_x: press(Button::DPadRight) - press(Button::DPadLeft),
-                                    head_y: press(Button::DPadUp) - press(Button::DPadDown),
+                                    left_trigger: trigger(Button::LeftTrigger2),
+                                    right_trigger: trigger(Button::RightTrigger2),
+                                    head_x: pad.value(Axis::RightStickX),
+                                    head_y: pad.value(Axis::RightStickY),
                                 },
                             )
                         });
@@ -122,7 +125,8 @@ mod tests {
             session: 1,
             walk_x: 1.,
             walk_y: 0.,
-            turn: 0.,
+            left_trigger: 0.,
+            right_trigger: 0.,
             head_x: 0.,
             head_y: 0.,
         };
