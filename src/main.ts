@@ -1,7 +1,16 @@
 import "./workspace.css";
+import "./dock-rails.css";
+import { attachRails, landingSize, type SlotPlan } from "./dock-rails";
 import { BatteryHistory, renderLiveBattery } from "./battery-history";
 import { startAppUpdates } from "./app-update";
 import { dualSenseIndicator, watchDualSense } from "./dualsense";
+import {
+  animateDockPanel,
+  asDockTransform,
+  dockDuration,
+  dockEasing,
+  reduceDockMotion,
+} from "./dock-preview";
 import { exportLayout } from "./layout-export";
 import {
   bindJoystick,
@@ -22,7 +31,6 @@ import {
   compactLayout,
   compactRatios,
   contains,
-  dock,
   gap,
   isPanel,
   minimum,
@@ -32,7 +40,6 @@ import {
   remove,
   resizePosition,
   split,
-  type Edge,
   type Layout,
   type Panel,
   type Split,
@@ -676,6 +683,7 @@ async function setDemo(on: boolean): Promise<void> {
   sessionStatus(on ? "Открываем демо…" : "Отключаемся…");
   try {
     const next = await switchFixture(on);
+    cancelDockDrag?.();
     snapshot = on ? next : null;
     demo = on;
     panelElements.clear();
@@ -701,25 +709,6 @@ async function setDemo(on: boolean): Promise<void> {
   } finally {
     demoButton.disabled = false;
   }
-}
-
-function nearestEdge(event: PointerEvent, card: HTMLElement): Edge {
-  const box = card.getBoundingClientRect();
-  const x = (event.clientX - box.left) / box.width;
-  const y = (event.clientY - box.top) / box.height;
-  if (canvas.dataset.compact === "true") return y < 0.5 ? "top" : "bottom";
-  const edges: [number, Edge][] = [
-    [x, "left"],
-    [1 - x, "right"],
-    [y, "top"],
-    [1 - y, "bottom"],
-  ];
-  return edges.sort((a, b) => a[0] - b[0])[0][1];
-}
-
-function clearDrop(): void {
-  for (const card of canvas.querySelectorAll<HTMLElement>("[data-dock]"))
-    delete card.dataset.dock;
 }
 
 function createPanelDragPreview(
@@ -767,6 +756,290 @@ function createPanelDragPreview(
 const panelElements = new Map<Panel, HTMLElement>();
 let cancelDockDrag: (() => void) | undefined;
 
+function beginDockDrag(
+  start: PointerEvent,
+  id: Panel,
+  card: HTMLElement,
+): void {
+  if (
+    !start.isPrimary ||
+    start.button !== 0 ||
+    (start.target as Element).closest("button") ||
+    !workspace.active
+  )
+    return;
+
+  start.preventDefault();
+  cancelDockDrag?.();
+  document.querySelectorAll(".panel-dock-landing").forEach((el) => el.remove());
+  const base = workspace.active;
+  const compact = canvas.dataset.compact === "true";
+  const original = compact && compactTree ? compactTree : base;
+  const pointer = start.pointerId;
+  const bounds = card.getBoundingClientRect();
+  const area = viewport.getBoundingClientRect();
+  const view = new DOMRect(
+    area.left,
+    area.top,
+    viewport.clientWidth,
+    viewport.clientHeight,
+  );
+  const maxWidth = canvas.clientWidth;
+  const maxHeight = canvas.clientHeight;
+  const sourceScroll = snapshotDockScroll(card);
+  const restoreSourceScroll = () => restoreDockScroll(sourceScroll);
+
+  const initialGeometry = compact
+    ? JSON.stringify(compactLayout(base))
+    : JSON.stringify(base);
+  const animations = new Map<HTMLElement, Animation>();
+  const scale = Math.min(0.5, 164 / bounds.width, 116 / bounds.height);
+  const offsetX = -14;
+  const offsetY = -16;
+  const slot = document.createElement("div");
+  slot.className = "panel-dock-slot";
+  slot.id = "slot";
+  let rails: ReturnType<typeof attachRails> | undefined;
+  slot.dataset.dockSlot = id;
+  slot.setAttribute("aria-hidden", "true");
+  const caption = document.createElement("strong");
+  caption.textContent = panels[id].title;
+  const size = document.createElement("span");
+  slot.append(caption, size);
+  let hoverKey = "";
+  let ghost: HTMLElement | undefined;
+  let projected: { tree: Layout; visible: Layout } | undefined;
+
+  const outside = (x: number, y: number) =>
+    x < view.left || x >= view.right || y < view.top || y >= view.bottom;
+  // Read each side of a layout change once. The initial reserve and its
+  // release move the existing panes without reparenting or resizing per frame.
+  const transition = (change: () => void) => {
+    if (reduceDockMotion()) {
+      change();
+      return;
+    }
+    const before = new Map(
+      [...panelElements.values()]
+        .filter((pane) => pane.isConnected)
+        .map((pane) => [pane, pane.getBoundingClientRect()] as const),
+    );
+    if (slot.isConnected) before.set(card, slot.getBoundingClientRect());
+    for (const [pane, animation] of animations) {
+      animation.cancel();
+      delete pane.dataset.dockAnimating;
+    }
+    animations.clear();
+    change();
+    const after = [...before]
+      .filter(([pane]) => pane.isConnected)
+      .map(
+        ([pane, rect]) => [pane, rect, pane.getBoundingClientRect()] as const,
+      );
+    rails?.reveal([...before.values()]);
+    for (const [pane, from, to] of after) {
+      const animation = animateDockPanel(pane, from, to);
+      if (!animation) continue;
+      animations.set(pane, animation);
+      pane.dataset.dockAnimating = "true";
+      const clear = () => {
+        if (animations.get(pane) === animation) {
+          animations.delete(pane);
+          delete pane.dataset.dockAnimating;
+        }
+      };
+      animation.onfinish = animation.oncancel = clear;
+    }
+  };
+  const flip = (tree: Layout, target?: SlotPlan["target"]) => {
+    transition(() => {
+      rails?.frame(tree, target);
+      if (target) {
+        const height = Math.max(
+          view.height - 8,
+          minimum(tree)[1] + (compact ? 180 : 0),
+        );
+        size.textContent = landingSize(tree, id, maxWidth, height);
+      }
+      mountDockLayout(tree, compact, target ? [id, slot] : undefined);
+      restoreSourceScroll();
+    });
+  };
+  const shift = (plan?: SlotPlan) => {
+    const key = plan?.key ?? "";
+    if (key === hoverKey) return;
+    hoverKey = key;
+    clearIndicator();
+    if (plan && key !== initialGeometry) {
+      projected = plan;
+      slot.dataset.target = plan.target.id;
+      slot.dataset.edge = plan.target.edge;
+      flip(plan.visible, plan.target);
+      if (isPanel(plan.target.id))
+        panelElements.get(plan.target.id)!.dataset.dock = plan.target.edge;
+    } else {
+      if (projected) {
+        projected = undefined;
+        flip(original);
+      }
+    }
+  };
+  const clearIndicator = () => {
+    for (const pane of panelElements.values()) delete pane.dataset.dock;
+  };
+  const startGhost = () => {
+    finishJoystickGestures(canvas);
+    document.body.classList.add("docking-panel");
+    canvas.dataset.dragging = "true";
+    ghost = createPanelDragPreview(card, bounds);
+    transition(() => {
+      rails = attachRails(
+        canvas,
+        viewport,
+        panelElements,
+        base,
+        id,
+        compact,
+        maxWidth,
+        maxHeight,
+        view,
+        () => animations.size > 0,
+      );
+      rails.frame(original);
+    });
+  };
+  const positionGhost = (x: number, y: number) => {
+    if (!ghost) return;
+    // Keep the whole thumbnail readable near the edge of the app.
+    ghost.style.transform = asDockTransform(
+      Math.min(
+        window.innerWidth - bounds.width * scale - 4,
+        Math.max(4, x - offsetX),
+      ),
+      Math.min(
+        window.innerHeight - bounds.height * scale - 4,
+        Math.max(4, y - offsetY),
+      ),
+      scale,
+    );
+  };
+  const cleanup = () => {
+    if (cancelDockDrag === abort) cancelDockDrag = undefined;
+    document.removeEventListener("keydown", keydown, true);
+    window.removeEventListener("blur", abort);
+    window.removeEventListener("resize", abort);
+    canvas.removeEventListener("pointermove", move);
+    canvas.removeEventListener("pointerup", finish);
+    canvas.removeEventListener("pointercancel", cancel);
+    canvas.removeEventListener("lostpointercapture", cancel);
+    if (canvas.hasPointerCapture(pointer))
+      canvas.releasePointerCapture(pointer);
+    rails?.dispose();
+    clearIndicator();
+    document.body.classList.remove("docking-panel");
+    delete canvas.dataset.dragging;
+  };
+  const abort = () => {
+    if (!ghost) return cleanup();
+    ghost.remove();
+    transition(() => {
+      cleanup();
+      if (projected) {
+        mountDockLayout(original, compact);
+        restoreSourceScroll();
+      }
+    });
+  };
+  const keydown = (key: KeyboardEvent) => {
+    if (key.key === "Escape") {
+      key.preventDefault();
+      abort();
+    }
+  };
+  let lastX = start.clientX;
+  let lastY = start.clientY;
+  const move = (event: PointerEvent) => {
+    if (event.pointerId !== pointer) return;
+    const x = event.clientX;
+    const y = event.clientY;
+    if (!ghost) {
+      if (Math.hypot(x - start.clientX, y - start.clientY) < 5) return;
+      startGhost();
+    }
+    positionGhost(x, y);
+    if (outside(x, y)) shift();
+    else {
+      const plan = rails?.crossed(lastX, lastY, x, y);
+      if (plan) shift(plan);
+    }
+    rails?.focus(x, y);
+    lastX = x;
+    lastY = y;
+  };
+  const cancel = (event: PointerEvent) => {
+    if (event.pointerId === pointer) abort();
+  };
+  const finish = (event: PointerEvent) => {
+    if (event.pointerId !== pointer) return;
+    if (!ghost || !projected || outside(event.clientX, event.clientY)) {
+      abort();
+      return;
+    }
+    const landing = ghost.getBoundingClientRect();
+    // The projected grid is already mounted. Replace only the reserved
+    // slot and return the guide space to the grid in the same frame.
+    transition(() => {
+      cleanup();
+      slot.replaceWith(card);
+      restoreSourceScroll();
+    });
+    workspace.active = projected.tree;
+    delete workspace.compact;
+    compactSource = compact ? workspace.active : null;
+    compactTree = compact ? projected.visible : null;
+    syncControls();
+    persist("Панель перемещена");
+
+    if (reduceDockMotion()) {
+      ghost.remove();
+      return;
+    }
+    const to = card.getBoundingClientRect();
+    ghost.classList.replace("panel-drag-preview", "panel-dock-landing");
+    const fly = ghost.animate(
+      [
+        {
+          transform: asDockTransform(landing.x, landing.y, scale),
+          opacity: 0.9,
+        },
+        {
+          transform: asDockTransform(
+            to.x,
+            to.y,
+            to.width / bounds.width,
+            to.height / bounds.height,
+          ),
+          opacity: 0,
+        },
+      ],
+      { duration: dockDuration, easing: dockEasing },
+    );
+    fly.onfinish = fly.oncancel = () => ghost?.remove();
+    card.animate([{ opacity: 0.35 }, { opacity: 1 }], {
+      duration: dockDuration,
+    });
+  };
+  canvas.setPointerCapture(pointer);
+  cancelDockDrag = abort;
+  document.addEventListener("keydown", keydown, true);
+  window.addEventListener("blur", abort);
+  window.addEventListener("resize", abort);
+  canvas.addEventListener("pointermove", move);
+  canvas.addEventListener("pointerup", finish);
+  canvas.addEventListener("pointercancel", cancel);
+  canvas.addEventListener("lostpointercapture", cancel);
+}
+
 function renderPanel(id: Panel): HTMLElement {
   const existing = panelElements.get(id);
   if (existing) return existing;
@@ -792,100 +1065,9 @@ function renderPanel(id: Panel): HTMLElement {
   if (battery) renderLiveBattery(battery, liveBatteryHistory.view());
   const handle = card.querySelector("header")!;
   handle.title = "Перетащить панель к краю другой панели";
-  handle.addEventListener("pointerdown", (start) => {
-    if (
-      !start.isPrimary ||
-      start.button !== 0 ||
-      (start.target as Element).closest("button")
-    )
-      return;
-
-    start.preventDefault();
-    cancelDockDrag?.();
-    const pointer = start.pointerId;
-    const bounds = card.getBoundingClientRect();
-    let preview: HTMLElement | undefined;
-    const targetAt = (event: PointerEvent) => {
-      const target = document
-        .elementFromPoint(event.clientX, event.clientY)
-        ?.closest<HTMLElement>(".panel");
-      return target && target !== card && canvas.contains(target)
-        ? target
-        : null;
-    };
-    const keydown = (key: KeyboardEvent) => {
-      if (key.key === "Escape") {
-        key.preventDefault();
-        cleanup();
-      }
-    };
-    const cleanup = () => {
-      if (cancelDockDrag === cleanup) cancelDockDrag = undefined;
-      document.removeEventListener("keydown", keydown, true);
-      window.removeEventListener("blur", cleanup);
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", finish);
-      handle.removeEventListener("pointercancel", cancel);
-      handle.removeEventListener("lostpointercapture", cancel);
-      clearDrop();
-      preview?.remove();
-      document.body.classList.remove("docking-panel");
-      delete canvas.dataset.dragging;
-      if (handle.hasPointerCapture(pointer))
-        handle.releasePointerCapture(pointer);
-    };
-    const move = (event: PointerEvent) => {
-      if (event.pointerId !== pointer) return;
-      if (!preview) {
-        if (
-          Math.hypot(
-            event.clientX - start.clientX,
-            event.clientY - start.clientY,
-          ) < 5
-        )
-          return;
-        document.body.classList.add("docking-panel");
-        canvas.dataset.dragging = "true";
-        preview = createPanelDragPreview(card, bounds);
-      }
-      const x = bounds.left + event.clientX - start.clientX;
-      const y = bounds.top + event.clientY - start.clientY;
-      preview.style.transform = "translate3d(" + x + "px, " + y + "px, 0)";
-      const target = targetAt(event);
-      clearDrop();
-      if (target) target.dataset.dock = nearestEdge(event, target);
-    };
-    const cancel = (event: PointerEvent) => {
-      if (event.pointerId === pointer) cleanup();
-    };
-    const finish = (event: PointerEvent) => {
-      if (event.pointerId !== pointer) return;
-      const target = preview ? targetAt(event) : null;
-      const targetId = target?.dataset.panel;
-      cleanup();
-      if (!target || !isPanel(targetId) || !workspace.active) return;
-      const next = dock(
-        workspace.active,
-        id,
-        targetId,
-        nearestEdge(event, target),
-        canvas.dataset.compact === "true",
-      );
-      if (next === workspace.active) return;
-      delete workspace.compact;
-      workspace.active = next;
-      draw();
-      persist("Панель перемещена");
-    };
-    handle.setPointerCapture(pointer);
-    cancelDockDrag = cleanup;
-    document.addEventListener("keydown", keydown, true);
-    window.addEventListener("blur", cleanup);
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", finish);
-    handle.addEventListener("pointercancel", cancel);
-    handle.addEventListener("lostpointercapture", cancel);
-  });
+  handle.addEventListener("pointerdown", (event) =>
+    beginDockDrag(event, id, card),
+  );
   card.querySelector("button.close")!.addEventListener("click", () => {
     if (!workspace.active) return;
     delete workspace.compact;
@@ -911,14 +1093,16 @@ function renderPanel(id: Panel): HTMLElement {
   return card;
 }
 
-function renderSplit(node: Split): HTMLElement {
+type DockSlot = readonly [Panel, HTMLElement];
+
+function renderSplit(node: Split, slot?: DockSlot): HTMLElement {
   const root = document.createElement("div");
   const horizontal = node.axis === "row";
   root.className = "split " + node.axis;
   const dim = horizontal ? 0 : 1;
   const [aMin, bMin] = [minimum(node.a)[dim], minimum(node.b)[dim]];
-  const first = render(node.a);
-  const second = render(node.b);
+  const first = render(node.a, slot);
+  const second = render(node.b, slot);
   const gutter = document.createElement("div");
   gutter.className = "gutter";
   gutter.tabIndex = 0;
@@ -940,7 +1124,7 @@ function renderSplit(node: Split): HTMLElement {
   };
   const measure = () => {
     const box = root.getBoundingClientRect();
-    const child = first.getBoundingClientRect();
+    const child = root.firstElementChild!.getBoundingClientRect();
     return {
       available: (horizontal ? box.width : box.height) - gap,
       a: horizontal ? child.width : child.height,
@@ -987,8 +1171,9 @@ function renderSplit(node: Split): HTMLElement {
   return root;
 }
 
-function render(node: Layout): HTMLElement {
-  return node.kind === "panel" ? renderPanel(node.id) : renderSplit(node);
+function render(node: Layout, slot?: DockSlot): HTMLElement {
+  if (node.kind === "split") return renderSplit(node, slot);
+  return slot?.[0] === node.id ? slot[1] : renderPanel(node.id);
 }
 function draw(): void {
   cancelDockDrag?.();
@@ -1011,26 +1196,41 @@ function draw(): void {
     compactTree = compactLayout(workspace.active, workspace.compact);
   }
   const visible = compact && compactTree ? compactTree : workspace.active;
+  mountDockLayout(visible, compact);
+  for (const [id, card] of panelElements)
+    if (!canvas.contains(card)) panelElements.delete(id);
+}
+
+function mountDockLayout(
+  visible: Layout,
+  compact: boolean,
+  slot?: DockSlot,
+): void {
   const [width, height] = minimum(visible);
   canvas.style.minWidth = width + "px";
   canvas.style.minHeight = height + (compact ? 180 : 0) + "px";
   const focused = document.activeElement;
   // Reparent only the panel shells. Preserve transient DOM state across the
   // detach/attach step (WebKit may reset both focus and inner scroll offsets).
-  const scrollers = [
-    ...canvas.querySelectorAll<HTMLElement>(".table-scroll"),
-  ].map((el) => [el, el.scrollTop, el.scrollLeft] as const);
-  canvas.replaceChildren(render(visible));
-  for (const [id, card] of panelElements)
-    if (!canvas.contains(card)) panelElements.delete(id);
-  for (const [el, top, left] of scrollers)
-    if (el.isConnected) el.scrollTo(left, top);
+  const scrollers = snapshotDockScroll(canvas);
+  canvas.replaceChildren(render(visible, slot));
+  restoreDockScroll(scrollers);
   if (
     focused instanceof HTMLElement &&
     canvas.contains(focused) &&
     focused !== document.activeElement
   )
     focused.focus({ preventScroll: true });
+}
+
+function snapshotDockScroll(root: HTMLElement) {
+  return [...root.querySelectorAll<HTMLElement>(".table-scroll")].map(
+    (el) => [el, el.scrollTop, el.scrollLeft] as const,
+  );
+}
+function restoreDockScroll(scrollers: ReturnType<typeof snapshotDockScroll>) {
+  for (const [el, top, left] of scrollers)
+    if (el.isConnected) el.scrollTo(left, top);
 }
 
 function selectLayout(value: string): void {
