@@ -1,0 +1,336 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { workspaceBrowser } from "./browser-fixture.mjs";
+const fixture = workspaceBrowser();
+async function withPanel(viewport, fn) {
+  const page = await fixture.browser.newPage({ viewport });
+  try {
+    await page.goto(fixture.url);
+    await page.locator("#layouts").selectOption({ label: "Карта моторов K1" });
+    await page.locator(".mi-head").waitFor();
+    await fn(page);
+  } finally {
+    await page.close();
+  }
+}
+test("all 22 CAD drives are reachable independently by keyboard, offline means no readings", () =>
+  withPanel({ width: 1240, height: 820 }, async (page) => {
+    const calls = page.locator(".mi-call");
+    assert.equal(await calls.count(), 22);
+    assert.equal(await page.locator(".mi-zones path").count(), 22);
+    for (const call of await calls.all()) {
+      await call.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await call.getAttribute("aria-pressed"), "true");
+      assert.match(
+        await page.locator(".mi-detail h3").innerText(),
+        new RegExp(
+          "#" + (await call.getAttribute("data-mi-id")).padStart(2, "0"),
+        ),
+      );
+    }
+    assert.equal(
+      await page.locator(".mi-detail dl, .mi-call rect, .mi-rowbtn").count(),
+      0,
+    );
+    assert.equal(await page.locator(".mi-minitag").count(), 0);
+    assert.equal(await page.locator("[data-parameter]").count(), 0);
+    await page.locator('.mi-zones path[data-mi-id="19"]').click();
+    assert.match(await page.locator(".mi-detail h3").innerText(), /19/);
+  }));
+test("pin settings persist; temperature alerts survive velocity-only mode and both threshold boundaries", () =>
+  withPanel({ width: 1280, height: 800 }, async (page) => {
+    await page.locator("#demo").click();
+    await page.locator("[data-mi-mode]").selectOption("velocity");
+    await page.getByText("Пороги температуры", { exact: true }).click();
+    await page.locator('[name="warning"]').fill("42");
+    await page.locator('[name="error"]').fill("45");
+    await page.getByRole("button", { name: "Применить" }).click();
+    const warn = page.locator('.mi-call[data-mi-id="3"]');
+    const error = page.locator('.mi-call[data-mi-id="4"]');
+    assert.equal(await warn.getAttribute("data-level"), "warning");
+    assert.equal(await error.getAttribute("data-level"), "error");
+    assert.ok(
+      (
+        await error.locator('[data-parameter="temperature"]').textContent()
+      ).includes("45 °C"),
+    );
+    assert.match(
+      await error.locator('[data-parameter="velocity"]').textContent(),
+      /0.00/,
+    );
+    const fields = await page
+      .locator("[data-mi-mode] option")
+      .evaluateAll((es) => es.map((e) => e.value));
+    assert.deepEqual(fields, [
+      "temperature",
+      "position",
+      "velocity",
+      "modeRaw",
+      "rawTemperature",
+    ]);
+    const big = await page
+      .locator('.mi-call[data-mi-id="1"] .mi-reading')
+      .evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    const normal = await error
+      .locator(".mi-reading")
+      .first()
+      .evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    assert.ok(big > normal + 4);
+    await page.locator('[data-alert="4"]').click();
+    assert.match(await page.locator(".mi-detail h3").innerText(), /04/);
+    await page.getByText("Отображать всегда", { exact: true }).click();
+    await page.locator('[data-mi-pin="position"]').check();
+    assert.equal(
+      await page.locator('.mi-call [data-parameter="position"]').count(),
+      18,
+    );
+    await page.locator('[name="error"]').fill("40");
+    await page.getByRole("button", { name: "Применить" }).click();
+    assert.match(
+      await page.locator("[data-mi-note]").textContent(),
+      /предупреждение </,
+    );
+    assert.equal(await error.getAttribute("data-level"), "error");
+    await page.reload();
+    await page.locator(".mi-call").first().waitFor();
+    assert.equal(await page.locator("[data-mi-mode]").inputValue(), "velocity");
+    assert.equal(await page.locator('[name="error"]').inputValue(), "45");
+    assert.equal(
+      await page.locator('.mi-call [data-parameter="position"]').count(),
+      0,
+    );
+    assert.equal(await page.locator("[data-alert]").count(), 0);
+  }));
+test("module can be added and closed without changing the preset; narrow rail does not overflow", () =>
+  withPanel({ width: 490, height: 580 }, async (page) => {
+    const graphic = page.locator(".mi-mini");
+    await page.locator("#demo").click();
+    for (const item of await page.locator(".mi-options summary").all())
+      await item.click();
+    const over = await page
+      .locator(".mi")
+      .evaluate((e) => e.scrollWidth - e.clientWidth);
+    assert.ok(over <= 1, "module overflow " + over);
+    assert.ok((await graphic.boundingBox()).height >= 140);
+    assert.equal(await page.locator(".mi-minitag:visible").count(), 18);
+    assert.equal(await page.locator(".mi-rowbtn:visible").count(), 18);
+    assert.equal(await page.locator('.mi-rowbtn[data-mi-id="14"]').count(), 0);
+    assert.equal(await page.locator('.mi-minitag[data-mi-id="14"]').count(), 0);
+    const tag = page.locator('.mi-minitag[data-mi-id="0"]');
+    for (const t of await page.locator(".mi-minitag:visible").all())
+      assert.match(await t.textContent(), /^\d+ °C$/);
+    await page.locator("[data-mi-mode]").selectOption("velocity");
+    assert.match(await tag.textContent(), /^\d+ °C$/);
+    await page.locator("[data-mi-mode]").selectOption("temperature");
+    await tag.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await tag.evaluate((e) => e === document.activeElement), true);
+    assert.equal(await page.locator(".mi-compact-detail dl").count(), 1);
+    assert.ok(
+      (await page
+        .locator(".mi-rowbtn strong")
+        .first()
+        .evaluate((e) => parseFloat(getComputedStyle(e).fontSize))) >= 11,
+    );
+    await page.locator('.mi-rowbtn[data-mi-id="3"]').focus();
+    await page.keyboard.press("Space");
+    assert.equal(
+      await page
+        .locator('.mi-rowbtn[data-mi-id="3"]')
+        .getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.equal(
+      await page
+        .locator('.mi-rowbtn[data-mi-id="3"]')
+        .evaluate((e) => e === document.activeElement),
+      true,
+    );
+    const labelScale = await page
+      .locator(".mi-minitag")
+      .first()
+      .evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    assert.ok(
+      labelScale >= 10,
+      "actual rendered temperature font: " + labelScale,
+    );
+    await page.locator('[data-panel="motors"] .close').click();
+    assert.equal(await page.locator('[data-panel="motors"]').count(), 0);
+    await page.locator("#add").selectOption("motors");
+    await graphic.waitFor();
+  }));
+
+test("docking next to Camera keeps readable temperatures and restores the panel after reload", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 1570, height: 965 },
+  });
+  try {
+    await page.goto(fixture.url);
+    await page.locator("#add").selectOption("motors");
+    const inspector = page.locator('[data-panel="motors"]');
+    const camera = page.locator('[data-panel="camera"]');
+    const header = await inspector.locator(".panel-header").boundingBox(),
+      target = await camera.boundingBox();
+    await page.mouse.move(header.x + header.width / 2, header.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(
+      target.x + target.width - 4,
+      target.y + target.height / 2,
+      { steps: 12 },
+    );
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-panel="camera"]').dataset.dock ===
+        "right",
+    );
+    await page.mouse.up();
+    const sameRow = async () => {
+      const a = await inspector.boundingBox(),
+        b = await camera.boundingBox();
+      return a.x > b.x + b.width && Math.abs(a.y - b.y) < 2;
+    };
+    assert.ok(await sameRow());
+    assert.ok(
+      await inspector.evaluate((e) => {
+        const image = e.querySelector(".mi-mini").getBoundingClientRect();
+        return (
+          image.bottom <=
+            e.querySelector(".mi-scroll").getBoundingClientRect().bottom + 1 &&
+          image.height >= 140
+        );
+      }),
+      "the entire standing model fits the docked viewport",
+    );
+    assert.equal(await inspector.locator(".mi-mini:visible").count(), 1);
+    assert.equal(await inspector.locator(".mi-minitag:visible").count(), 0);
+    assert.equal(await inspector.locator(".mi-rowbtn:visible").count(), 0);
+    await page.locator("#demo").click();
+    await inspector.locator(".mi-minitag").first().waitFor();
+    const font = await inspector
+      .locator(".mi-minitag")
+      .first()
+      .evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    assert.ok(font >= 10, "rendered font: " + font);
+    assert.equal(await inspector.locator(".mi-minitag:visible").count(), 18);
+    await inspector.evaluate((e) => {
+      e.style.width = "338px";
+      e.style.height = "328px";
+    });
+    await page.waitForFunction(() => {
+      const root = document.querySelector('[data-panel="motors"]');
+      const image = root.querySelector(".mi-mini").getBoundingClientRect();
+      return (
+        root.clientWidth <= 338 &&
+        image.height >= 130 &&
+        image.bottom <=
+          root.querySelector(".mi-scroll").getBoundingClientRect().bottom + 1
+      );
+    });
+
+    assert.ok(
+      await inspector.locator(".mi-mini-frame").evaluate((frame) => {
+        const area = frame.getBoundingClientRect();
+        const tags = [...frame.querySelectorAll(".mi-minitag")].map((tag) =>
+          tag.getBoundingClientRect(),
+        );
+        return tags.every(
+          (a, i) =>
+            a.left >= area.left &&
+            a.right <= area.right &&
+            tags
+              .slice(i + 1)
+              .every(
+                (b) =>
+                  a.right <= b.left ||
+                  b.right <= a.left ||
+                  a.bottom <= b.top ||
+                  b.bottom <= a.top,
+              ),
+        );
+      }),
+      "temperature labels stay in the map and never overlap at minimum size",
+    );
+    await page.reload();
+    await inspector.waitFor();
+    assert.ok(await sameRow());
+  } finally {
+    await page.close();
+  }
+});
+
+test("only measured detail fields render, and a valid zero is large in a single-value card", () =>
+  withPanel({ width: 1200, height: 820 }, async (page) => {
+    await page.evaluate(async () => {
+      const { bindMotors } = await import("/src/motors/panel.ts");
+      const source = {
+        connection: { status: "connected" },
+        joints: { status: "unavailable" },
+        temperatures: {
+          status: "available",
+          sample: { receivedAtMs: 0, value: [{ index: 0, celsius: 0 }] },
+        },
+      };
+      const old = document.querySelector(".mi");
+      const root = old.cloneNode(false);
+      old.replaceWith(root);
+      bindMotors(root, false, source);
+    });
+    assert.equal(await page.locator(".mi-source").textContent(), "ТЕЛЕМЕТРИЯ");
+    assert.equal(await page.locator(".mi-call rect").count(), 1);
+    assert.equal(await page.locator(".mi-call [data-parameter]").count(), 1);
+    assert.match(
+      await page.locator(".mi-call [data-parameter]").textContent(),
+      /0 °C/,
+    );
+    assert.equal(
+      await page.locator('.mi-detail dl[data-count="1"] dd').textContent(),
+      "0 °C",
+    );
+    assert.ok(
+      (await page
+        .locator(".mi-detail dd")
+        .evaluate((e) => parseFloat(getComputedStyle(e).fontSize))) >= 16,
+    );
+    assert.equal(await page.locator(".mi-rowbtn").count(), 1);
+    assert.deepEqual(await page.locator(".mi-minitag").allTextContents(), [
+      "0 °C",
+    ]);
+    await page.locator("[data-mi-mode]").selectOption("velocity");
+    assert.equal(await page.locator(".mi-call rect, .mi-rowbtn").count(), 0);
+    assert.equal(await page.locator(".mi-zones path").count(), 22);
+  }));
+
+test("retired mode and pins are migrated in storage without losing thresholds or other pins", () =>
+  withPanel({ width: 1100, height: 720 }, async (page) => {
+    await page.evaluate(() =>
+      localStorage.setItem(
+        "pacmahs.motor-inspector.v1",
+        JSON.stringify({
+          version: 1,
+          mode: "current",
+          pins: ["torque", "position", "current"],
+          warning: 56,
+          error: 71,
+        }),
+      ),
+    );
+    await page.reload();
+    await page.locator("[data-mi-mode]").waitFor();
+    assert.equal(
+      await page.locator("[data-mi-mode]").inputValue(),
+      "temperature",
+    );
+    assert.deepEqual(
+      await page.evaluate(() =>
+        JSON.parse(localStorage.getItem("pacmahs.motor-inspector.v1")),
+      ),
+      {
+        version: 1,
+        mode: "temperature",
+        pins: ["position"],
+        warning: 56,
+        error: 71,
+      },
+    );
+  }));

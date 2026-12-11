@@ -18,3 +18,5 @@ make dev
 
 - [src/](src/) содержит фронтенд на TypeScript.
 - [src-tauri/](src-tauri/) содержит код на Rust, конфигурацию Tauri и Cargo.lock.
+
+[Карта 22 приводов K1: показания, пороги и источники геометрии](docs/k1-motor-inspector.md)

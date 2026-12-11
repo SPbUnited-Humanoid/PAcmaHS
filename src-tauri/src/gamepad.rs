@@ -1,8 +1,23 @@
+#[cfg(any(target_os = "macos", test))]
+mod dualsense_report;
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(not(target_os = "macos"))]
 use gilrs::{Axis, Button, Gamepad, GilrsBuilder};
 use serde::Serialize;
-use std::sync::{Arc, Mutex, Weak};
+#[cfg(not(target_os = "macos"))]
+use std::sync::Weak;
+use std::sync::{Arc, Mutex};
 use std::thread;
+#[cfg(not(target_os = "macos"))]
 use std::time::Duration;
+
+#[cfg(target_os = "macos")]
+use macos::read_gamepad;
+
+const SONY_VENDOR: u16 = 0x054c;
+const DUALSENSE_PRODUCTS: [u16; 2] = [0x0ce6, 0x0df2];
 
 #[derive(Clone, PartialEq, Serialize)]
 #[serde(
@@ -44,10 +59,15 @@ impl GamepadInput {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn is_dualsense(pad: &Gamepad<'_>) -> bool {
-    pad.vendor_id() == Some(0x054c) && matches!(pad.product_id(), Some(0x0ce6 | 0x0df2))
+    pad.vendor_id() == Some(SONY_VENDOR)
+        && pad
+            .product_id()
+            .is_some_and(|id| DUALSENSE_PRODUCTS.contains(&id))
 }
 
+#[cfg(not(target_os = "macos"))]
 fn read_gamepad(destination: Weak<Mutex<GamepadSample>>) {
     let Ok(mut reader) = GilrsBuilder::new()
         .with_force_feedback(false)
@@ -84,6 +104,7 @@ fn read_gamepad(destination: Weak<Mutex<GamepadSample>>) {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn controls(pad: &Gamepad<'_>) -> GamepadSample {
     let trigger = |button| pad.button_data(button).map_or(0.0, |data| data.value());
     GamepadSample::Connected {

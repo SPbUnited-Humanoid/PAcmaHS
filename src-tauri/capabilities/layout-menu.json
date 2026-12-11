@@ -1,0 +1,6 @@
+{
+  "identifier": "layout-menu",
+  "description": "Listen for layout choices from the native application menu.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

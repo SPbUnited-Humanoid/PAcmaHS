@@ -2236,6 +2236,8 @@ name = "pacmahs"
 version = "0.1.0"
 dependencies = [
  "gilrs",
+ "objc2-core-foundation",
+ "objc2-io-kit",
  "serde",
  "serde_json",
  "tauri",

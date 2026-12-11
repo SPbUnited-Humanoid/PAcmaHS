@@ -176,6 +176,9 @@ main {
   gap: 6px;
   color: var(--muted);
 }
+[data-native-layouts] [data-web-layout-menu] {
+  display: none;
+}
 #layouts {
   max-width: 195px;
 }
