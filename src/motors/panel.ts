@@ -106,7 +106,7 @@ export function bindMotors(
   root.innerHTML = `<div class="mi-head"><div><small>K1 / ДИАГНОСТИКА</small><b>Карта приводов</b></div><span class="mi-source">${demo ? "ДЕМО" : source?.connection.status === "connected" ? "ТЕЛЕМЕТРИЯ" : "НЕТ ПОДКЛЮЧЕНИЯ"}</span></div>
   <div class="mi-alarms" aria-label="Температурные предупреждения и ошибки"></div>
   <div class="mi-scroll">
-  <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Карта физических приводов с номерами"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div><div class="mi-caption">ВИД СПЕРЕДИ · Л / П СО СТОРОНЫ РОБОТА</div></section>
+  <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Температура физических приводов"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div><div class="mi-caption">ВИД СПЕРЕДИ · Л / П СО СТОРОНЫ РОБОТА</div></section>
   <aside class="mi-rail"><div class="mi-controls"><label class="mi-field">ПАРАМЕТР НА КАРТЕ<select data-mi-mode>${keys.map((k) => `<option value="${k}">${metrics[k].label}</option>`).join("")}</select></label>
   <details class="mi-options"><summary>Отображать всегда</summary><div>${keys.map((k) => `<label><input type="checkbox" data-mi-pin="${k}"/>${metrics[k].label}</label>`).join("")}</div></details>
   <details class="mi-options"><summary>Пороги температуры</summary><form class="mi-limits"><small>Общие для 22 моторов. Только для отображения, не заводские пределы.</small><label>Предупреждение, °C<input name="warning" type="number" min="0" max="255" step="any" required /></label><label>Ошибка, °C<input name="error" type="number" min="0" max="255" step="any" required /></label><button type="submit">Применить</button><small role="status" data-mi-note></small></form></details></div>
@@ -191,15 +191,16 @@ export function bindMotors(
       leaders: string[] = [];
     columns.forEach((column, side) =>
       column.forEach((i, row) => {
+        if (values[i].temperature === undefined) return;
+        const temperature = numeric(i, "temperature");
         const z = zones[i],
-          x = side ? 468 : -25,
-          y = 134 + row * 44,
-          end = side ? x : x + 35;
+          x = side ? 430 : 50,
+          y = 134 + row * 44;
         leaders.push(
-          `<path class="mi-wire" data-active="${i === selected}" d="M${z.x},${z.y} L${side ? 442 : 39},${y + 10} H${end}"/>`,
+          `<path class="mi-wire" data-active="${i === selected}" d="M${z.x},${z.y} L${side ? 414 : 66},${y + 10} H${x}"/>`,
         );
         tags.push(
-          `<button type="button" class="mi-minitag" data-mi-id="${i}" data-level="${states[i]}" aria-pressed="${i === selected}" aria-label="Привод ${i}: ${labels[i]}" style="left:${((x + 17.5 + 40) * 100) / 560}%;top:${((y + 10 - 100) * 100) / 520}%">${pad(i)}</button>`,
+          `<button type="button" class="mi-minitag" data-mi-id="${i}" data-level="${states[i]}" aria-pressed="${i === selected}" aria-label="Привод ${i}: ${labels[i]}, ${temperature}, ${statusText[states[i]]}" style="left:${((x + 40) * 100) / 560}%;top:${((y + 10 - 100) * 100) / 520}%">${temperature}</button>`,
         );
       }),
     );

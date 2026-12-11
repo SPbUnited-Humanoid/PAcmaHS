@@ -33,7 +33,7 @@ test("all 22 CAD drives are reachable independently by keyboard, offline means n
       await page.locator(".mi-detail dl, .mi-call rect, .mi-rowbtn").count(),
       0,
     );
-    assert.equal(await page.locator(".mi-minitag").count(), 22);
+    assert.equal(await page.locator(".mi-minitag").count(), 0);
     assert.equal(await page.locator("[data-parameter]").count(), 0);
     await page.locator('.mi-zones path[data-mi-id="19"]').click();
     assert.match(await page.locator(".mi-detail h3").innerText(), /19/);
@@ -113,14 +113,20 @@ test("module can be added and closed without changing the preset; narrow rail do
       .evaluate((e) => e.scrollWidth - e.clientWidth);
     assert.ok(over <= 1, "module overflow " + over);
     assert.ok((await graphic.boundingBox()).height >= 140);
-    assert.equal(await page.locator(".mi-minitag:visible").count(), 22);
+    assert.equal(await page.locator(".mi-minitag:visible").count(), 18);
     assert.equal(await page.locator(".mi-rowbtn:visible").count(), 18);
     assert.equal(await page.locator('.mi-rowbtn[data-mi-id="14"]').count(), 0);
-    const tag = page.locator('.mi-minitag[data-mi-id="14"]');
+    assert.equal(await page.locator('.mi-minitag[data-mi-id="14"]').count(), 0);
+    const tag = page.locator('.mi-minitag[data-mi-id="0"]');
+    for (const t of await page.locator(".mi-minitag:visible").all())
+      assert.match(await t.textContent(), /^\d+ °C$/);
+    await page.locator("[data-mi-mode]").selectOption("velocity");
+    assert.match(await tag.textContent(), /^\d+ °C$/);
+    await page.locator("[data-mi-mode]").selectOption("temperature");
     await tag.focus();
     await page.keyboard.press("Enter");
     assert.equal(await tag.evaluate((e) => e === document.activeElement), true);
-    assert.equal(await page.locator(".mi-compact-detail dl").count(), 0);
+    assert.equal(await page.locator(".mi-compact-detail dl").count(), 1);
     assert.ok(
       (await page
         .locator(".mi-rowbtn strong")
@@ -145,14 +151,17 @@ test("module can be added and closed without changing the preset; narrow rail do
       .locator(".mi-minitag")
       .first()
       .evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
-    assert.ok(labelScale >= 10, "actual rendered ID font: " + labelScale);
+    assert.ok(
+      labelScale >= 10,
+      "actual rendered temperature font: " + labelScale,
+    );
     await page.locator('[data-panel="motors"] .close').click();
     assert.equal(await page.locator('[data-panel="motors"]').count(), 0);
     await page.locator("#add").selectOption("motors");
     await graphic.waitFor();
   }));
 
-test("docking next to Camera keeps readable motor IDs and restores the panel after reload", async () => {
+test("docking next to Camera keeps readable temperatures and restores the panel after reload", async () => {
   const page = await fixture.browser.newPage({
     viewport: { width: 1570, height: 965 },
   });
@@ -194,13 +203,16 @@ test("docking next to Camera keeps readable motor IDs and restores the panel aft
       "the entire standing model fits the docked viewport",
     );
     assert.equal(await inspector.locator(".mi-mini:visible").count(), 1);
+    assert.equal(await inspector.locator(".mi-minitag:visible").count(), 0);
+    assert.equal(await inspector.locator(".mi-rowbtn:visible").count(), 0);
+    await page.locator("#demo").click();
+    await inspector.locator(".mi-minitag").first().waitFor();
     const font = await inspector
       .locator(".mi-minitag")
       .first()
       .evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
     assert.ok(font >= 10, "rendered font: " + font);
-    assert.equal(await inspector.locator(".mi-minitag:visible").count(), 22);
-    assert.equal(await inspector.locator(".mi-rowbtn:visible").count(), 0);
+    assert.equal(await inspector.locator(".mi-minitag:visible").count(), 18);
     await inspector.evaluate((e) => {
       e.style.width = "338px";
       e.style.height = "328px";
@@ -216,6 +228,29 @@ test("docking next to Camera keeps readable motor IDs and restores the panel aft
       );
     });
 
+    assert.ok(
+      await inspector.locator(".mi-mini-frame").evaluate((frame) => {
+        const area = frame.getBoundingClientRect();
+        const tags = [...frame.querySelectorAll(".mi-minitag")].map((tag) =>
+          tag.getBoundingClientRect(),
+        );
+        return tags.every(
+          (a, i) =>
+            a.left >= area.left &&
+            a.right <= area.right &&
+            tags
+              .slice(i + 1)
+              .every(
+                (b) =>
+                  a.right <= b.left ||
+                  b.right <= a.left ||
+                  a.bottom <= b.top ||
+                  b.bottom <= a.top,
+              ),
+        );
+      }),
+      "temperature labels stay in the map and never overlap at minimum size",
+    );
     await page.reload();
     await inspector.waitFor();
     assert.ok(await sameRow());
@@ -258,6 +293,9 @@ test("only measured detail fields render, and a valid zero is large in a single-
         .evaluate((e) => parseFloat(getComputedStyle(e).fontSize))) >= 16,
     );
     assert.equal(await page.locator(".mi-rowbtn").count(), 1);
+    assert.deepEqual(await page.locator(".mi-minitag").allTextContents(), [
+      "0 °C",
+    ]);
     await page.locator("[data-mi-mode]").selectOption("velocity");
     assert.equal(await page.locator(".mi-call rect, .mi-rowbtn").count(), 0);
     assert.equal(await page.locator(".mi-zones path").count(), 22);

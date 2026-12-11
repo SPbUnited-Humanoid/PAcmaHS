@@ -367,14 +367,15 @@
   position: absolute;
   pointer-events: auto;
   min-height: 0;
-  height: 13px;
+  height: 11px;
   padding: 0 2px;
+  white-space: nowrap;
   min-width: 19px;
   border: 1px solid var(--alarm, #698491);
   background: #212d37;
   color: var(--alarm, #ddf1fa);
   font:
-    650 10px/11px ui-monospace,
+    650 10px/9px ui-monospace,
     monospace;
   border-radius: 3px;
 }
