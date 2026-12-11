@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "externalBin": ["target/k1-macos-stage/pacmahs-k1-sdk-reader"],
+    "resources": {
+      "target/k1-macos-stage/cyclonedds-LICENSE": "licenses/cyclonedds-LICENSE",
+      "target/k1-macos-stage/cyclonedds-NOTICE.md": "licenses/cyclonedds-NOTICE.md"
+    }
+  }
+}

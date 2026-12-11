@@ -1,0 +1,68 @@
+name: Installer Preview
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - ".github/workflows/installer-preview.yml"
+      - "scripts/installers/**"
+      - "scripts/build-k1-windows-reader.mjs"
+      - "src-tauri/k1-native-reader/**"
+      - "src-tauri/tauri.k1-macos.conf.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: ${{ matrix.platform }} · Build and test preview
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 52
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows x64
+            runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            bundle: inno
+            extension: exe
+          - platform: macOS arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            bundle: dmg
+            extension: dmg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - run: npm ci
+      - name: Build Windows setup wizard
+        if: runner.os == 'Windows'
+        run: |
+          ./scripts/installers/windows.ps1 stage
+          ./scripts/installers/windows.ps1 bundle
+      - name: Test Windows migration and removal
+        if: runner.os == 'Windows'
+        run: ./scripts/installers/smoke-preview.ps1 'src-tauri/target/${{ matrix.target }}/release/bundle/inno'
+      - name: Build macOS drag-to-Applications installer
+        if: runner.os == 'macOS'
+        run: bash scripts/installers/macos.sh
+      - name: Test Mac DMG layout and installed launch
+        if: runner.os == 'macOS'
+        run: bash scripts/installers/smoke-preview.sh 'src-tauri/target/${{ matrix.target }}/release/bundle/dmg'
+      - name: Upload tested preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: PAcmaHS-preview-${{ matrix.bundle }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}/*.${{ matrix.extension }}
+          if-no-files-found: error

@@ -1,79 +1,50 @@
 name: Desktop Release
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version without v (must match the project version)"
-        required: true
-        type: string
-      prerelease:
-        description: "Mark this GitHub Release as a prerelease"
-        required: false
-        default: false
-        type: boolean
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
   group: desktop-release
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   prepare:
-    name: Validate release candidate
-    if: github.ref == 'refs/heads/main'
+    name: Identify merged PR and release version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.candidate.outputs.eligible }}
+      version: ${{ steps.candidate.outputs.version }}
+      prerelease: ${{ steps.candidate.outputs.prerelease }}
+      notes: ${{ steps.candidate.outputs.notes }}
     steps:
-      - name: Check out the exact candidate
+      - name: Check out the exact merged commit and its tags
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Check version and tag
+      - name: Resolve release candidate
+        id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Use a version like 0.1.0, without v."
-            exit 1
-          fi
-          node <<'NODE'
-          const fs = require('node:fs');
-          const version = process.env.VERSION;
-          const files = ['package.json', 'package-lock.json', 'src-tauri/tauri.conf.json'];
-          for (const file of files) {
-            if (JSON.parse(fs.readFileSync(file, 'utf8')).version !== version) {
-              console.error(file + ': version must match ' + version);
-              process.exit(1);
-            }
-          }
-          const cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
-          const packageSection = cargo.split(/\n\[/)[0];
-          const rustVersion = packageSection.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-          if (rustVersion !== version) {
-            console.error('src-tauri/Cargo.toml: version must match ' + version);
-            process.exit(1);
-          }
-          NODE
-          node scripts/release-notes.mjs "$VERSION" >/dev/null
-          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .ref")"
-          if [[ -n "$existing" ]]; then
-            echo "::error::Tag v$VERSION already exists. It will not be overwritten."
-            exit 1
-          fi
-
-  code:
-    needs: prepare
-    uses: ./.github/workflows/code-tests.yml
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/merged-prs.json"
+          node scripts/release-candidate.mjs "$RUNNER_TEMP/merged-prs.json"
 
   desktop:
-    needs: code
+    needs: prepare
+    if: needs.prepare.outputs.eligible == 'true'
     name: ${{ matrix.platform }} · Check, build, verify
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 52
@@ -85,18 +56,21 @@ jobs:
             runner: windows-2022
             target: x86_64-pc-windows-msvc
             bundle: nsis
+            updater: windows-x86_64-nsis
             installer: "*-setup.exe"
             artifact: PAcmaHS-windows-x64-nsis
           - platform: Ubuntu x64
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             bundle: deb
+            updater: linux-x86_64-deb
             installer: "*.deb"
             artifact: PAcmaHS-ubuntu-x64-deb
           - platform: macOS arm64
             runner: macos-15
             target: aarch64-apple-darwin
             bundle: dmg
+            updater: darwin-aarch64-app
             installer: "*.dmg"
             artifact: PAcmaHS-macos-arm64-dmg
     steps:
@@ -143,10 +117,29 @@ jobs:
             *) echo "::error::Unsupported runner: $RUNNER_OS"; exit 1 ;;
           esac
 
+      - name: Apply the release version to package metadata
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/release-candidate.mjs --apply
+
       - name: Build installer
-        run: >-
-          npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json
-          --target ${{ matrix.target }} --bundles ${{ matrix.bundle }} --no-sign --ci -- --locked
+        shell: bash
+        env:
+          PACMAHS_UPDATER_PUBLIC_KEY: ${{ vars.PACMAHS_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TARGET: ${{ matrix.target }}
+          BUNDLE: ${{ matrix.bundle }}
+        run: |
+          set -euo pipefail
+          signing=(--no-sign)
+          if [[ -n "$PACMAHS_UPDATER_PUBLIC_KEY" ]]; then
+            test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "::error::Missing updater signing key"; exit 1; }
+            signing=()
+          fi
+          node scripts/update-release.mjs configure updater-build.json
+          npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json --config updater-build.json \
+            --target "$TARGET" --bundles "$BUNDLE" "${signing[@]}" --ci -- --locked
 
       - name: Install Linux smoke-test dependencies
         if: runner.os == 'Linux'
@@ -177,6 +170,19 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      - name: Stage signed updater
+        if: vars.PACMAHS_UPDATER_PUBLIC_KEY != ''
+        run: node scripts/update-release.mjs stage ${{ matrix.updater }} src-tauri/target/${{ matrix.target }}/release/bundle updater-artifacts
+
+      - name: Upload signed updater
+        if: vars.PACMAHS_UPDATER_PUBLIC_KEY != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Updater-${{ matrix.updater }}
+          path: updater-artifacts/${{ matrix.updater }}/*
+          if-no-files-found: error
+          overwrite: true
+
       - name: Link the verified installer
         shell: bash
         env:
@@ -186,8 +192,7 @@ jobs:
 
   publish:
     name: Tag and publish verified installers
-    needs: desktop
-    if: github.ref == 'refs/heads/main' && success()
+    needs: [prepare, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -206,14 +211,29 @@ jobs:
           pattern: PAcmaHS-*
           path: release-artifacts
 
+      - name: Download signed updates
+        if: vars.PACMAHS_UPDATER_PUBLIC_KEY != ''
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: Updater-*
+          path: updater-artifacts
+          merge-multiple: false
+
       - name: Create tag and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
+          PACMAHS_UPDATER_PUBLIC_KEY: ${{ vars.PACMAHS_UPDATER_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag is already published; nothing to change."
+            exit 0
+          fi
           mkdir release-files
           win="PAcmaHS_${VERSION}_x64-setup.exe"
           linux="PAcmaHS_${VERSION}_amd64.deb"
@@ -226,7 +246,13 @@ jobs:
           stage release-artifacts/PAcmaHS-windows-x64-nsis "$win"
           stage release-artifacts/PAcmaHS-ubuntu-x64-deb "$linux"
           stage release-artifacts/PAcmaHS-macos-arm64-dmg "$mac"
-          node scripts/release-notes.mjs "$VERSION" > release-files/notes.md
+          printf '%s' "$RELEASE_NOTES" | base64 --decode > release-files/notes.md
+          updater_assets=()
+          if [[ "$PRERELEASE" != true && -n "$PACMAHS_UPDATER_PUBLIC_KEY" ]]; then
+            node scripts/update-release.mjs manifest updater-artifacts release-files "$VERSION" release-files/notes.md
+            updater_assets+=('release-files/latest.json')
+            updater_assets+=(release-files/*.app.tar.gz)
+          fi
           (
             cd release-files
             sha256sum -- "$win" "$linux" "$mac" > SHA256SUMS.txt
@@ -236,8 +262,8 @@ jobs:
             --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
           if [[ -z "$ref" ]]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-              -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" --jq .ref
-          elif [[ "$ref" != "$GITHUB_SHA" ]]; then
+              -f "ref=refs/tags/$tag" -f "sha=$RELEASE_SHA" --jq .ref
+          elif [[ "$ref" != "$RELEASE_SHA" ]]; then
             echo "::error::Tag $tag is not at the verified commit."
             exit 1
           fi
@@ -248,6 +274,6 @@ jobs:
             "release-files/$win#Windows x64 (.exe)" \
             "release-files/$linux#Ubuntu x64 (.deb)" \
             "release-files/$mac#macOS Apple Silicon (.dmg)" \
-            'release-files/SHA256SUMS.txt#SHA-256' \
+            'release-files/SHA256SUMS.txt#SHA-256' "${updater_assets[@]}" \
             --verify-tag --title "PAcmaHS $tag" --notes-file release-files/notes.md "${flags[@]}")"
-          printf '[GitHub Release %s](%s) at `%s`\n' "$tag" "$url" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf '[GitHub Release %s](%s) at `%s`\n' "$tag" "$url" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"

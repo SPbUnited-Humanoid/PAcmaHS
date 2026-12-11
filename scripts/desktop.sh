@@ -33,7 +33,7 @@ dev() {
 
 # Keep the bundle kinds and installer patterns in sync with .github/workflows/desktop-ci.yml.
 case $(uname -s) in
-    MSYS_NT-*) platform=windows; target_suffix=pc-windows-msvc; bundle_kind=nsis; installer_pattern='*-setup.exe' ;;
+    MSYS_NT-*) platform=windows; target_suffix=pc-windows-msvc; bundle_kind=inno; installer_pattern='*-setup.exe' ;;
     Linux)    platform=linux;   target_suffix=unknown-linux-gnu; bundle_kind=deb; installer_pattern='*.deb' ;;
     Darwin)   platform=macos;   target_suffix=apple-darwin; bundle_kind=dmg; installer_pattern='*.dmg' ;;
     *) fail 'Поддерживаются Windows в MSYS2 MSYS, Ubuntu и macOS. См. docs/development.md.' ;;
@@ -206,9 +206,17 @@ bundle() (
     local log
     log=$(mktemp) || fail 'Не удалось создать временный файл для вывода Tauri.'
     trap 'rm -f -- "$log"' EXIT
-    # Stream Tauri's output and use it to avoid printing the installer path twice.
-    npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json \
-        --target "$target" --bundles "$bundle_kind" --no-sign --ci -- --locked 2>&1 | tee "$log"
+    case $platform in
+        windows)
+            powershell.exe -NoProfile -File scripts/installers/windows.ps1 stage &&
+            powershell.exe -NoProfile -File scripts/installers/windows.ps1 bundle
+            ;;
+        macos) bash scripts/installers/macos.sh ;;
+        linux)
+            npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json \
+                --target "$target" --bundles "$bundle_kind" --no-sign --ci -- --locked
+            ;;
+    esac 2>&1 | tee "$log"
     find_installer || fail "Установщик не найден в $bundle_dir."
     if ! grep -Fq -e "/${installer##*/}" -e "\\${installer##*/}" "$log"; then
         message 'Готово' 32 "$installer"

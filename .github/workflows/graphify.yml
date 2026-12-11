@@ -1,0 +1,51 @@
+name: Graphify · dev
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: graphify-dev
+  cancel-in-progress: true
+
+jobs:
+  graph:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact dev commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Graphify in a temporary environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/graphify"
+          "$RUNNER_TEMP/graphify/bin/python" -m pip install graphifyy==0.9.129
+          echo "$RUNNER_TEMP/graphify/bin" >> "$GITHUB_PATH"
+
+      - name: Build and verify the code-only graph
+        run: |
+          make graph
+          for output in graph.json graph.html GRAPH_REPORT.md; do
+            test -s "graphify-out/$output"
+          done
+          printf '%s\n' "$GITHUB_SHA" > graphify-out/SOURCE_COMMIT.txt
+          printf 'Graph for dev commit `%s`. Download it in the Artifacts section.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the dev map
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: PAcmaHS-graph-dev
+          path: |
+            graphify-out/graph.html
+            graphify-out/graph.json
+            graphify-out/GRAPH_REPORT.md
+            graphify-out/SOURCE_COMMIT.txt
+          if-no-files-found: error
+          retention-days: 30

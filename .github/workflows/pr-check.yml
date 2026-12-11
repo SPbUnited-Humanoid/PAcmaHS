@@ -2,6 +2,7 @@ name: PR Check
 
 on:
   pull_request:
+    branches: [dev, main]
 
 permissions:
   contents: read
@@ -13,3 +14,12 @@ concurrency:
 jobs:
   check:
     uses: ./.github/workflows/code-tests.yml
+
+  windows-setup-script:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ./scripts/installers/windows.ps1 check
