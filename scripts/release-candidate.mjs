@@ -69,7 +69,9 @@ export function releaseCandidate(pr, tags, changelog, repository) {
     if (base) {
       const tag = "v" + base.join(".");
       notes +=
-        "\n[Изменения с " +
+        "\n[Changes since " +
+        tag +
+        " / Изменения с " +
         tag +
         "](https://github.com/" +
         repository +
