@@ -53,28 +53,51 @@ test("startup notification card can be dismissed and reopened; installation is a
     );
     await card.waitFor();
     await card.getByRole("link", { name: "Что нового" }).click();
+    const feedback = card.locator(".app-update-feedback");
+    assert.equal(await feedback.isVisible(), false);
     await card.getByRole("button", { name: "Обновить", exact: true }).click();
+    await feedback.waitFor();
+    const expanded = await card.boundingBox();
+    assert.ok(expanded.height > box.height);
+    assert.equal(expanded.y + expanded.height, box.y + box.height);
     const buttonBounds = await card
       .locator(".app-update-install")
       .boundingBox();
     await page.waitForFunction(() => window.completeUpdateDownload);
-    await page.evaluate(() =>
-      window.updateHandlers["app-update-progress"]({
-        payload: { received: 51, total: 100 },
-      }),
+    const updateProgress = (payload) =>
+      page.evaluate(
+        (payload) => window.updateHandlers["app-update-progress"]({ payload }),
+        payload,
+      );
+    await updateProgress({
+      received: 51000000,
+      total: null,
+      bytesPerSecond: null,
+    });
+    await card.getByText("51 МБ скачано", { exact: true }).waitFor();
+    await card.getByText("Измеряем скорость…").waitFor();
+    assert.equal(
+      await card.getByRole("progressbar").getAttribute("value"),
+      null,
     );
-    await card.getByText("Скачиваем обновление… 51%").waitFor();
+    await updateProgress({
+      received: 51000000,
+      total: 100000000,
+      bytesPerSecond: 3200000,
+    });
+    await card.getByText("51 МБ из 100 МБ", { exact: true }).waitFor();
+    await card.getByText("3,2 МБ/с", { exact: true }).waitFor();
     assert.equal(
       await card.getByRole("progressbar").getAttribute("value"),
       "51",
     );
-    assert.deepEqual(await card.boundingBox(), box);
+    assert.deepEqual(await card.boundingBox(), expanded);
     await page.evaluate(() => window.completeUpdateDownload());
     const install = card.getByRole("button", {
       name: "Установить и перезапустить",
     });
     await install.waitFor();
-    assert.deepEqual(await card.boundingBox(), box);
+    assert.deepEqual(await card.boundingBox(), expanded);
     assert.deepEqual(await install.boundingBox(), buttonBounds);
     assert.deepEqual(
       await page.evaluate(() =>
@@ -90,7 +113,7 @@ test("startup notification card can be dismissed and reopened; installation is a
     await install.click();
     await card.getByText("Отключись от робота перед установкой.").waitFor();
     assert.ok(await install.isEnabled());
-    assert.deepEqual(await card.boundingBox(), box);
+    assert.deepEqual(await card.boundingBox(), expanded);
   } finally {
     await page.close();
   }

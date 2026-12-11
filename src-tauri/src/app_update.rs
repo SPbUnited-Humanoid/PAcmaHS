@@ -1,5 +1,5 @@
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pacmahs::k1::{ConnectionStatus, K1Core};
 use serde::Serialize;
@@ -32,9 +32,11 @@ pub struct Version {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Progress {
     received: u64,
     total: Option<u64>,
+    bytes_per_second: Option<u64>,
 }
 
 pub fn install_menu(app: &mut tauri::App) -> tauri::Result<()> {
@@ -141,18 +143,36 @@ pub async fn download_app_update(app: AppHandle, state: State<'_, Updates>) -> R
         .as_ref()
         .ok_or("Сначала проверь обновления.")?;
     let mut received = 0u64;
-    let mut last_percent = None;
+    let mut sample_started = Instant::now();
+    let mut sample_received = 0u64;
+    let mut last_rate = None;
+    let mut first_chunk = true;
     let bytes = update
         .download(
             |size, total| {
-                received += size as u64;
-                let percent = total
-                    .filter(|&total| total > 0)
-                    .map(|total| received.saturating_mul(100) / total);
-                if last_percent != percent {
-                    last_percent = percent;
-                    let _ =
-                        app.emit_to("main", "app-update-progress", Progress { received, total });
+                received = received.saturating_add(size as u64);
+                let elapsed = sample_started.elapsed();
+                let measured = elapsed >= Duration::from_millis(250);
+                let done = total.is_some_and(|total| received >= total);
+                if measured {
+                    last_rate = Some(
+                        ((received - sample_received) as f64 / elapsed.as_secs_f64()).round()
+                            as u64,
+                    );
+                    sample_started = Instant::now();
+                    sample_received = received;
+                }
+                if first_chunk || measured || done {
+                    first_chunk = false;
+                    let _ = app.emit_to(
+                        "main",
+                        "app-update-progress",
+                        Progress {
+                            received,
+                            total,
+                            bytes_per_second: last_rate,
+                        },
+                    );
                 }
             },
             || {},

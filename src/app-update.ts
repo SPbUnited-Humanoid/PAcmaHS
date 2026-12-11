@@ -3,8 +3,26 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 type Version = { current: string; version: string };
-type Progress = { received: number; total: number | null };
+type Progress = {
+  received: number;
+  total: number | null;
+  bytesPerSecond: number | null;
+};
 type Phase = "available" | "downloading" | "ready" | "installing";
+
+const SIZE_FORMAT = new Intl.NumberFormat("ru-RU", {
+  maximumFractionDigits: 1,
+});
+function formatBytes(bytes: number, scale = bytes): string {
+  const size = [
+    [1_000_000_000, "ГБ"],
+    [1_000_000, "МБ"],
+    [1_000, "КБ"],
+    [1, "Б"],
+  ] as const;
+  const [divisor, unit] = size.find(([minimum]) => scale >= minimum) ?? size[3];
+  return `${SIZE_FORMAT.format(bytes / divisor)} ${unit}`;
+}
 
 export function startAppUpdates(report: (message: string) => void): void {
   const preview =
@@ -37,15 +55,17 @@ export function startAppUpdates(report: (message: string) => void): void {
       <button type="button" class="primary app-update-install">Обновить</button>
       <button type="button" class="app-update-link" role="link">Что нового</button>
     </div>
-    <div class="app-update-feedback">
+    <div class="app-update-feedback" hidden>
       <progress class="app-update-progress" aria-label="Загрузка обновления" max="100" data-inactive></progress>
-      <p class="app-update-status" role="status"></p>
+      <div class="app-update-readout"><p class="app-update-status" role="status"></p><p class="app-update-speed"></p></div>
     </div>`;
   document.body.append(card);
 
   const get = <T extends HTMLElement>(name: string) =>
     card.querySelector<T>(`.app-update-${name}`)!;
+  const feedback = get("feedback");
   const status = get("status");
+  const speed = get("speed");
   const button = get<HTMLButtonElement>("install");
   const bar = get<HTMLProgressElement>("progress");
   let release: Version | null = null;
@@ -53,24 +73,37 @@ export function startAppUpdates(report: (message: string) => void): void {
   let phase: Phase = "available";
   let checking = false;
 
-  function message(value: string) {
+  function message(value: string, rate = "") {
     status.textContent = value;
+    speed.textContent = rate;
   }
-  function progress(received: number, total: number | null) {
+  function progress(
+    received: number,
+    total: number | null,
+    bytesPerSecond: number | null,
+  ) {
     if (phase !== "downloading") return;
-    if (total && received >= 0) {
-      const percent = Math.min(100, Math.floor((100 * received) / total));
-      bar.value = percent;
-      message(`Скачиваем обновление… ${percent}%`);
-    } else {
-      bar.removeAttribute("value");
-      message("Скачиваем обновление…");
-    }
+    if (total && total > 0) bar.value = Math.min(100, (100 * received) / total);
+    else bar.removeAttribute("value");
+    const amount =
+      total && total > 0
+        ? `${formatBytes(received, total)} из ${formatBytes(total)}`
+        : `${formatBytes(received)} скачано`;
+    const rate =
+      bytesPerSecond === null
+        ? "Измеряем скорость…"
+        : `${formatBytes(bytesPerSecond)}/с`;
+    message(amount, rate);
   }
   previewDownload = async () => {
-    for (let percent = 0; percent <= 100; percent += 5) {
-      progress(percent, 100);
-      await new Promise((resolve) => setTimeout(resolve, 120));
+    const total = 72_000_000;
+    for (let step = 0; step <= 20; step++) {
+      progress(
+        (total * step) / 20,
+        total,
+        step ? 15_000_000 + 900_000 * (step % 5) : null,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 210));
     }
   };
 
@@ -78,6 +111,7 @@ export function startAppUpdates(report: (message: string) => void): void {
     if (release?.version !== next.version) {
       phase = "available";
       button.textContent = "Обновить";
+      feedback.hidden = true;
       message("");
     }
     release = next;
@@ -111,7 +145,7 @@ export function startAppUpdates(report: (message: string) => void): void {
   });
   get("link").addEventListener("click", () => {
     void call("open_update_notes").catch(() =>
-      message("Не удалось открыть список изменений."),
+      report("Не удалось открыть список изменений."),
     );
   });
   button.addEventListener("click", async () => {
@@ -126,7 +160,8 @@ export function startAppUpdates(report: (message: string) => void): void {
       phase = "downloading";
       button.disabled = true;
       bar.removeAttribute("data-inactive");
-      progress(0, null);
+      feedback.hidden = false;
+      progress(0, null, null);
       try {
         await call("download_app_update");
         phase = "ready";
@@ -153,13 +188,14 @@ export function startAppUpdates(report: (message: string) => void): void {
     }
   });
 
+  if (isTauri())
+    void listen("app-update-check", () => void check(true)).catch(() => {});
   if (preview) {
     void check(false);
     return;
   }
-  void listen("app-update-check", () => void check(true)).catch(() => {});
   void listen<Progress>("app-update-progress", ({ payload }) => {
-    progress(payload.received, payload.total);
+    progress(payload.received, payload.total, payload.bytesPerSecond);
   }).catch(() => {});
   void check(false);
 }

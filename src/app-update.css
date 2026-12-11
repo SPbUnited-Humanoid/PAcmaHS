@@ -42,7 +42,11 @@
   border-color: transparent;
   text-decoration: underline;
 }
-.app-update-status {
+.app-update-readout {
+  overflow: auto;
+}
+.app-update-status,
+.app-update-speed {
   margin: 10px 0 0;
   color: #c7d0e9;
 }
@@ -61,8 +65,12 @@
 .app-update-feedback {
   display: grid;
   grid-template-rows: 5px 2.7em;
+  overflow: hidden;
   gap: 5px;
   margin-top: 9px;
+}
+.app-update-feedback[hidden] {
+  display: none;
 }
 .app-update-progress {
   width: 100%;
@@ -72,7 +80,11 @@
 .app-update-progress[data-inactive] {
   visibility: hidden;
 }
-.app-update-status {
+.app-update-readout {
+  overflow: auto;
+}
+.app-update-status,
+.app-update-speed {
   overflow: auto;
   margin: 0;
   font-size: 0.875rem;
