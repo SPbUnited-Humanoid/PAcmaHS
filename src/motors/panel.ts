@@ -128,6 +128,7 @@ export function bindMotors(
   let values = zones.map((_, i) => motorValues(i, demo, source));
   const numeric = (n: number, k: Metric) => formatValue(k, values[n][k]);
   root.innerHTML = `<div class="mi-alarms" hidden aria-label="Температурные предупреждения и ошибки"></div>
+  <div class="mi-temperature-note" role="status" hidden title="Значения «Температура (raw)» не сравниваются с порогами в °C.">Нет данных в °C. Пороги не действуют.</div>
   <div class="mi-scroll">
   <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Температура физических приводов"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div></section>
   <aside class="mi-rail"><div class="mi-controls">
@@ -137,6 +138,16 @@ export function bindMotors(
   root.querySelectorAll<HTMLInputElement>("[data-mi-pin]").forEach((x) => {
     x.checked = pref.pins.includes(x.dataset.miPin as Metric);
   });
+  const temperatureNote = root.querySelector<HTMLElement>(
+    ".mi-temperature-note",
+  )!;
+  function syncTemperatureNote(input: Source | null, readings: typeof values) {
+    temperatureNote.hidden =
+      demo ||
+      input?.connection.status !== "connected" ||
+      readings.some((v) => v.temperature !== undefined);
+  }
+  syncTemperatureNote(source, values);
   const form = root.querySelector<HTMLFormElement>(".mi-limits")!;
   const warning = form.elements.namedItem("warning") as HTMLInputElement;
   const error = form.elements.namedItem("error") as HTMLInputElement;
@@ -309,6 +320,7 @@ export function bindMotors(
   render();
   return (snapshot) => {
     const next = zones.map((_, i) => motorValues(i, demo, snapshot));
+    syncTemperatureNote(snapshot, next);
     if (JSON.stringify(next) === JSON.stringify(values)) return;
     const focus = document.activeElement;
     const variant =
