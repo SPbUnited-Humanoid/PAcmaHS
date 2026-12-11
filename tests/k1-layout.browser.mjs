@@ -188,3 +188,90 @@ test("every nested split fills its track during continuous window resizing", asy
     await page.close();
   }
 });
+
+test("dragging a panel by its header previews and persists the new placement", async () => {
+  const page = await browser.newPage({ viewport: sizes[0] });
+  try {
+    await page.goto(url);
+    const battery = page.locator('[data-panel="battery"]');
+    const camera = page.locator('[data-panel="camera"]');
+    const header = await battery.locator(".panel-header").boundingBox();
+    const target = await camera.boundingBox();
+    assert(header && target);
+    await page.mouse.move(header.x + header.width / 2, header.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(
+      target.x + target.width - 4,
+      target.y + target.height / 2,
+      {
+        steps: 12,
+      },
+    );
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-panel="camera"]').dataset.dock ===
+        "right",
+      undefined,
+      { timeout: 2000 },
+    );
+    await page.mouse.up();
+    await page.reload();
+    const moved = await battery.boundingBox();
+    const next = await camera.boundingBox();
+    assert(moved && next && moved.x > next.x + next.width);
+    assert.equal(await page.locator("#dock article").count(), 6);
+  } finally {
+    await page.close();
+  }
+});
+
+test("hovering a status row highlights only that row", async () => {
+  const page = await browser.newPage({ viewport: sizes[0] });
+  try {
+    await page.goto(url);
+    const rows = page.locator('[data-panel="joints"] tbody tr');
+    const initial = await rows
+      .first()
+      .evaluate((row) => getComputedStyle(row).backgroundColor);
+    const neighbor = await rows
+      .nth(1)
+      .evaluate((row) => getComputedStyle(row).backgroundColor);
+    await rows.first().hover();
+    assert.notEqual(
+      await rows
+        .first()
+        .evaluate((row) => getComputedStyle(row).backgroundColor),
+      initial,
+    );
+    assert.equal(
+      await rows
+        .nth(1)
+        .evaluate((row) => getComputedStyle(row).backgroundColor),
+      neighbor,
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test("releasing a dragged panel outside the dock leaves the layout unchanged", async () => {
+  const page = await browser.newPage({ viewport: sizes[0] });
+  try {
+    await page.goto(url);
+    const dock = page.locator("#dock");
+    const header = await dock
+      .locator('[data-panel="battery"] .panel-header')
+      .boundingBox();
+    assert(header);
+    const initial = await geometry(page);
+    await page.mouse.move(header.x + header.width / 2, header.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(50, 20, { steps: 10 });
+    assert.equal(await dock.getAttribute("data-dragging"), "true");
+    await page.mouse.up();
+    assert.equal(await dock.getAttribute("data-dragging"), null);
+    assert.deepEqual(await geometry(page), initial);
+  } finally {
+    await page.close();
+  }
+});

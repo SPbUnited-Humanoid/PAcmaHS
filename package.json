@@ -15,7 +15,7 @@
     "check": "npm run typecheck && cargo check --locked --manifest-path src-tauri/Cargo.toml",
     "build": "tauri build -- --locked",
     "build:frontend": "npm run typecheck && vite build",
-    "test:ui": "node --test tests/k1-layout.browser.mjs"
+    "test:ui": "node --test \"tests/*.browser.mjs\""
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",

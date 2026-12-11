@@ -69,7 +69,6 @@ let selection = "";
 let demo = false;
 let snapshot: K1Snapshot | null = null;
 let statusTab: StatusTab = "Joints";
-let moving: Panel | null = null;
 let compactSource: Layout | null = null;
 let compactTree: Layout | null = null;
 const shouldCompact = () =>
@@ -152,7 +151,7 @@ async function setDemo(on: boolean): Promise<void> {
   }
 }
 
-function nearestEdge(event: DragEvent, card: HTMLElement): Edge {
+function nearestEdge(event: PointerEvent, card: HTMLElement): Edge {
   const box = card.getBoundingClientRect();
   const x = (event.clientX - box.left) / box.width;
   const y = (event.clientY - box.top) / box.height;
@@ -185,50 +184,75 @@ function renderPanel(id: Panel): HTMLElement {
     panelContent(id, demo, statusTab, snapshot) +
     "</div>";
   const handle = card.querySelector("header")!;
-  handle.draggable = true;
   handle.title = "Перетащить панель к краю другой панели";
-  handle.addEventListener("dragstart", (event) => {
+  handle.addEventListener("pointerdown", (start) => {
     if (
-      !event.dataTransfer ||
-      (event.target as HTMLElement).closest("button")
-    ) {
-      event.preventDefault();
-      return;
-    }
-    moving = id;
-    event.dataTransfer.setData("text/plain", id);
-    event.dataTransfer.effectAllowed = "move";
-  });
-  handle.addEventListener("dragend", () => {
-    moving = null;
-    clearDrop();
-  });
-  card.addEventListener("dragover", (event) => {
-    if (!moving || moving === id) return;
-    event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-    clearDrop();
-    card.dataset.dock = nearestEdge(event, card);
-  });
-  card.addEventListener("dragleave", (event) => {
-    if (
-      !(event.relatedTarget instanceof Node) ||
-      !card.contains(event.relatedTarget)
+      !start.isPrimary ||
+      start.button !== 0 ||
+      (start.target as Element).closest("button")
     )
-      delete card.dataset.dock;
-  });
-  card.addEventListener("drop", (event) => {
-    if (!moving || !workspace.active || moving === id) return;
-    event.preventDefault();
-    workspace.active = dock(
-      workspace.active,
-      moving,
-      id,
-      nearestEdge(event, card),
-    );
-    moving = null;
-    draw();
-    persist("Панель перемещена");
+      return;
+
+    const pointer = start.pointerId;
+    let dragging = false;
+    const targetAt = (event: PointerEvent) => {
+      const target = document
+        .elementFromPoint(event.clientX, event.clientY)
+        ?.closest<HTMLElement>(".panel");
+      return target && target !== card && canvas.contains(target)
+        ? target
+        : null;
+    };
+    const cleanup = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", finish);
+      handle.removeEventListener("pointercancel", cancel);
+      handle.removeEventListener("lostpointercapture", cancel);
+      clearDrop();
+      delete canvas.dataset.dragging;
+      if (handle.hasPointerCapture(pointer))
+        handle.releasePointerCapture(pointer);
+    };
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== pointer) return;
+      if (!dragging) {
+        if (
+          Math.hypot(
+            event.clientX - start.clientX,
+            event.clientY - start.clientY,
+          ) < 5
+        )
+          return;
+        dragging = true;
+        canvas.dataset.dragging = "true";
+      }
+      const target = targetAt(event);
+      clearDrop();
+      if (target) target.dataset.dock = nearestEdge(event, target);
+    };
+    const cancel = (event: PointerEvent) => {
+      if (event.pointerId === pointer) cleanup();
+    };
+    const finish = (event: PointerEvent) => {
+      if (event.pointerId !== pointer) return;
+      const target = dragging ? targetAt(event) : null;
+      const targetId = target?.dataset.panel;
+      cleanup();
+      if (!target || !isPanel(targetId) || !workspace.active) return;
+      workspace.active = dock(
+        workspace.active,
+        id,
+        targetId,
+        nearestEdge(event, target),
+      );
+      draw();
+      persist("Панель перемещена");
+    };
+    handle.setPointerCapture(pointer);
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", finish);
+    handle.addEventListener("pointercancel", cancel);
+    handle.addEventListener("lostpointercapture", cancel);
   });
   card.querySelector("button.close")!.addEventListener("click", () => {
     if (!workspace.active) return;
@@ -328,6 +352,7 @@ function render(node: Layout): HTMLElement {
   return node.kind === "panel" ? renderPanel(node.id) : renderSplit(node);
 }
 function draw(): void {
+  delete canvas.dataset.dragging;
   syncControls();
   const compact = shouldCompact();
   canvas.dataset.compact = String(compact);

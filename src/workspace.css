@@ -288,7 +288,11 @@ main {
   padding: 0 6px;
   border-bottom: 1px solid #2c2c2c;
   cursor: grab;
+  touch-action: none;
   user-select: none;
+}
+#dock[data-dragging] .panel-header {
+  cursor: grabbing;
 }
 .panel-header strong {
   flex: 1;
@@ -383,6 +387,9 @@ th {
 }
 tbody tr:nth-child(even) {
   background: #2e2e2e;
+}
+[data-panel="joints"] tbody tr:hover {
+  background: #403650;
 }
 .ok {
   color: #8ad9a9;
