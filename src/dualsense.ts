@@ -13,9 +13,6 @@ export const dualSenseIndicator = `
     <svg viewBox="0 0 32 23" aria-hidden="true" fill="none" stroke="currentColor"
       stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
       <path d="M10 4h12l2.8 1C28 5.5 29.3 9 30 13l1 4.3c.9 4-2.6 5.5-5.1 2.5L22 16.5H10l-3.9 3.3c-2.5 3-6 1.5-5.1-2.5L2 13c.7-4 2-7.5 5.2-8L10 4Z"/>
-      <path d="M11.5 5.9h9l-.9 4.4h-7.2l-.9-4.4ZM5.7 9.2h4.2M7.8 7.1v4.2"/>
-      <circle cx="12" cy="13.1" r="1.6"/><circle cx="20" cy="13.1" r="1.6"/>
-      <path d="M24.8 7.6h.1m2 1.6h.1m-2.2 1.6h.1m-2.3-1.6h.1"/>
       <path class="dualsense-slash" d="M4 2l24 19"/>
     </svg>
   </span>`;
