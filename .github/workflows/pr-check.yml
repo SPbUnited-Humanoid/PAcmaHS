@@ -2,7 +2,7 @@ name: PR Check
 
 on:
   pull_request:
-  workflow_dispatch:
+    branches: [dev, main]
 
 permissions:
   contents: read
@@ -23,22 +23,3 @@ jobs:
         with:
           persist-credentials: false
       - run: ./scripts/installers/windows.ps1 check
-
-  tested-tree:
-    needs: [check, windows-setup-script]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - id: tree
-        shell: bash
-        run: |
-          tree=$(git rev-parse 'HEAD^{tree}')
-          printf 'tree=%s\n' "$tree" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$tree" > "$RUNNER_TEMP/tested-tree.txt"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: tested-tree-${{ steps.tree.outputs.tree }}
-          path: ${{ runner.temp }}/tested-tree.txt
-          if-no-files-found: error

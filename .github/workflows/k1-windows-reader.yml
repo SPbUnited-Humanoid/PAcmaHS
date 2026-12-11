@@ -3,7 +3,7 @@ name: Verify Windows K1 reader
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main]
+    branches: [dev, main]
     paths:
       - ".github/workflows/k1-windows-reader.yml"
       - "scripts/build-k1-windows-reader.mjs"

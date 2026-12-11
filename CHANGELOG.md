@@ -2,25 +2,22 @@
 
 ## В разработке
 
-## 0.2.1
+### English
 
-**Platform limitations.** On Windows x64, Ubuntu x64 and macOS arm64, connecting to a physical Booster K1, receiving live camera and telemetry data, and sending commands to the robot remain unavailable. DualSense input changes control values in the app.
+**Platform limitations:** In-app updating requires signed release assets. End-to-end upgrades and system notifications have not yet been verified on all three platforms. Ubuntu's system-wide Debian package may require system authorization.
 
-Changes since [v0.2.0](https://github.com/SPbUnited-Humanoid/PAcmaHS/releases/tag/v0.2.0).
+- PAcmaHS checks for stable releases and offers an in-app update. The download card shows the transferred volume and speed.
+- The release workflow can package signed updates for Windows x64, Ubuntu x64, and macOS arm64 once signing is configured.
 
-- On Windows, the Inno Setup wizard installs PAcmaHS for the current user and includes WebView2 for offline installation. It migrates previous NSIS installations while preserving the application profile and saved layouts.
-- On Apple Silicon Macs, the DMG opens a Finder window with an arrow from PAcmaHS to Applications.
-- The Windows and macOS installers include the native K1 telemetry helper for future testing on the robot.
+- Added preview installers: an Inno Setup wizard for Windows and a drag-to-Applications DMG for Apple Silicon. They include the K1 telemetry helper. Windows CI checks layout preservation when migrating from NSIS. Official installers and in-app updates are unchanged.
 
 ### Русский
 
-**Ограничения по платформам.** На Windows x64, Ubuntu x64 и macOS arm64 подключение к физическому Booster K1, живые камера и телеметрия и отправка команд роботу пока недоступны. DualSense меняет значения ввода в приложении.
+**Ограничения по платформам:** Для обновления из приложения нужны подписанные пакеты. Полный переход между версиями и системные уведомления ещё не проверены на всех трёх платформах. Для системного пакета Ubuntu может потребоваться подтверждение прав.
 
-Изменения с [v0.2.0](https://github.com/SPbUnited-Humanoid/PAcmaHS/releases/tag/v0.2.0).
-
-- На Windows мастер Inno Setup устанавливает PAcmaHS для текущего пользователя. Если WebView2 отсутствует, мастер устанавливает его из пакета без сети. При обновлении с NSIS сохраняются профиль приложения и раскладки.
-- На Mac с Apple Silicon образ открывает окно Finder со стрелкой от PAcmaHS к папке «Программы».
-- В пакеты Windows и macOS включён нативный помощник телеметрии K1 для дальнейшей проверки на роботе.
+- PAcmaHS проверяет стабильные релизы и предлагает обновление из приложения. Карточка загрузки показывает объём и скорость.
+- После настройки подписи релизный процесс может собирать подписанные обновления для Windows x64, Ubuntu x64 и macOS arm64.
+- Добавлены тестовые установщики: мастер Inno Setup для Windows и DMG с переносом в «Программы» для Apple Silicon. В оба входит помощник телеметрии K1. CI на Windows проверяет сохранение раскладок при переходе с NSIS. Официальные установщики и обновление из приложения не изменились.
 
 ## 0.2.0
 

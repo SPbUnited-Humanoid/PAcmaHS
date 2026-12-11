@@ -1,98 +1,53 @@
 name: Desktop Release
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version without v (must match the project version)"
-        required: true
-        type: string
-      prerelease:
-        description: "Mark this GitHub Release as a prerelease"
-        required: false
-        default: false
-        type: boolean
-      publish:
-        description: "Sign and publish the installers. Disable for a build-only check."
-        required: true
-        default: true
-        type: boolean
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
   group: desktop-release
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   prepare:
-    name: Validate release candidate
-    if: github.ref == 'refs/heads/main' || !inputs.publish
+    name: Identify merged PR and release version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.candidate.outputs.eligible }}
+      version: ${{ steps.candidate.outputs.version }}
+      prerelease: ${{ steps.candidate.outputs.prerelease }}
+      notes: ${{ steps.candidate.outputs.notes }}
     steps:
-      - name: Check out the exact candidate
+      - name: Check out the exact merged commit and its tags
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Check version and tag
+      - name: Resolve release candidate
+        id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-          PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
-          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Use a version like 0.1.0, without v."
-            exit 1
-          fi
-          node <<'NODE'
-          const fs = require('node:fs');
-          const version = process.env.VERSION;
-          const files = ['package.json', 'package-lock.json', 'src-tauri/tauri.conf.json'];
-          for (const file of files) {
-            if (JSON.parse(fs.readFileSync(file, 'utf8')).version !== version) {
-              console.error(file + ': version must match ' + version);
-              process.exit(1);
-            }
-          }
-          const cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
-          const packageSection = cargo.split(/\n\[/)[0];
-          const rustVersion = packageSection.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-          if (rustVersion !== version) {
-            console.error('src-tauri/Cargo.toml: version must match ' + version);
-            process.exit(1);
-          }
-          NODE
-          node scripts/release-notes.mjs "$VERSION" >/dev/null
-          if [[ "$PUBLISH" != true ]]; then exit 0; fi
-          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .ref")"
-          if [[ -n "$existing" ]]; then
-            echo "::error::Tag v$VERSION already exists. It will not be overwritten."
-            exit 1
-          fi
-
-      - name: Require PR Check for the exact release tree
-        if: inputs.publish
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/installers/require-tested-tree.sh
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/merged-prs.json"
+          node scripts/release-candidate.mjs "$RUNNER_TEMP/merged-prs.json"
 
   desktop:
     needs: prepare
+    if: needs.prepare.outputs.eligible == 'true'
     name: ${{ matrix.platform }} · Check, build, verify
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 52
-    permissions:
-      contents: read
-      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -100,19 +55,22 @@ jobs:
           - platform: Windows x64
             runner: windows-2022
             target: x86_64-pc-windows-msvc
-            bundle: inno
+            bundle: nsis
+            updater: windows-x86_64-nsis
             installer: "*-setup.exe"
-            artifact: PAcmaHS-windows-x64-inno
+            artifact: PAcmaHS-windows-x64-nsis
           - platform: Ubuntu x64
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             bundle: deb
+            updater: linux-x86_64-deb
             installer: "*.deb"
             artifact: PAcmaHS-ubuntu-x64-deb
           - platform: macOS arm64
             runner: macos-15
             target: aarch64-apple-darwin
             bundle: dmg
+            updater: darwin-aarch64-app
             installer: "*.dmg"
             artifact: PAcmaHS-macos-arm64-dmg
     steps:
@@ -159,70 +117,29 @@ jobs:
             *) echo "::error::Unsupported runner: $RUNNER_OS"; exit 1 ;;
           esac
 
+      - name: Apply the release version to package metadata
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/release-candidate.mjs --apply
+
       - name: Build installer
-        if: runner.os == 'Linux'
-        run: >-
-          npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json
-          --target ${{ matrix.target }} --bundles ${{ matrix.bundle }} --no-sign --ci -- --locked
-
-      - name: Stage Windows application and K1 reader
-        if: runner.os == 'Windows'
-        run: ./scripts/installers/windows.ps1 stage
-
-      - name: Authenticate to Azure Artifact Signing
-        if: runner.os == 'Windows' && inputs.publish
-        uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          allow-no-subscriptions: true
-
-      - name: Sign Windows application and K1 reader
-        if: runner.os == 'Windows' && inputs.publish
-        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
-        with:
-          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
-          files-folder: ${{ github.workspace }}/src-tauri/target/${{ matrix.target }}/release/inno-payload
-          files-folder-filter: exe
-
-      - name: Build Windows setup wizard
-        if: runner.os == 'Windows'
-        run: ./scripts/installers/windows.ps1 bundle
-
-      - name: Sign Windows installer
-        if: runner.os == 'Windows' && inputs.publish
-        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
-        with:
-          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
-          files-folder: ${{ github.workspace }}/src-tauri/target/${{ matrix.target }}/release/bundle/inno
-          files-folder-filter: exe
-
-      - name: Import Apple Developer ID certificate
-        if: runner.os == 'macOS' && inputs.publish
-        uses: Apple-Actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
-        with:
-          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
-          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-
-      - name: Build macOS drag-to-Applications installer
-        if: runner.os == 'macOS'
         shell: bash
         env:
-          PUBLISH: ${{ inputs.publish }}
-          APPLE_SIGNING_IDENTITY: ${{ inputs.publish && vars.APPLE_SIGNING_IDENTITY || '' }}
-          APPLE_API_KEY_P8: ${{ inputs.publish && secrets.APPLE_API_KEY_P8 || '' }}
-          APPLE_API_KEY_ID: ${{ inputs.publish && vars.APPLE_API_KEY_ID || '' }}
-          APPLE_API_ISSUER: ${{ inputs.publish && vars.APPLE_API_ISSUER || '' }}
+          PACMAHS_UPDATER_PUBLIC_KEY: ${{ vars.PACMAHS_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TARGET: ${{ matrix.target }}
+          BUNDLE: ${{ matrix.bundle }}
         run: |
-          if [[ "$PUBLISH" == true && "$APPLE_SIGNING_IDENTITY" != 'Developer ID Application: '* ]]; then
-            echo '::error::Configure APPLE_SIGNING_IDENTITY with the Developer ID Application certificate name.'
-            exit 1
+          set -euo pipefail
+          signing=(--no-sign)
+          if [[ -n "$PACMAHS_UPDATER_PUBLIC_KEY" ]]; then
+            test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "::error::Missing updater signing key"; exit 1; }
+            signing=()
           fi
-          bash scripts/installers/macos.sh
+          node scripts/update-release.mjs configure updater-build.json
+          npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json --config updater-build.json \
+            --target "$TARGET" --bundles "$BUNDLE" "${signing[@]}" --ci -- --locked
 
       - name: Install Linux smoke-test dependencies
         if: runner.os == 'Linux'
@@ -242,8 +159,7 @@ jobs:
         shell: pwsh
         env:
           PACKAGE_DIR: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}
-          PUBLISH: ${{ inputs.publish }}
-        run: ./scripts/ci-smoke-package.ps1 $env:PACKAGE_DIR -RequireSignature:($env:PUBLISH -eq 'true')
+        run: ./scripts/ci-smoke-package.ps1 $env:PACKAGE_DIR
 
       - name: Upload verified installer
         id: upload
@@ -251,6 +167,19 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}/${{ matrix.installer }}
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Stage signed updater
+        if: vars.PACMAHS_UPDATER_PUBLIC_KEY != ''
+        run: node scripts/update-release.mjs stage ${{ matrix.updater }} src-tauri/target/${{ matrix.target }}/release/bundle updater-artifacts
+
+      - name: Upload signed updater
+        if: vars.PACMAHS_UPDATER_PUBLIC_KEY != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Updater-${{ matrix.updater }}
+          path: updater-artifacts/${{ matrix.updater }}/*
           if-no-files-found: error
           overwrite: true
 
@@ -263,8 +192,7 @@ jobs:
 
   publish:
     name: Tag and publish verified installers
-    needs: desktop
-    if: github.ref == 'refs/heads/main' && inputs.publish && success()
+    needs: [prepare, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -283,14 +211,29 @@ jobs:
           pattern: PAcmaHS-*
           path: release-artifacts
 
+      - name: Download signed updates
+        if: vars.PACMAHS_UPDATER_PUBLIC_KEY != ''
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: Updater-*
+          path: updater-artifacts
+          merge-multiple: false
+
       - name: Create tag and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
+          PACMAHS_UPDATER_PUBLIC_KEY: ${{ vars.PACMAHS_UPDATER_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag is already published; nothing to change."
+            exit 0
+          fi
           mkdir release-files
           win="PAcmaHS_${VERSION}_x64-setup.exe"
           linux="PAcmaHS_${VERSION}_amd64.deb"
@@ -300,10 +243,16 @@ jobs:
             test -s "$source" || { echo "::error::Missing verified installer $source"; exit 1; }
             cp -- "$source" "release-files/$2"
           }
-          stage release-artifacts/PAcmaHS-windows-x64-inno "$win"
+          stage release-artifacts/PAcmaHS-windows-x64-nsis "$win"
           stage release-artifacts/PAcmaHS-ubuntu-x64-deb "$linux"
           stage release-artifacts/PAcmaHS-macos-arm64-dmg "$mac"
-          node scripts/release-notes.mjs "$VERSION" > release-files/notes.md
+          printf '%s' "$RELEASE_NOTES" | base64 --decode > release-files/notes.md
+          updater_assets=()
+          if [[ "$PRERELEASE" != true && -n "$PACMAHS_UPDATER_PUBLIC_KEY" ]]; then
+            node scripts/update-release.mjs manifest updater-artifacts release-files "$VERSION" release-files/notes.md
+            updater_assets+=('release-files/latest.json')
+            updater_assets+=(release-files/*.app.tar.gz)
+          fi
           (
             cd release-files
             sha256sum -- "$win" "$linux" "$mac" > SHA256SUMS.txt
@@ -313,8 +262,8 @@ jobs:
             --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
           if [[ -z "$ref" ]]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-              -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" --jq .ref
-          elif [[ "$ref" != "$GITHUB_SHA" ]]; then
+              -f "ref=refs/tags/$tag" -f "sha=$RELEASE_SHA" --jq .ref
+          elif [[ "$ref" != "$RELEASE_SHA" ]]; then
             echo "::error::Tag $tag is not at the verified commit."
             exit 1
           fi
@@ -325,6 +274,6 @@ jobs:
             "release-files/$win#Windows x64 (.exe)" \
             "release-files/$linux#Ubuntu x64 (.deb)" \
             "release-files/$mac#macOS Apple Silicon (.dmg)" \
-            'release-files/SHA256SUMS.txt#SHA-256' \
+            'release-files/SHA256SUMS.txt#SHA-256' "${updater_assets[@]}" \
             --verify-tag --title "PAcmaHS $tag" --notes-file release-files/notes.md "${flags[@]}")"
-          printf '[GitHub Release %s](%s) at `%s`\n' "$tag" "$url" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf '[GitHub Release %s](%s) at `%s`\n' "$tag" "$url" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"

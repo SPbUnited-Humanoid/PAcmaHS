@@ -46,17 +46,7 @@ case $(uname -s) in
         mkdir "$scratch/dmg"
         hdiutil attach "${packages[0]}" -readonly -nobrowse -mountpoint "$scratch/dmg" -quiet
         mounted=true
-        [[ -s "$scratch/dmg/.DS_Store" && $(readlink "$scratch/dmg/Applications") == /Applications ]] || {
-            echo 'The DMG is missing its Finder layout or Applications link.' >&2
-            exit 1
-        }
         ditto "$scratch/dmg/PAcmaHS.app" "$scratch/PAcmaHS.app"
-        app="$scratch/PAcmaHS.app"
-        reader="$app/Contents/MacOS/pacmahs-k1-sdk-reader"
-        codesign --verify --deep --strict "$app"
-        [[ $(lipo -archs "$reader") == arm64 && $("$reader" --protocol-version) == 1 ]]
-        [[ -s "$app/Contents/Resources/licenses/cyclonedds-LICENSE" ]]
-        [[ -s "$app/Contents/Resources/licenses/cyclonedds-NOTICE.md" ]]
         launch "$scratch/PAcmaHS.app/Contents/MacOS/pacmahs" "$scratch/app.log"
         ;;
     *) echo "Use ci-smoke-package.ps1 on Windows" >&2; exit 1 ;;
