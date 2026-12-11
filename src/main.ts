@@ -1,4 +1,5 @@
 import "./workspace.css";
+import { bindMotors } from "./motors/panel";
 import { exportLayout } from "./layout-export";
 import { bindJoystick, finishJoystickGestures } from "./joystick";
 import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
@@ -273,6 +274,8 @@ function renderPanel(id: Panel): HTMLElement {
     '">×</button></header><div class="panel-content">' +
     panelContent(id, demo, statusTab, snapshot) +
     "</div>";
+  if (id === "motors")
+    bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot);
   bindJoystick(card);
   const handle = card.querySelector("header")!;
   handle.title = "Перетащить панель к краю другой панели";

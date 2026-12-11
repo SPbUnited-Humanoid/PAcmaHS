@@ -1,4 +1,5 @@
 export const panels = {
+  motors: { title: "K1 · Моторы", min: [338, 328] },
   joints: { title: "Robot Status", min: [306, 226] },
   camera: { title: "Camera", min: [390, 236] },
   motion: { title: "Motion Control", min: [228, 176] },
@@ -60,6 +61,7 @@ export const presets = [
       split("column", 0.55, panel("motion"), panel("head")),
     ),
   },
+  { label: "Карта моторов K1", tree: panel("motors") },
   {
     label: "Диагностика",
     tree: split(
