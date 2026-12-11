@@ -255,6 +255,10 @@ test("docking next to Camera keeps readable temperatures and restores the panel 
         "right",
     );
     await page.mouse.up();
+    // Geometry assertions should observe the settled dock, not a FLIP frame.
+    await page.waitForFunction(
+      () => !document.querySelector("#dock [data-dock-animating]"),
+    );
     const sameRow = async () => {
       const a = await inspector.boundingBox(),
         b = await camera.boundingBox();

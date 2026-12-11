@@ -269,25 +269,33 @@ main {
   border-radius: 4px;
   overflow: hidden;
 }
-.panel[data-dock]::after {
-  position: absolute;
-  content: "";
-  z-index: 2;
-  background: #9c83f43b;
+.panel-dock-slot {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   border: 2px solid var(--accent);
+  border-radius: 5px;
+  background: repeating-linear-gradient(130deg, #342c4d 0 1px, #2b2540 1px 9px);
+  color: #eee5ff;
+  text-align: center;
   pointer-events: none;
 }
-.panel[data-dock="left"]::after {
-  inset: 0 68% 0 0;
+.panel-dock-slot span {
+  border: 1px solid #7361a6;
+  border-radius: 4px;
+  padding: 2px 6px;
+  background: #4a3b69;
+  font:
+    600 12px ui-monospace,
+    monospace;
 }
-.panel[data-dock="right"]::after {
-  inset: 0 0 0 68%;
-}
-.panel[data-dock="top"]::after {
-  inset: 0 0 68%;
-}
-.panel[data-dock="bottom"]::after {
-  inset: 68% 0 0;
+#dock[data-dragging] .split,
+#dock .split:has([data-dock-animating]) {
+  overflow: visible;
 }
 .panel-header {
   display: flex;
@@ -617,16 +625,19 @@ body.docking-panel * {
   user-select: none !important;
 }
 
-.panel-drag-preview {
+.panel-drag-preview,
+.panel-dock-landing {
   position: fixed;
   inset: 0 auto auto 0;
   z-index: 20;
+  transform-origin: 0 0;
   pointer-events: none;
-  opacity: 0.78;
+  opacity: 0.9;
   border-color: var(--accent);
   box-shadow: 0 8px 26px #0009;
 }
 
-.panel-drag-preview * {
+.panel-drag-preview *,
+.panel-dock-landing * {
   pointer-events: none !important;
 }

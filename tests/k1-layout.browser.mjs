@@ -200,8 +200,26 @@ test("dragging a panel by its header previews and persists the new placement", a
       { timeout: 2000 },
     );
     assert.equal(await page.locator(".panel-drag-preview").count(), 1);
+    const slot = page.locator('[data-dock-slot="battery"]');
+    await slot.waitFor({ timeout: 2000 });
+    const planned = await slot.boundingBox();
+    assert(planned && planned.width > 0 && planned.height > 0);
+    await page.waitForFunction(
+      () =>
+        !document.querySelector('[data-panel="camera"]').getAnimations().length,
+    );
+    const hovered = await camera.boundingBox();
+    assert(hovered && hovered.width < target.width);
+    assert.equal(
+      await page.evaluate(() =>
+        localStorage.getItem("pacmahs.workspace.layouts"),
+      ),
+      null,
+    );
     await page.mouse.up();
+    assert.deepEqual(await battery.boundingBox(), planned);
     assert.equal(await page.locator(".panel-drag-preview").count(), 0);
+    // Saving is synchronous: a reload during the landing animation keeps the move.
     await page.reload();
     const moved = await battery.boundingBox();
     const next = await camera.boundingBox();
@@ -323,6 +341,9 @@ test("releasing a dragged panel outside the dock leaves the layout unchanged", a
     await page.mouse.up();
     assert.equal(await ghost.count(), 0);
     assert.equal(await dock.getAttribute("data-dragging"), null);
+    await page.waitForFunction(
+      () => !document.querySelector("#dock [data-dock-animating]"),
+    );
     assert.deepEqual(await geometry(page), initial);
   } finally {
     await page.close();
@@ -356,6 +377,9 @@ test("Escape cancels a docking preview without committing on subsequent release"
       null,
     );
     await page.mouse.up();
+    await page.waitForFunction(
+      () => !document.querySelector("#dock [data-dock-animating]"),
+    );
     assert.deepEqual(await geometry(page), before);
     assert.equal(
       await page.evaluate(() =>
@@ -451,6 +475,100 @@ test("the native minimum supports the full toolbar and a scrollable default dash
     assert.deepEqual(
       geometry.buttons.filter((b) => !b.fits),
       [],
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test("compact preview keeps full width and commits its projected order without motion", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: sizes[3],
+    reducedMotion: "reduce",
+  });
+  try {
+    await page.goto(fixture.url);
+    const camera = page.locator('#dock [data-panel="camera"]');
+    const card = page.locator('#dock [data-panel="motion"]');
+    const header = card.locator(".panel-header");
+    await header.scrollIntoViewIfNeeded();
+    const [target, start, before] = await Promise.all([
+      camera.boundingBox(),
+      header.boundingBox(),
+      card.boundingBox(),
+    ]);
+    assert(target && start && before);
+    await page.mouse.move(start.x + start.width / 2, start.y + 12);
+    await page.mouse.down();
+    const view = await page.locator("#canvas").boundingBox();
+    assert(view);
+    // Scroll as part of the gesture, then hit the top half of Camera.
+    await page.locator("#canvas").evaluate((el) => {
+      el.scrollTop = 90;
+    });
+    const cam = await camera.boundingBox();
+    assert(cam && cam.y + cam.height * 0.25 > view.y);
+    await page.mouse.move(cam.x + cam.width * 0.5, cam.y + cam.height * 0.25);
+    const slot = page.locator('[data-dock-slot="motion"]');
+    await slot.waitFor();
+    const planned = await slot.boundingBox();
+    assert(planned);
+    assert.equal(planned.width, before.width);
+    assert.equal(await page.locator("[data-dock-animating]").count(), 0);
+    await page.mouse.up();
+    assert.deepEqual(await card.boundingBox(), planned);
+    assert.equal(await page.locator(".panel-dock-landing").count(), 0);
+    assert.deepEqual(
+      await page
+        .locator("#dock [data-panel]")
+        .evaluateAll((panes) => panes.map((p) => p.dataset.panel)),
+      ["joints", "motion", "camera", "head", "battery", "temperatures"],
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test("docking preserves a moved table and split resizing uses the new pane", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: sizes[0],
+    reducedMotion: "reduce",
+  });
+  try {
+    await page.goto(fixture.url);
+    const joints = page.locator('#dock [data-panel="joints"]');
+    const scroll = joints.locator(".table-scroll");
+    const startScroll = await scroll.evaluate((el) => {
+      el.scrollTop = 80;
+      return el.scrollTop;
+    });
+    assert(startScroll > 0);
+    const origin = await joints.locator(".panel-header").boundingBox();
+    const camera = await page.locator('[data-panel="camera"]').boundingBox();
+    assert(origin && camera);
+    await page.mouse.move(origin.x + origin.width / 2, origin.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(camera.x + 5, camera.y + camera.height / 2);
+    const slot = page.locator('[data-dock-slot="joints"]');
+    await slot.waitFor();
+    await page.mouse.up();
+    assert.equal(await scroll.evaluate((el) => el.scrollTop), startScroll);
+
+    const pane = await joints.boundingBox();
+    const gutter = await page
+      .locator('[data-panel="joints"] + .gutter')
+      .boundingBox();
+    assert(pane && gutter);
+    await page.mouse.move(gutter.x + gutter.width / 2, gutter.y + 60);
+    await page.mouse.down();
+    await page.mouse.move(gutter.x + gutter.width / 2 + 35, gutter.y + 60, {
+      steps: 4,
+    });
+    await page.mouse.up();
+    const resized = await joints.boundingBox();
+    assert(
+      resized && Math.abs(resized.width - pane.width - 35) <= 1,
+      "the divider starts from the actual committed pane width",
     );
   } finally {
     await page.close();
