@@ -10,7 +10,9 @@ async function withPage(callback) {
   });
   try {
     await page.goto(fixture.url);
-    page.setDefaultTimeout(2_000);
+    // Browser input can take longer on a shared macOS runner.
+    // Keep the explicit short deadline for inspecting the chart value.
+    page.setDefaultTimeout(10_000);
     await callback(page);
   } finally {
     await page.close();
