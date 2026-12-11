@@ -246,6 +246,7 @@ function syncControls(): void {
 }
 
 function switchPage(page: string): void {
+  cancelDockDrag?.();
   for (const id of ["dashboard", "connection"])
     element(id).hidden = id !== page;
   for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -303,6 +304,48 @@ function clearDrop(): void {
     delete card.dataset.dock;
 }
 
+function createPanelDragPreview(
+  card: HTMLElement,
+  bounds: DOMRect,
+): HTMLElement {
+  const preview = card.cloneNode(true) as HTMLElement;
+  preview.classList.add("panel-drag-preview");
+  delete preview.dataset.panel;
+  preview.inert = true;
+  preview.setAttribute("aria-hidden", "true");
+  preview.style.width = bounds.width + "px";
+  preview.style.height = bounds.height + "px";
+
+  // Keep the copied SVG paint references local to the preview.
+  const ids = new Map<string, string>();
+  for (const element of preview.querySelectorAll("[id]")) {
+    ids.set(element.id, "dock-preview-" + element.id);
+    element.id = "dock-preview-" + element.id;
+  }
+  if (ids.size) {
+    for (const svg of preview.querySelectorAll("svg *")) {
+      for (const { name, value } of [...svg.attributes]) {
+        const updated = value.replace(/url\(#([^)]+)\)/g, (original, id) =>
+          ids.has(id) ? "url(#" + ids.get(id) + ")" : original,
+        );
+        if (value !== updated) svg.setAttribute(name, updated);
+      }
+    }
+  }
+
+  // No chart observers or input handlers are needed on the static preview.
+  for (const plot of preview.querySelectorAll("k1-chart-plot")) {
+    plot.removeAttribute("data-chart");
+  }
+  document.body.append(preview);
+  const copies = preview.querySelectorAll("*");
+  card.querySelectorAll("*").forEach((original, i) => {
+    if (original.scrollLeft || original.scrollTop)
+      copies[i].scrollTo(original.scrollLeft, original.scrollTop);
+  });
+  return preview;
+}
+
 const panelElements = new Map<Panel, HTMLElement>();
 let cancelDockDrag: (() => void) | undefined;
 
@@ -334,9 +377,11 @@ function renderPanel(id: Panel): HTMLElement {
     )
       return;
 
+    start.preventDefault();
     cancelDockDrag?.();
     const pointer = start.pointerId;
-    let dragging = false;
+    const bounds = card.getBoundingClientRect();
+    let preview: HTMLElement | undefined;
     const targetAt = (event: PointerEvent) => {
       const target = document
         .elementFromPoint(event.clientX, event.clientY)
@@ -360,13 +405,15 @@ function renderPanel(id: Panel): HTMLElement {
       handle.removeEventListener("pointercancel", cancel);
       handle.removeEventListener("lostpointercapture", cancel);
       clearDrop();
+      preview?.remove();
+      document.body.classList.remove("docking-panel");
       delete canvas.dataset.dragging;
       if (handle.hasPointerCapture(pointer))
         handle.releasePointerCapture(pointer);
     };
     const move = (event: PointerEvent) => {
       if (event.pointerId !== pointer) return;
-      if (!dragging) {
+      if (!preview) {
         if (
           Math.hypot(
             event.clientX - start.clientX,
@@ -374,9 +421,13 @@ function renderPanel(id: Panel): HTMLElement {
           ) < 5
         )
           return;
-        dragging = true;
+        document.body.classList.add("docking-panel");
         canvas.dataset.dragging = "true";
+        preview = createPanelDragPreview(card, bounds);
       }
+      const x = bounds.left + event.clientX - start.clientX;
+      const y = bounds.top + event.clientY - start.clientY;
+      preview.style.transform = "translate3d(" + x + "px, " + y + "px, 0)";
       const target = targetAt(event);
       clearDrop();
       if (target) target.dataset.dock = nearestEdge(event, target);
@@ -386,7 +437,7 @@ function renderPanel(id: Panel): HTMLElement {
     };
     const finish = (event: PointerEvent) => {
       if (event.pointerId !== pointer) return;
-      const target = dragging ? targetAt(event) : null;
+      const target = preview ? targetAt(event) : null;
       const targetId = target?.dataset.panel;
       cleanup();
       if (!target || !isPanel(targetId) || !workspace.active) return;

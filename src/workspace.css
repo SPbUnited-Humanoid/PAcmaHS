@@ -563,3 +563,24 @@ dialog form div {
     padding: 4px;
   }
 }
+
+body.docking-panel,
+body.docking-panel * {
+  cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+.panel-drag-preview {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 20;
+  pointer-events: none;
+  opacity: 0.78;
+  border-color: var(--accent);
+  box-shadow: 0 8px 26px #0009;
+}
+
+.panel-drag-preview * {
+  pointer-events: none !important;
+}
