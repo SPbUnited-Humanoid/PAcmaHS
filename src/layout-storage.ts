@@ -58,16 +58,40 @@ export function parseWorkspace(json: string): Workspace {
 export const serialize = (workspace: Workspace): string =>
   JSON.stringify({ version: 1, ...workspace }, null, 2);
 
-export function loadWorkspace(storage = localStorage): Workspace | undefined {
-  const stored = storage.getItem(key);
-  return stored === null ? undefined : parseWorkspace(stored);
-}
-
-export function saveWorkspace(
-  workspace: Workspace,
-  storage = localStorage,
-): void {
-  storage.setItem(key, serialize(workspace));
+/**
+ * A writer remembers the exact bytes it loaded. Do not silently overwrite
+ * another window's changes. Web Locks serialize the compare/write where the
+ * WebView supports them; older engines still reject an already stale basis.
+ */
+export function createWorkspacePersistence(getStorage = () => localStorage) {
+  let basis: string | null = null;
+  let initialized = false;
+  function load(): Workspace | undefined {
+    const current = getStorage().getItem(key);
+    if (!initialized) {
+      // Retain the basis even for unreadable data, to support safe recovery.
+      basis = current;
+      initialized = true;
+    }
+    const value = current === null ? undefined : parseWorkspace(current);
+    basis = current;
+    return value;
+  }
+  async function save(workspace: Workspace, archive = false): Promise<boolean> {
+    const bytes = serialize(workspace);
+    const write = () => {
+      const storage = getStorage();
+      if (!initialized || storage.getItem(key) !== basis) return false;
+      if (archive && basis !== null) archiveWorkspace(basis, storage);
+      storage.setItem(key, bytes);
+      basis = bytes;
+      return true;
+    };
+    return globalThis.navigator?.locks
+      ? navigator.locks.request(key, write)
+      : write();
+  }
+  return { load, save };
 }
 
 export function recoveryCopies(storage = localStorage): string[] {
@@ -77,20 +101,12 @@ export function recoveryCopies(storage = localStorage): string[] {
     .reverse();
 }
 
-/** Only an explicit reset/import can replace unreadable data, after archiving its exact bytes. */
-export function replaceUnreadable(
-  workspace: Workspace,
-  storage = localStorage,
-): void {
-  const raw = storage.getItem(key);
-  if (raw !== null) {
-    const prefix = archivePrefix + new Date().toISOString();
-    let dest = prefix;
-    for (let i = 1; storage.getItem(dest) !== null; i++)
-      dest = prefix + "." + i;
-    storage.setItem(dest, raw); // Quota/permission errors leave the primary value untouched.
-  }
-  saveWorkspace(workspace, storage);
+/** Archive the exact basis before an explicit reset/import. */
+function archiveWorkspace(raw: string, storage: Storage): void {
+  const prefix = archivePrefix + new Date().toISOString();
+  let dest = prefix;
+  for (let i = 1; storage.getItem(dest) !== null; i++) dest = prefix + "." + i;
+  storage.setItem(dest, raw); // Quota/permission errors leave the primary value untouched.
 }
 export function rawCopy(id: string, storage = localStorage): string | null {
   return id === "current"

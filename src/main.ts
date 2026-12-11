@@ -37,13 +37,11 @@ import {
   type Split,
 } from "./layout";
 import {
-  loadWorkspace,
+  createWorkspacePersistence,
   recoveryCopies,
   recoveryLabel,
   rawCopy,
-  replaceUnreadable,
   parseWorkspace,
-  saveWorkspace,
   serialize,
   type Workspace,
 } from "./layout-storage";
@@ -58,6 +56,7 @@ document.body.innerHTML = `
         <header class="toolbar">
           <label data-web-layout-menu>Раскладка <select id="layouts" aria-label="Выбрать раскладку"></select></label>
           <button id="repair-storage" hidden>Восстановить сохранение…</button>
+          <button id="reload-workspace" hidden>Открыть сохранённое…</button>
           <button data-web-layout-menu id="save">Сохранить как…</button>
           <button data-web-layout-menu id="update" hidden>Обновить</button>
           <button data-web-layout-menu id="delete" hidden>Удалить раскладку</button>
@@ -86,10 +85,12 @@ const viewport = element("canvas");
 const picker = element<HTMLSelectElement>("layouts");
 const adder = element<HTMLSelectElement>("add");
 const demoButton = element<HTMLButtonElement>("demo");
-let workspace: Workspace = {
+const freshWorkspace = (): Workspace => ({
   active: structuredClone(presets[0].tree),
   saved: [],
-};
+});
+const workspacePersistence = createWorkspacePersistence();
+let workspace = freshWorkspace();
 let selection = "";
 let demo = false;
 let snapshot: K1Snapshot | null = null;
@@ -112,8 +113,17 @@ const notice = (message: string) => {
   element("notice").textContent = message;
 };
 let storageBlocked = false;
+let storageConflict = false;
+const showStorageConflict = () => {
+  storageConflict = true;
+  syncRecovery();
+  notice(
+    "Другое окно изменило раскладки. Эти правки не записаны. Их можно экспортировать перед загрузкой сохранённого.",
+  );
+};
 function syncRecovery(): void {
-  element("repair-storage").hidden = !storageBlocked;
+  element("repair-storage").hidden = !storageBlocked || storageConflict;
+  element("reload-workspace").hidden = !storageConflict;
   const copies = element<HTMLSelectElement>("raw-copies");
   const ids = storageBlocked ? ["current"] : [];
   try {
@@ -126,7 +136,7 @@ function syncRecovery(): void {
   element("backup").toggleAttribute("data-has-recovery", ids.length > 0);
 }
 try {
-  workspace = loadWorkspace() ?? workspace;
+  workspace = workspacePersistence.load() ?? workspace;
   restoreSelection();
 } catch {
   storageBlocked = true;
@@ -144,7 +154,10 @@ element("repair-storage").addEventListener("click", async () => {
   )
     return;
   try {
-    replaceUnreadable(workspace);
+    if (!(await workspacePersistence.save(workspace, true))) {
+      showStorageConflict();
+      return;
+    }
     storageBlocked = false;
     syncRecovery();
     notice(
@@ -166,7 +179,33 @@ element("export-raw").addEventListener("click", () => {
   }
 });
 
-function persist(message?: string): void {
+element("reload-workspace").addEventListener("click", async () => {
+  if (
+    !storageConflict ||
+    !(await confirmChange(
+      "Открыть последнюю сохранённую раскладку? Несохранённые изменения этого окна будут потеряны.",
+    ))
+  )
+    return;
+  try {
+    workspace = workspacePersistence.load() ?? freshWorkspace();
+    storageConflict = storageBlocked = false;
+    restoreSelection();
+    syncRecovery();
+    draw();
+    notice("Открыта последняя сохранённая раскладка.");
+  } catch {
+    notice(
+      "Сохранённое не читается. Рабочая раскладка этого окна сохранена в памяти.",
+    );
+  }
+});
+
+async function persist(message?: string): Promise<void> {
+  if (storageConflict) {
+    showStorageConflict();
+    return;
+  }
   if (storageBlocked) {
     notice(
       "Изменения только в этом окне: исходные данные защищены. Выбери «Восстановить сохранение…».",
@@ -174,7 +213,10 @@ function persist(message?: string): void {
     return;
   }
   try {
-    saveWorkspace(workspace);
+    if (!(await workspacePersistence.save(workspace))) {
+      showStorageConflict();
+      return;
+    }
     if (message) notice(message);
   } catch {
     notice("Не удалось сохранить раскладку. Экспортируй резервную копию.");
@@ -946,15 +988,16 @@ input.addEventListener("change", async () => {
       ))
     )
       return;
-    if (storageBlocked) {
-      replaceUnreadable(imported);
-      storageBlocked = false;
-      syncRecovery();
+    if (!(await workspacePersistence.save(imported, storageBlocked))) {
+      showStorageConflict();
+      return;
     }
+    storageBlocked = storageConflict = false;
+    syncRecovery();
     workspace = imported;
     restoreSelection();
     draw();
-    persist("Раскладки импортированы");
+    notice("Раскладки импортированы");
   } catch {
     notice("Не удалось прочитать файл раскладок.");
   }
