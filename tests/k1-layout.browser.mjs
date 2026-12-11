@@ -92,6 +92,10 @@ for (const size of sizes) {
             process.env.PACMAHS_LAYOUT_SHOTS + "/layout-" + size.width + ".png",
         });
       assertGeometry(await geometry(page), size);
+      const shell = await page.locator(".shell").boundingBox();
+      const footer = await page.locator("footer").boundingBox();
+      assert.equal(shell.y, 0, "workspace starts at the top of the webview");
+      assert.equal(footer.y + footer.height, size.height);
     } finally {
       await page.close();
     }

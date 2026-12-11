@@ -1,4 +1,9 @@
 import "./joystick.css";
+import {
+  dualSenseInput,
+  dualSenseMoving,
+  onDualSenseInput,
+} from "./dualsense-input";
 
 type Controller = "motion" | "head";
 type Channel = "xy" | "rotation";
@@ -7,6 +12,13 @@ type State = { mode: "spring" | "fixed" } & Record<Channel, Position>;
 const zero = (): Position => ({ x: 0, y: 0 });
 const initial = (): State => ({ mode: "spring", xy: zero(), rotation: zero() });
 const controllers = { motion: initial(), head: initial() };
+
+const repaint = new WeakMap<HTMLElement, () => void>();
+onDualSenseInput(() => {
+  document
+    .querySelectorAll<HTMLElement>("[data-controller]")
+    .forEach((root) => repaint.get(root)?.());
+});
 
 export function joystickMarkup(
   kind: Controller,
@@ -63,28 +75,78 @@ export function bindJoystick(panel: HTMLElement): void {
   const pads = [...root.querySelectorAll<HTMLElement>("[data-joystick-pad]")];
   mode.value = state.mode;
 
+  let mirroring = false;
+  const useManual = () => {
+    if (!dualSenseMoving(dualSenseInput())) mirroring = false;
+  };
   const paint = () => {
+    const sample = dualSenseInput();
+    if (!sample) mirroring = false;
+    else if (dualSenseMoving(sample)) mirroring = true;
+    const hardware = mirroring ? sample : null;
+    const xy = hardware
+      ? kind === "motion"
+        ? { x: hardware.walkX, y: hardware.walkY }
+        : { x: hardware.headX, y: hardware.headY }
+      : state.xy;
+    const rotation = hardware ? { x: hardware.turn, y: 0 } : state.rotation;
     for (const pad of pads) {
-      const { x, y } = state[pad.dataset.joystickPad as Channel];
-      pad.style.setProperty("--joystick-x", String(x));
-      pad.style.setProperty("--joystick-y", String(y));
+      const point = pad.dataset.joystickPad === "rotation" ? rotation : xy;
+      pad.toggleAttribute(
+        "data-gamepad-active",
+        !!hardware && !!(point.x || point.y),
+      );
+      pad.style.setProperty("--joystick-x", String(point.x));
+      pad.style.setProperty("--joystick-y", String(point.y));
     }
     const values =
       kind === "motion"
-        ? { X: state.xy.x, Y: state.xy.y, THETA: state.rotation.x }
-        : { PITCH: state.xy.y, YAW: state.xy.x };
+        ? { X: xy.x, Y: xy.y, THETA: rotation.x }
+        : { PITCH: xy.y, YAW: xy.x };
     for (const [axis, number] of Object.entries(values))
       root.querySelector<HTMLElement>(`[data-axis="${axis}"]`)!.textContent = (
         Math.abs(number) < 0.005 ? 0 : number
       ).toFixed(2);
   };
 
+  const returnAnimations = new WeakMap<HTMLElement, Animation>();
+  const stopReturn = (pad: HTMLElement) => {
+    returnAnimations.get(pad)?.cancel();
+    returnAnimations.delete(pad);
+  };
   const center = (pad: HTMLElement) => {
-    pad.dataset.centering = "true";
-    state[pad.dataset.joystickPad as Channel] = zero();
+    const channel = pad.dataset.joystickPad as Channel;
+    const wasMoved = state[channel].x !== 0 || state[channel].y !== 0;
+    const knob = pad.querySelector("i")!;
+    // Get the start from the current layout. A CSS transition may not start
+    // when the drag and release are coalesced into a single WebView frame.
+    const position = () => {
+      const { left, top } = getComputedStyle(knob);
+      return { left, top };
+    };
+    const from =
+      wasMoved &&
+      !mirroring &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches &&
+      knob.getClientRects().length
+        ? position()
+        : null;
+    if (wasMoved) stopReturn(pad);
+    state[channel] = zero();
     paint();
+    if (!from) return;
+    const target = position();
+    if (target.left === from.left && target.top === from.top) return;
+    returnAnimations.set(
+      pad,
+      knob.animate([from, target], {
+        duration: 160,
+        easing: "ease-out",
+      }),
+    );
   };
   mode.addEventListener("change", () => {
+    useManual();
     state.mode = mode.value === "fixed" ? "fixed" : "spring";
     if (state.mode === "spring") pads.forEach(center);
   });
@@ -94,6 +156,7 @@ export function bindJoystick(panel: HTMLElement): void {
     let activePointer: number | null = null;
     const heldKeys = new Set<string>();
     const updatePointer = (event: PointerEvent) => {
+      useManual();
       const box = pad.getBoundingClientRect();
       // Leave space for the handle at the edges; coordinates are always
       // normalized and are deliberately never sent to the robot.
@@ -108,7 +171,7 @@ export function bindJoystick(panel: HTMLElement): void {
     pad.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || activePointer !== null) return;
       activePointer = event.pointerId;
-      delete pad.dataset.centering;
+      stopReturn(pad);
       pad.focus({ preventScroll: true });
       pad.setPointerCapture(event.pointerId);
       updatePointer(event);
@@ -123,7 +186,8 @@ export function bindJoystick(panel: HTMLElement): void {
       if (state.mode === "spring") center(pad);
     };
     pad.addEventListener("pointerup", (event) => {
-      if (event.pointerId === activePointer) updatePointer(event);
+      if (event.pointerId === activePointer && state.mode === "fixed")
+        updatePointer(event);
       finish(event);
     });
     interruptInput.set(pad, () => {
@@ -146,6 +210,7 @@ export function bindJoystick(panel: HTMLElement): void {
         : {}),
     };
     pad.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" || moves[event.key]) useManual();
       if (event.key === "Escape") {
         heldKeys.clear();
         const pointer = activePointer;
@@ -156,7 +221,7 @@ export function bindJoystick(panel: HTMLElement): void {
       } else {
         const move = moves[event.key];
         if (!move) return;
-        delete pad.dataset.centering;
+        stopReturn(pad);
         heldKeys.add(event.key);
         const point = state[channel];
         state[channel] = {
@@ -180,5 +245,6 @@ export function bindJoystick(panel: HTMLElement): void {
       if (state.mode === "spring" && activePointer === null) center(pad);
     });
   }
+  repaint.set(root, paint);
   paint();
 }

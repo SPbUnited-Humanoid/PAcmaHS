@@ -146,3 +146,94 @@ test("reparenting a captured spring pad centers it and preserves later input", a
     await page.close();
   }
 });
+
+test("every spring release animates from the rendered handle, including quick repeat drags", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 1100, height: 690 },
+    reducedMotion: "no-preference",
+  });
+  try {
+    await page.goto(fixture.url);
+    for (const [kind, channel] of [
+      ["motion", "xy"],
+      ["motion", "rotation"],
+      ["head", "xy"],
+    ]) {
+      const pad = page.locator(
+        `[data-controller="${kind}"] [data-joystick-pad="${channel}"]`,
+      );
+      await pad.scrollIntoViewIfNeeded();
+      const bounds = await pad.boundingBox();
+      for (const direction of [1, -1, 1, -1]) {
+        await page.mouse.move(
+          bounds.x + bounds.width * (0.5 + 0.3 * direction),
+          bounds.y + bounds.height * 0.5,
+        );
+        // No intermediate layout read or wait between down and up.
+        await page.mouse.down();
+        await page.mouse.up();
+        const values = await pad.locator("i").evaluate((knob) => {
+          const animation = knob.getAnimations()[0];
+          if (!animation) return null;
+          animation.pause();
+          const positions = [0, 60, 160].map((time) => {
+            animation.currentTime = time;
+            return (
+              knob.getBoundingClientRect().x +
+              knob.getBoundingClientRect().width / 2
+            );
+          });
+          // Start the next interaction while the previous effect is still active.
+          animation.currentTime = 60;
+          return positions;
+        });
+        assert.ok(values, `${kind}/${channel}: every release should animate`);
+        const [start, middle, end] = values;
+        assert.ok((start - end) * direction > 10);
+        assert.ok((start - middle) * direction > 1);
+        assert.ok((middle - end) * direction > 1);
+        assert.ok(Math.abs(end - (bounds.x + bounds.width / 2)) <= 1);
+      }
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test("negative THETA keeps its minus sign inside the readout without moving the pad", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 480, height: 520 },
+  });
+  try {
+    await page.goto(fixture.url);
+    const root = page.locator('[data-controller="motion"]');
+    const pad = root.locator('[data-joystick-pad="rotation"]');
+    await pad.scrollIntoViewIfNeeded();
+    await root.locator("select").selectOption("fixed");
+    const before = await pad.boundingBox();
+    await page.mouse.click(before.x + 3, before.y + before.height / 2);
+    assert.equal(await axis(root, "THETA"), "-1.00");
+    assert.ok(Math.abs((await pad.boundingBox()).width - before.width) < 0.25);
+    assert.ok(
+      await root.locator('[data-axis="THETA"]').evaluate((value) => {
+        const label = value.previousElementSibling;
+        const textBox = (node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect();
+        };
+        const a = textBox(label),
+          b = textBox(value),
+          row = value.parentElement.getBoundingClientRect();
+        return (
+          a.right + 1 <= b.left &&
+          b.right <= row.right - 2 &&
+          b.left >= row.left
+        );
+      }),
+      "THETA and the signed value must not overlap or spill outside the row",
+    );
+  } finally {
+    await page.close();
+  }
+});

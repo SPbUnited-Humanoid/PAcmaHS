@@ -165,7 +165,7 @@ doctor() {
             ;;
         linux)
             for package in build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-                libssl-dev librsvg2-dev libxdo-dev libdbus-1-dev; do
+                libssl-dev librsvg2-dev libxdo-dev libdbus-1-dev libudev-dev; do
                 probe "Пакет $package отсутствует. См. команды apt в docs/development.md." has_ubuntu_package "$package"
             done
             probe 'Компилятор C недоступен. Проверьте build-essential и PATH.' command -v cc

@@ -8,8 +8,13 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    name: Code · ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2022, macos-15]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -19,10 +24,11 @@ jobs:
           node-version: "24"
           cache: npm
       - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev libssl-dev librsvg2-dev libxdo-dev libdbus-1-dev
+            libayatana-appindicator3-dev libssl-dev librsvg2-dev libxdo-dev libdbus-1-dev libudev-dev
       - name: Set up Rust
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt
@@ -31,7 +37,7 @@ jobs:
       - run: npm run format:check
       - run: npm run check
       - name: Run layout unit tests
-        run: node --test tests/*.test.mjs
+        run: node --test "tests/*.test.mjs"
       - name: Run Rust tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
