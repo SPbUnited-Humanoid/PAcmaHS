@@ -652,13 +652,16 @@ function renderPanel(id: Panel): HTMLElement {
       const targetId = target?.dataset.panel;
       cleanup();
       if (!target || !isPanel(targetId) || !workspace.active) return;
-      delete workspace.compact;
-      workspace.active = dock(
+      const next = dock(
         workspace.active,
         id,
         targetId,
         nearestEdge(event, target),
+        canvas.dataset.compact === "true",
       );
+      if (next === workspace.active) return;
+      delete workspace.compact;
+      workspace.active = next;
       draw();
       persist("Панель перемещена");
     };

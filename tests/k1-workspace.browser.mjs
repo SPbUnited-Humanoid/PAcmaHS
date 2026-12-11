@@ -182,6 +182,51 @@ test("compact pane heights survive saving, reload and preset switching without c
     { width: 800, height: 600 },
   ));
 
+test("an unchanged drop in the compact stack preserves pane heights and the wide tree", async () =>
+  withPage(
+    async (page) => {
+      const status = page.locator('#dock [data-panel="joints"]');
+      const camera = page.locator('#dock [data-panel="camera"]');
+      const readSaved = () =>
+        page.evaluate((k) => JSON.parse(localStorage.getItem(k)), key);
+      await page.locator("#dock > .split > .gutter").press("ArrowDown");
+      const saved = await readSaved();
+      assert.ok(saved.compact.length);
+      const dragCamera = async (edge) => {
+        const handle = await camera.locator(".panel-header").boundingBox();
+        const target = await status.boundingBox();
+        await page.mouse.move(handle.x + handle.width / 2, handle.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(
+          target.x + target.width / 2,
+          target.y + target.height * (edge === "bottom" ? 0.75 : 0.25),
+          { steps: 5 },
+        );
+        assert.equal(await status.getAttribute("data-dock"), edge);
+        await page.mouse.up();
+        assert.equal(await page.locator(".panel-drag-preview").count(), 0);
+      };
+
+      // Camera is already immediately below Robot Status.
+      await dragCamera("bottom");
+      assert.deepEqual(await readSaved(), saved);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.locator('#dock[data-compact="false"]').waitFor();
+      assert.ok(
+        (await status.boundingBox()).x < (await camera.boundingBox()).x,
+      );
+      await page.setViewportSize({ width: 800, height: 600 });
+      await page.locator('#dock[data-compact="true"]').waitFor();
+
+      await dragCamera("top");
+      await page.reload();
+      assert.ok(
+        (await camera.boundingBox()).y < (await status.boundingBox()).y,
+      );
+    },
+    { width: 800, height: 600 },
+  ));
+
 test("reopening a named layout preserves working edits and Update targets it by stable name", async () =>
   withPage(async (page) => {
     await page.locator("#save").click();
