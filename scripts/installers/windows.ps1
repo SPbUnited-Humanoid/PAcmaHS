@@ -46,7 +46,7 @@ try {
         if ($install.ExitCode -ne 0) { throw "Inno Setup compiler installation failed ($($install.ExitCode))." }
         $iscc = Join-Path $toolDir 'ISCC.exe'
 
-        $webview = Join-Path $scratch 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+        $webview = Join-Path $scratch 'MicrosoftEdgeWebview2Setup.exe'
         $compilerOptions = @()
         if ($Step -eq 'check') {
             # Check the real script with tiny fixtures and compiler output disabled.
@@ -59,10 +59,13 @@ try {
             }
             Set-Content -LiteralPath $webview -Value 'compiler fixture'
         } else {
-            Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2124701' -UseBasicParsing -OutFile $webview
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2124703' -UseBasicParsing -OutFile $webview
+            if ((Get-Item -LiteralPath $webview).Length -gt 8MB) {
+                throw 'Expected the small WebView2 bootstrapper, not the offline runtime installer.'
+            }
             $signature = Get-AuthenticodeSignature -LiteralPath $webview
             if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Microsoft Corporation') {
-                throw 'The downloaded WebView2 installer lacks a valid Microsoft Authenticode signature.'
+                throw 'The downloaded WebView2 bootstrapper lacks a valid Microsoft Authenticode signature.'
             }
         }
 

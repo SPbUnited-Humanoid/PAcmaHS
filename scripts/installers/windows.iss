@@ -24,8 +24,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [CustomMessages]
-english.RuntimeFailed=Microsoft Edge WebView2 Runtime could not be installed. Restart Windows if an update is pending, then run Setup again.
-russian.RuntimeFailed=Не удалось установить Microsoft Edge WebView2 Runtime. Если Windows ожидает перезагрузки, перезагрузите компьютер и запустите установщик снова.
+english.RuntimeFailed=Microsoft Edge WebView2 Runtime could not be installed. Connect to the internet and run Setup again. If Windows has a restart pending, restart first.
+russian.RuntimeFailed=Не удалось установить Microsoft Edge WebView2 Runtime. Подключитесь к интернету и запустите установщик снова. Если Windows ожидает перезагрузки, сначала перезагрузите компьютер.
 english.LegacyConflict=Remove the previous PAcmaHS installation from Installed apps before continuing. Keep the application data when uninstalling.
 russian.LegacyConflict=Удалите предыдущую версию PAcmaHS через список установленных приложений. При удалении сохраните данные приложения.
 english.LegacyFailed=The new version is installed. The previous PAcmaHS installation could not be removed. Close the previous version and run Setup again.
@@ -38,7 +38,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "{#Payload}\pacmahs.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\pacmahs-k1-sdk-reader.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\licenses\*"; DestDir: "{app}\licenses"
-Source: "{#WebViewInstaller}"; DestName: "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Flags: dontcopy noencryption
+Source: "{#WebViewInstaller}"; DestName: "MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy noencryption
 
 [Icons]
 Name: "{userprograms}\PAcmaHS"; Filename: "{app}\pacmahs.exe"
@@ -106,9 +106,13 @@ begin
     LegacyUninstaller := OldDir + 'uninstall.exe';
   end;
 
-  if HasWebView2 then Exit;
-  ExtractTemporaryFile('MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
-  if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'),
+  if HasWebView2 then begin
+    Log('WebView2 Runtime is already installed; skipping bootstrapper.');
+    Exit;
+  end;
+  Log('WebView2 Runtime is missing; starting the Microsoft bootstrapper.');
+  ExtractTemporaryFile('MicrosoftEdgeWebview2Setup.exe');
+  if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe'),
     '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or
     not HasWebView2 then begin
     Log(Format('WebView2 installation exit code: %d', [ExitCode]));

@@ -40,6 +40,8 @@ function Test-InstalledLayout($Path, $Mode) {
 
 $installers = @(Get-ChildItem -LiteralPath $PackageDir -File -Filter '*-setup.exe')
 if ($installers.Count -ne 1) { throw 'Expected exactly one Inno Setup installer.' }
+if ($installers[0].Length -gt 64MB) { throw 'Preview exceeds 64 MiB; check that it does not embed the full WebView2 Runtime.' }
+Write-Output ("Inno installer: {0:N1} MiB" -f ($installers[0].Length / 1MB))
 $installer = $installers[0].FullName
 if ($RequireSignature) { Assert-Signature $installer }
 
@@ -70,6 +72,10 @@ Set-Content -LiteralPath $profileMarker -Value 'preserve-layout-profile' -NoNewl
 $argsForSetup = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$currentDir`" /LOG=`"$scratch\setup.log`""
 try {
     Invoke-Installer $installer $argsForSetup
+    if (-not (Select-String -LiteralPath (Join-Path $scratch 'setup.log') -Pattern 'WebView2 Runtime is already installed; skipping bootstrapper.' -SimpleMatch -Quiet) -or
+        (Select-String -LiteralPath (Join-Path $scratch 'setup.log') -Pattern 'starting the Microsoft bootstrapper' -SimpleMatch -Quiet)) {
+        throw 'Migration did not reuse the existing WebView2 Runtime.'
+    }
     if ((Test-Path $legacyKey) -or (Test-Path -LiteralPath $legacyBinary) -or
         (Test-Path -LiteralPath (Join-Path $legacyDir 'uninstall.exe'))) {
         throw 'Migration left the previous NSIS installation registered or installed.'
