@@ -1,7 +1,8 @@
 import "./panel.css";
 import type { JointReading, K1Snapshot } from "../k1-client";
-import meshUrl from "./assets/k1-front.png";
+import meshUrl from "./assets/k1-front.svg";
 import licenseText from "./assets/Booster-LICENSE.txt?raw";
+import simLicenseText from "./assets/NUSim-LICENSE.txt?raw";
 import zones from "./assets/zones.json";
 import fixture from "../../src-tauri/fixtures/k1-demo.ndjson?raw";
 import {
@@ -42,6 +43,7 @@ const columns = [
   [0, 6, 7, 8, 9, 16, 17, 18, 19, 20, 21],
   [1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15],
 ];
+const modelImage = `<image href="${meshUrl}" x="76.9535" y="112" width="326.0930" height="492" />`;
 const pad = (i: number) => String(i).padStart(2, "0");
 const keys = Object.keys(metrics) as Metric[];
 const statusText = {
@@ -111,8 +113,9 @@ export function bindMotors(
   <details class="mi-options"><summary>Отображать всегда</summary><div>${keys.map((k) => `<label><input type="checkbox" data-mi-pin="${k}"/>${metrics[k].label}</label>`).join("")}</div></details>
   <details class="mi-options"><summary>Пороги температуры</summary><form class="mi-limits"><small>Общие для 22 моторов. Только для отображения, не заводские пределы.</small><label>Предупреждение, °C<input name="warning" type="number" min="0" max="255" step="any" required /></label><label>Ошибка, °C<input name="error" type="number" min="0" max="255" step="any" required /></label><button type="submit">Применить</button><small role="status" data-mi-note></small></form></details></div>
   <section class="mi-detail" aria-label="Выбранный привод"></section></aside></div>
-  <details class="mi-origin"><summary>О модели и источниках</summary><p>Booster K1 Professional · 22 привода. Рендер из официальных STL Booster Robotics, зоны приблизительно повторяют корпус у оси. Каталожные номера приводов по суставам не подтверждены. Координаты анатомические, не текущая поза.</p><p>Для приводов стопы нужен физический parallel feedback; углы виртуальной стопы не подставляются. Raw температура не используется для сигнализации без подтверждённых °C.</p><p>Booster Robotics · booster_assets · BSD-3-Clause</p><pre></pre></details></div>`;
-  root.querySelector("pre")!.textContent = licenseText;
+  <details class="mi-origin"><summary>О модели и источниках</summary><p>Booster K1 Professional · 22 привода. Фронтальная проекция модели NUSim из официальных STL Booster Robotics. Зоны показывают примерное расположение приводов. Каталожные номера приводов по суставам не подтверждены. Координаты анатомические, не текущая поза.</p><p>Для приводов стопы нужен физический parallel feedback; углы виртуальной стопы не подставляются. Raw температура не используется для сигнализации без подтверждённых °C.</p><p>Booster Robotics · booster_assets · BSD-3-Clause; <a href="https://github.com/NUbots/NUSim/blob/37f2b3fd806308291facc4d465dce45d39e10810/mujoco/models/k1/VENDORED.md" target="_blank" rel="noopener noreferrer">источник модели NUSim</a></p><pre></pre></details></div>`;
+  root.querySelector("pre")!.textContent =
+    `${licenseText.trim()}\n\n${simLicenseText.trim()}`;
   root.querySelector<HTMLSelectElement>("[data-mi-mode]")!.value = pref.mode;
   root.querySelectorAll<HTMLInputElement>("[data-mi-pin]").forEach((x) => {
     x.checked = pref.pins.includes(x.dataset.miPin as Metric);
@@ -185,7 +188,7 @@ export function bindMotors(
         );
       }),
     );
-    map.innerHTML = `<g transform="translate(0 ${dy})"><image href="${meshUrl}" x="0" y="0" width="480" height="720" /><g class="mi-zones">${zones.map((z, i) => `<path d="${z.path}" data-mi-id="${i}" data-level="${states[i]}" data-active="${i === selected}"><title>${pad(i)} · ${labels[i]}</title></path>`).join("")}</g></g>${connectors.join("")}${callouts.join("")}`;
+    map.innerHTML = `<g transform="translate(0 ${dy})">${modelImage}<g class="mi-zones">${zones.map((z, i) => `<path d="${z.path}" data-mi-id="${i}" data-level="${states[i]}" data-active="${i === selected}"><title>${pad(i)} · ${labels[i]}</title></path>`).join("")}</g></g>${connectors.join("")}${callouts.join("")}`;
     const mini = root.querySelector<SVGSVGElement>(".mi-mini")!;
     const tags: string[] = [],
       leaders: string[] = [];
@@ -204,7 +207,7 @@ export function bindMotors(
         );
       }),
     );
-    mini.innerHTML = `<image href="${meshUrl}" width="480" height="720"/><g class="mi-mini-zones">${zones.map((z, i) => `<path d="${z.path}" data-mi-id="${i}" data-level="${states[i]}" data-active="${i === selected}"><title>${pad(i)} · ${labels[i]}</title></path>`).join("")}</g>${leaders.join("")}`;
+    mini.innerHTML = `${modelImage}<g class="mi-mini-zones">${zones.map((z, i) => `<path d="${z.path}" data-mi-id="${i}" data-level="${states[i]}" data-active="${i === selected}"><title>${pad(i)} · ${labels[i]}</title></path>`).join("")}</g>${leaders.join("")}`;
     root.querySelector(".mi-mini-tags")!.innerHTML = tags.join("");
     root.querySelector(".mi-rows")!.innerHTML = lineKeys
       .map((fields, i) =>

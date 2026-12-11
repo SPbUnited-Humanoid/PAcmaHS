@@ -38,6 +38,29 @@ test("all 22 CAD drives are reachable independently by keyboard, offline means n
     await page.locator('.mi-zones path[data-mi-id="19"]').click();
     assert.match(await page.locator(".mi-detail h3").innerText(), /19/);
   }));
+test("the new front SVG and all motor markers stay aligned and clickable", () =>
+  withPanel({ width: 1240, height: 820 }, async (page) => {
+    const image = page.locator(".mi-map image");
+    const markup = await image.evaluate(async (el) => {
+      const href = el.getAttribute("href");
+      return (await fetch(href)).text();
+    });
+    assert.match(markup, /shoulders opened by 0.12 rad/);
+    const markers = page.locator(".mi-zones path");
+    assert.equal(await markers.count(), 22);
+    await page.locator("#demo").click();
+    for (let id = 0; id < 22; id++) {
+      const marker = markers.nth(id);
+      await marker.click();
+      assert.equal(await marker.getAttribute("data-active"), "true");
+      assert.match(
+        await page.locator(".mi-detail h3").innerText(),
+        new RegExp("#" + String(id).padStart(2, "0")),
+      );
+    }
+    assert.equal(await page.locator(".mi-mini-zones path").count(), 22);
+  }));
+
 test("pin settings persist; temperature alerts survive velocity-only mode and both threshold boundaries", () =>
   withPanel({ width: 1280, height: 800 }, async (page) => {
     await page.locator("#demo").click();

@@ -133,7 +133,7 @@ test("CAD atlas has 22 separately addressable actuator IDs in manual/SDK order, 
   assert.equal(new Set(data.map((z) => z.path)).size, 22);
   for (const z of data) {
     assert.ok(z.x >= 0 && z.x < 480 && z.y >= 0 && z.y < 720);
-    assert.match(z.path, /^M[\d.LZ,\-]+Z$/);
+    assert.match(z.path, /^M[\d.,-]+(?:a[\d., -]+){2}Z$/);
   }
   assert.ok(data[14].y < data[15].y && data[20].y < data[21].y);
 });
