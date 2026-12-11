@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { workspaceBrowser } from "./browser-fixture.mjs";
+
+const fixture = workspaceBrowser();
+const saved = "Узкий & рабочий";
+const choice = "select:s:" + saved;
+
+test("native layout menu manages the same workspace and removes duplicate controls", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 800, height: 620 },
+  });
+  try {
+    await page.addInitScript(() => {
+      window.isTauri = true;
+      window.__TAURI_INTERNALS__ = {
+        transformCallback: (handler) => {
+          window.onLayout = handler;
+          return 42;
+        },
+        invoke: async (method, args) => {
+          if (method === "plugin:event|listen") return 7;
+          if (method === "sync_layout_menu") {
+            window.layoutMenu = args;
+            return;
+          }
+          throw new Error(method);
+        },
+      };
+    });
+    const native = (action) =>
+      page.evaluate((payload) => window.onLayout({ payload }), action);
+    const selected = (choice) =>
+      page.waitForFunction(
+        (choice) =>
+          window.layoutMenu?.entries.some(
+            (entry) => entry.choice === choice && entry.selected,
+          ),
+        choice,
+      );
+    await page.goto(fixture.url);
+    await page.locator("[data-native-layouts]").waitFor();
+    assert.equal(await page.locator("#layouts").isVisible(), false);
+    assert.equal(await page.locator("#save").isVisible(), false);
+    assert.equal(await page.locator("#add").isVisible(), true);
+    assert.equal(await page.locator(".backup").isVisible(), true);
+    await selected("select:current");
+    assert.equal(
+      await page.evaluate(() => window.layoutMenu.hasSavedSelection),
+      false,
+    );
+    await native("save");
+    await page.locator("#name").fill(saved);
+    await page.locator("#save-dialog .primary").click();
+    await selected(choice);
+    assert.equal(
+      await page.evaluate(() => window.layoutMenu.hasSavedSelection),
+      true,
+    );
+
+    await page.locator('[data-panel="head"] button.close').click();
+    await native("update");
+    await native("select:p:0");
+    await selected("select:p:0");
+    await page.locator('[data-panel="head"]').waitFor();
+    await page.locator('[data-page="connection"]').click();
+    await native(choice);
+    await selected(choice);
+    assert.equal(await page.locator("#dashboard").isVisible(), true);
+    assert.equal(await page.locator('[data-panel="head"]').count(), 0);
+
+    await page.reload();
+    await selected(choice);
+    await native("delete");
+    await page.locator("#confirm-dialog").evaluate((dialog) => {
+      dialog.addEventListener(
+        "close",
+        () => {
+          window.cancelledLayoutDelete = true;
+        },
+        { once: true },
+      );
+    });
+    await page.locator("#confirm-dialog [value=cancel]").click();
+    await page.waitForFunction(() => window.cancelledLayoutDelete);
+    await selected(choice);
+    await native("delete");
+    await page.locator("#confirm-dialog [value=accept]").click();
+    await selected("select:current");
+    assert.equal(
+      await page.evaluate(
+        (choice) => window.layoutMenu.entries.some((e) => e.choice === choice),
+        choice,
+      ),
+      false,
+    );
+    assert.equal(await page.locator('[data-panel="head"]').count(), 0);
+  } finally {
+    await page.close();
+  }
+});
+
+test("desktop leaves browser controls available when menu synchronization fails", async () => {
+  const page = await fixture.browser.newPage();
+  try {
+    await page.addInitScript(() => {
+      window.isTauri = true;
+      window.__TAURI_INTERNALS__ = {
+        transformCallback: () => 1,
+        invoke: async (method) => {
+          if (method === "plugin:event|listen") return 1;
+          window.menuAttempted = true;
+          throw new Error("no native menu");
+        },
+      };
+    });
+    await page.goto(fixture.url);
+    await page.waitForFunction(() => window.menuAttempted);
+    assert.equal(await page.locator("#layouts").isVisible(), true);
+    await page.locator("#save").click();
+    await page.locator("#save-dialog").waitFor();
+  } finally {
+    await page.close();
+  }
+});

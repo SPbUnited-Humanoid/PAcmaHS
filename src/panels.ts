@@ -33,6 +33,7 @@ export function panelContent(
   status: StatusTab,
   snapshot: K1Snapshot | null,
 ): string {
+  if (id === "motors") return '<div class="mi"></div>';
   const temp = new Map(
     (valueOf(snapshot?.temperatures) ?? []).map((j) => [j.index, j.celsius]),
   );

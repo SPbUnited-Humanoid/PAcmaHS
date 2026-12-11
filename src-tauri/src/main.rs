@@ -2,9 +2,9 @@
 
 mod dualsense;
 mod layout_export;
+mod layout_menu;
 
 use dualsense::{DualSense, Sample};
-
 use pacmahs::k1::{ConnectRequest, K1Core, K1Snapshot};
 use tauri::{Manager, RunEvent, State};
 
@@ -45,14 +45,17 @@ fn main() {
         .manage(K1Core::default())
         .manage(DualSense::default())
         .setup(|app| {
+            layout_menu::install(app)?;
             app.state::<DualSense>().start();
             Ok(())
         })
+        .on_menu_event(|app, event| layout_menu::dispatch(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             k1_get_snapshot,
             k1_connect,
             k1_disconnect,
             export_layout_backup,
+            layout_menu::sync_layout_menu,
             dualsense_snapshot
         ])
         .build(tauri::generate_context!())

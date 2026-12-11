@@ -7,9 +7,19 @@ type Readout<T> =
       sample: { receivedAtMs: number; value: T };
     };
 
+export type JointReading = {
+  index: number;
+  name: string;
+  positionRad: number;
+  velocityRadS: number;
+  estimatedTorqueNm: number;
+  motorModeRaw: number;
+  motorTemperatureRaw: number;
+};
+
 export type K1Snapshot = {
   connection: { status: string };
-  joints: Readout<{ index: number; name: string }[]>;
+  joints: Readout<JointReading[]>;
   temperatures: Readout<{ index: number; celsius: number }[]>;
   battery: Readout<{ percent: number; voltageV: number; currentA: number }>;
   head: { feedback: Readout<{ pitchRad: number; yawRad: number }> };
