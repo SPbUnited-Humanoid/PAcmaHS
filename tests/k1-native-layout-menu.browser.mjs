@@ -18,6 +18,17 @@ test("native layout menu manages the same workspace and removes duplicate contro
         transformCallback: (handler) => callbacks.push(handler) - 1,
         invoke: async (method, args) => {
           if (method === "check_app_update") return null;
+          if (method === "k1_connect" || method === "k1_disconnect")
+            return {
+              connection: {
+                status: method === "k1_connect" ? "demo" : "disconnected",
+              },
+              head: {},
+            };
+          if (method === "export_layout_backup") {
+            window.layoutExport = JSON.parse(args.contents);
+            return "/Downloads/pacmahs-layout.json";
+          }
           if (method === "plugin:event|listen") {
             if (args.event === "workspace-layout-action")
               window.onLayout = callbacks[args.handler];
@@ -45,8 +56,50 @@ test("native layout menu manages the same workspace and removes duplicate contro
     await page.locator("[data-native-layouts]").waitFor();
     assert.equal(await page.locator("#layouts").isVisible(), false);
     assert.equal(await page.locator("#save").isVisible(), false);
-    assert.equal(await page.locator("#add").isVisible(), true);
-    assert.equal(await page.locator(".backup").isVisible(), true);
+    assert.equal(await page.locator("#add").isVisible(), false);
+    assert.equal(await page.locator(".backup").isVisible(), false);
+    assert.equal(await page.locator("#demo").isVisible(), false);
+    assert.equal(await page.locator(".toolbar").isVisible(), false);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const checkCanvasFillsDashboard = async () => {
+      const [dashboard, canvas] = await Promise.all(
+        ["#dashboard", "#canvas"].map((selector) =>
+          page.locator(selector).boundingBox(),
+        ),
+      );
+      assert.ok(dashboard && canvas);
+      assert.ok(
+        Math.abs(dashboard.y + dashboard.height - (canvas.y + canvas.height)) <
+          1,
+      );
+    };
+    await checkCanvasFillsDashboard();
+    const motorLayout = await page.evaluate(
+      () =>
+        window.layoutMenu.entries.find(
+          ({ label }) => label === "Карта моторов K1",
+        ).choice,
+    );
+    await native(motorLayout);
+    await selected(motorLayout);
+    await checkCanvasFillsDashboard();
+    await native("select:p:0");
+    await selected("select:p:0");
+    await native("select:current");
+    await selected("select:current");
+    await page.setViewportSize({ width: 800, height: 620 });
+    await native("connection");
+    assert.equal(await page.locator("#connection").isVisible(), true);
+    await native("demo");
+    await page.waitForFunction(() => window.layoutMenu.demo);
+    assert.equal(await page.locator("#dashboard").isVisible(), true);
+    await native("demo");
+    await page.waitForFunction(() => !window.layoutMenu.demo);
+    await native("import");
+    await page.locator("#import-dialog").waitFor();
+    await page.locator("#import-dialog [value=cancel]").click();
+    await native("export");
+    await page.waitForFunction(() => !!window.layoutExport?.active);
     await selected("select:current");
     assert.equal(
       await page.evaluate(() => window.layoutMenu.hasSavedSelection),
@@ -98,6 +151,20 @@ test("native layout menu manages the same workspace and removes duplicate contro
       false,
     );
     assert.equal(await page.locator('[data-panel="head"]').count(), 0);
+    await page.waitForFunction(() =>
+      window.layoutMenu.panels.some(
+        ({ id, opened }) => id === "head" && !opened,
+      ),
+    );
+    await native("add:head");
+    await page.locator('[data-panel="head"]').waitFor();
+    await page.waitForFunction(() =>
+      window.layoutMenu.panels.some(
+        ({ id, opened }) => id === "head" && opened,
+      ),
+    );
+    await native("add:head");
+    assert.equal(await page.locator('[data-panel="head"]').count(), 1);
   } finally {
     await page.close();
   }

@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 SHELL := /bin/sh
 
-.PHONY: help doctor deps dev format format-check check build run bundle install graph graph-update
+.PHONY: help doctor deps dev dev-ui format format-check check test-unit test-rust test-ui build run bundle install graph graph-update
 
 help:
 	@printf '%s\n' 'Команды PAcmaHS (make <цель>)' '' \
@@ -10,10 +10,14 @@ help:
 	  '  doctor        Проверить инструменты и подсказать, чего не хватает' \
 	  '  deps          Установить зависимости из package-lock.json в node_modules/' \
 	  '' 'Разработка' \
-	  '  dev           Открыть окно PAcmaHS в режиме разработки' \
+	  '  dev           Открыть окно PAcmaHS на порту 1420 (один сеанс)' \
+	  '  dev-ui        Открыть Vite на свободном порту без Tauri (URL в терминале)' \
 	  '  format        Отформатировать файлы проекта через Prettier и rustfmt' \
 	  '  format-check  Проверить форматирование файлов' \
 	  '  check         Проверить типы TypeScript и компиляцию Rust' \
+	  '  test-unit     Запустить модульные тесты Node.js' \
+	  '  test-rust     Запустить тесты Rust' \
+	  '  test-ui       Проверить интерфейс в Playwright (Chromium или PACMAHS_BROWSER=webkit)' \
 	  '  graph         Построить локальную карту кода Graphify' \
 	  '  graph-update  Обновить локальную карту, если она нужна в этой ветке' \
 	  '' 'Сборка и установка' \
@@ -29,6 +33,9 @@ doctor dev run bundle install:
 deps:
 	@npm ci
 
+dev-ui:
+	@npm run dev:ui
+
 format:
 	@npm run format
 
@@ -37,6 +44,15 @@ format-check:
 
 check:
 	@npm run check
+
+test-unit:
+	@npm run test:unit
+
+test-rust:
+	@npm run test:rust
+
+test-ui:
+	@npm run test:ui
 
 build:
 	@npm run build

@@ -69,7 +69,12 @@ try {
             }
         }
 
-        & $iscc @compilerOptions "/DVersion=$version" "/DPayload=$payload" "/DOutputDir=$output" "/DWebViewInstaller=$webview" (Join-Path $PSScriptRoot 'windows.iss')
+        # Use a fresh directory, so old resources cannot leak into a later installer.
+        $resources = Join-Path $scratch 'resources'
+        node (Join-Path $PSScriptRoot 'bundle-resources.mjs') stage $resources
+        if ($LASTEXITCODE -ne 0) { throw 'Tauri resource staging failed.' }
+
+        & $iscc @compilerOptions "/DResources=$resources" "/DVersion=$version" "/DPayload=$payload" "/DOutputDir=$output" "/DWebViewInstaller=$webview" (Join-Path $PSScriptRoot 'windows.iss')
         if ($LASTEXITCODE -ne 0) { throw 'Inno Setup packaging failed.' }
     } finally {
         Remove-Item -LiteralPath $scratch -Recurse -Force

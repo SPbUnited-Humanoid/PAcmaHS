@@ -1,10 +1,11 @@
 use std::io::{self, BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
+use super::bindings::Participant;
 use super::dto::{Reason, SdkTarget};
 use super::telemetry::{Telemetry, parse_frame, read_frame};
 
@@ -37,6 +38,26 @@ impl SdkReader {
         command
             .arg(target.host_ipv4.to_string())
             .arg(target.domain_id.to_string());
+        Self::spawn(&mut command).map_err(|_| Reason::SdkReaderStartFailed)
+    }
+
+    pub(super) fn start_pinned(
+        exe: &Path,
+        target: SdkTarget,
+        low: &Participant,
+        battery: Option<&Participant>,
+    ) -> Result<Self, Reason> {
+        if !exe.is_absolute() || !exe.is_file() {
+            return Err(Reason::SdkReaderNotConfigured);
+        }
+        let mut command = Command::new(exe);
+        command
+            .arg(target.host_ipv4.to_string())
+            .arg(target.domain_id.to_string())
+            .arg(low.as_str());
+        if let Some(battery) = battery {
+            command.arg(battery.as_str());
+        }
         Self::spawn(&mut command).map_err(|_| Reason::SdkReaderStartFailed)
     }
 

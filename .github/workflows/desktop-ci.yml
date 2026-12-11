@@ -24,6 +24,7 @@ jobs:
       version: ${{ steps.candidate.outputs.version }}
       prerelease: ${{ steps.candidate.outputs.prerelease }}
       notes: ${{ steps.candidate.outputs.notes }}
+      update_mode: ${{ steps.updater.outputs.mode }}
     steps:
       - name: Check out the exact merged commit and its tags
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -40,7 +41,23 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/merged-prs.json"
-          node scripts/release-candidate.mjs "$RUNNER_TEMP/merged-prs.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          node scripts/release-candidate.mjs "$RUNNER_TEMP/merged-prs.json" "$RUNNER_TEMP/releases.json"
+
+      - name: Validate update mode
+        id: updater
+        if: steps.candidate.outputs.eligible == 'true'
+        env:
+          PACMAHS_UPDATE_MODE: ${{ vars.PACMAHS_UPDATE_MODE }}
+          PACMAHS_UPDATER_PUBLIC_KEY: ${{ vars.PACMAHS_UPDATER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          mode="$(node scripts/update-release.mjs mode)"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "### Update mode: $mode" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$mode" == manual ]]; then
+            echo "::warning::Manual installation only. These builds cannot check for signed updates."
+          fi
 
   desktop:
     needs: prepare
@@ -89,7 +106,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev \
+          sudo apt-get install -y build-essential cmake python3 pkg-config libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev libssl-dev librsvg2-dev libxdo-dev libdbus-1-dev libudev-dev
 
       - name: Set up Rust
@@ -111,7 +128,10 @@ jobs:
           cargo --version
           rustup target list --installed | grep -Fx "$TARGET"
           case "$RUNNER_OS" in
-            Linux) pkg-config --exists webkit2gtk-4.1 ;;
+            Linux)
+              pkg-config --exists webkit2gtk-4.1
+              docker info >/dev/null
+              ;;
             macOS) xcrun --find clang; command -v hdiutil ;;
             Windows) test "$TARGET" = x86_64-pc-windows-msvc ;;
             *) echo "::error::Unsupported runner: $RUNNER_OS"; exit 1 ;;
@@ -122,36 +142,51 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: node scripts/release-candidate.mjs --apply
 
+      - name: Stage and test the K1 read-only sidecar
+        run: node scripts/stage-k1-reader.mjs
+
       - name: Build installer
         shell: bash
         env:
           PACMAHS_UPDATER_PUBLIC_KEY: ${{ vars.PACMAHS_UPDATER_PUBLIC_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PACMAHS_UPDATE_MODE: ${{ needs.prepare.outputs.update_mode }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.prepare.outputs.update_mode == 'signed' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.prepare.outputs.update_mode == 'signed' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           TARGET: ${{ matrix.target }}
           BUNDLE: ${{ matrix.bundle }}
+          K1_CONFIG_PLATFORMS: '{"Windows":"windows","Linux":"linux","macOS":"macos"}'
+          PACMAHS_REQUIRE_APPLE_TRUST: ${{ vars.PACMAHS_REQUIRE_APPLE_TRUST }}
+          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && vars.PACMAHS_REQUIRE_APPLE_TRUST == '1' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && vars.PACMAHS_REQUIRE_APPLE_TRUST == '1' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && vars.PACMAHS_REQUIRE_APPLE_TRUST == '1' && vars.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_API_KEY: ${{ runner.os == 'macOS' && vars.PACMAHS_REQUIRE_APPLE_TRUST == '1' && vars.APPLE_API_KEY || '' }}
+          APPLE_API_ISSUER: ${{ runner.os == 'macOS' && vars.PACMAHS_REQUIRE_APPLE_TRUST == '1' && vars.APPLE_API_ISSUER || '' }}
+          PACMAHS_APPLE_API_KEY_P8: ${{ runner.os == 'macOS' && vars.PACMAHS_REQUIRE_APPLE_TRUST == '1' && secrets.PACMAHS_APPLE_API_KEY_P8 || '' }}
         run: |
           set -euo pipefail
-          signing=(--no-sign)
-          if [[ -n "$PACMAHS_UPDATER_PUBLIC_KEY" ]]; then
-            test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "::error::Missing updater signing key"; exit 1; }
-            signing=()
-          fi
+          source scripts/release-signing.sh
           node scripts/update-release.mjs configure updater-build.json
-          npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json --config updater-build.json \
-            --target "$TARGET" --bundles "$BUNDLE" "${signing[@]}" --ci -- --locked
-
-      - name: Install Linux smoke-test dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 \
-            libayatana-appindicator3-1 librsvg2-common libudev1 xvfb xauth
+          k1_platform="$(node -p 'JSON.parse(process.env.K1_CONFIG_PLATFORMS)[process.env.RUNNER_OS]')"
+          npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json --config "src-tauri/tauri.k1-$k1_platform.conf.json" --config updater-build.json \
+            --target "$TARGET" --bundles "$BUNDLE" "${signing[@]}" -- --locked
+          if [[ "$RUNNER_OS" == macOS && "$PACMAHS_REQUIRE_APPLE_TRUST" == 1 ]]; then
+            # Ensure the disk image itself also carries a ticket, not just its app.
+            shopt -s nullglob
+            images=(src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg)
+            [[ ${#images[@]} == 1 ]] || { echo "::error::Expected one disk image"; exit 1; }
+            if ! xcrun stapler validate "${images[0]}"; then
+              xcrun notarytool submit "${images[0]}" --key "$APPLE_API_KEY_PATH" \
+                --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait
+              xcrun stapler staple "${images[0]}"
+            fi
+          fi
 
       - name: Verify packaged app launches
         if: runner.os != 'Windows'
         shell: bash
         env:
           PACKAGE_DIR: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}
+          PACMAHS_REQUIRE_APPLE_TRUST: ${{ vars.PACMAHS_REQUIRE_APPLE_TRUST }}
         run: bash scripts/ci-smoke-package.sh "$PACKAGE_DIR"
 
       - name: Verify packaged app launches
@@ -171,11 +206,11 @@ jobs:
           overwrite: true
 
       - name: Stage signed updater
-        if: vars.PACMAHS_UPDATER_PUBLIC_KEY != ''
+        if: needs.prepare.outputs.update_mode == 'signed'
         run: node scripts/update-release.mjs stage ${{ matrix.updater }} src-tauri/target/${{ matrix.target }}/release/bundle updater-artifacts
 
       - name: Upload signed updater
-        if: vars.PACMAHS_UPDATER_PUBLIC_KEY != ''
+        if: needs.prepare.outputs.update_mode == 'signed'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Updater-${{ matrix.updater }}
@@ -212,12 +247,18 @@ jobs:
           path: release-artifacts
 
       - name: Download signed updates
-        if: vars.PACMAHS_UPDATER_PUBLIC_KEY != ''
+        if: needs.prepare.outputs.update_mode == 'signed'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: Updater-*
           path: updater-artifacts
           merge-multiple: false
+
+      - name: Set up Rust for signed updater verification
+        if: needs.prepare.outputs.update_mode == 'signed'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
 
       - name: Create tag and publish GitHub Release
         env:
@@ -227,13 +268,10 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
           RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
           PACMAHS_UPDATER_PUBLIC_KEY: ${{ vars.PACMAHS_UPDATER_PUBLIC_KEY }}
+          PACMAHS_UPDATE_MODE: ${{ needs.prepare.outputs.update_mode }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag is already published; nothing to change."
-            exit 0
-          fi
           mkdir release-files
           win="PAcmaHS_${VERSION}_x64-setup.exe"
           linux="PAcmaHS_${VERSION}_amd64.deb"
@@ -248,24 +286,37 @@ jobs:
           stage release-artifacts/PAcmaHS-macos-arm64-dmg "$mac"
           printf '%s' "$RELEASE_NOTES" | base64 --decode > release-files/notes.md
           updater_assets=()
-          if [[ "$PRERELEASE" != true && -n "$PACMAHS_UPDATER_PUBLIC_KEY" ]]; then
-            node scripts/update-release.mjs manifest updater-artifacts release-files "$VERSION" release-files/notes.md
-            updater_assets+=('release-files/latest.json')
-            updater_assets+=(release-files/*.app.tar.gz)
+          if [[ "$PACMAHS_UPDATE_MODE" == manual ]]; then
+            printf '\n> **Manual installation only.** This build cannot check for updates.\n>\n> **Только ручная установка.** Эта сборка не проверяет наличие обновлений.\n' >> release-files/notes.md
+          elif [[ "$PACMAHS_UPDATE_MODE" == signed ]]; then
+            env -u GH_TOKEN node scripts/update-release.mjs manifest updater-artifacts release-files "$VERSION" release-files/notes.md
+            if [[ "$PRERELEASE" != true ]]; then
+              updater_assets+=('release-files/latest.json')
+              updater_assets+=(release-files/*.app.tar.gz)
+            fi
+          else
+            echo "::error::Unexpected updater mode"; exit 1
           fi
           (
             cd release-files
             sha256sum -- "$win" "$linux" "$mac" > SHA256SUMS.txt
           )
 
-          ref="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" \
-            --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
-          if [[ -z "$ref" ]]; then
+          inspect_publication() {
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100" > "$RUNNER_TEMP/tags.json"
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+            state="$(node scripts/release-publication.mjs "$RUNNER_TEMP/tags.json" "$RUNNER_TEMP/releases.json" \
+              "release-files/$win" "release-files/$linux" "release-files/$mac" \
+              release-files/SHA256SUMS.txt "${updater_assets[@]}")"
+          }
+
+          inspect_publication
+          if [[ "$state" == published ]]; then
+            echo "Release $tag already matches the verified commit, channel and asset hashes." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          elif [[ "$state" == create-tag ]]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
               -f "ref=refs/tags/$tag" -f "sha=$RELEASE_SHA" --jq .ref
-          elif [[ "$ref" != "$RELEASE_SHA" ]]; then
-            echo "::error::Tag $tag is not at the verified commit."
-            exit 1
           fi
 
           flags=()
@@ -276,4 +327,9 @@ jobs:
             "release-files/$mac#macOS Apple Silicon (.dmg)" \
             'release-files/SHA256SUMS.txt#SHA-256' "${updater_assets[@]}" \
             --verify-tag --title "PAcmaHS $tag" --notes-file release-files/notes.md "${flags[@]}")"
+          inspect_publication
+          if [[ "$state" != published ]]; then
+            echo "::error::Could not confirm publication of $tag. Inspect GitHub Releases before retrying."
+            exit 1
+          fi
           printf '[GitHub Release %s](%s) at `%s`\n' "$tag" "$url" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"

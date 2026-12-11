@@ -18,7 +18,12 @@ export type JointReading = {
 };
 
 export type K1Snapshot = {
-  connection: { status: string };
+  connection: {
+    status: string;
+    reason?: string | null;
+    source?: string | null;
+  };
+  profile?: { id: string; label: string };
   joints: Readout<JointReading[]>;
   temperatures: Readout<{ index: number; celsius: number }[]>;
   battery: Readout<{ percent: number; voltageV: number; currentA: number }>;
@@ -35,7 +40,12 @@ export async function switchFixture(
   enabled: boolean,
 ): Promise<K1Snapshot | null> {
   if (!isTauri()) return null; // visual-only browser fallback
-  if (!enabled) return invoke<K1Snapshot>("k1_disconnect");
+  if (!enabled) {
+    const next = await invoke<K1Snapshot>("k1_disconnect");
+    if (next.connection.status !== "disconnected")
+      throw new Error("K1 disconnect not confirmed");
+    return next;
+  }
   const snapshot = await invoke<K1Snapshot>("k1_connect", {
     request: { source: "demo" },
   });
@@ -43,3 +53,15 @@ export async function switchFixture(
     throw new Error("K1 demo fixture unavailable");
   return snapshot;
 }
+
+export type K1Profiles = {
+  profiles: { id: string; label: string }[];
+  readerAvailable: boolean;
+};
+
+export const availableK1Profiles = (): Promise<K1Profiles | null> =>
+  isTauri() ? invoke("k1_list_profiles") : Promise.resolve(null);
+export const connectK1Profile = (robotId: string): Promise<K1Snapshot> =>
+  invoke("k1_connect_pinned", { robotId });
+export const currentK1Snapshot = (): Promise<K1Snapshot> =>
+  invoke("k1_get_snapshot");

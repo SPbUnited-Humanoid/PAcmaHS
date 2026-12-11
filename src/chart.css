@@ -81,3 +81,18 @@ k1-chart-plot:focus-visible {
 .chart-ink-0 {
   color: #8abf88;
 }
+
+.live-battery [data-battery-point] {
+  fill: #8abf88;
+}
+.live-battery .battery-gap {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  background: var(--chrome);
+}
+.live-battery [data-battery-detail] {
+  transform: translate(-100%, -100%);
+  pointer-events: none;
+  z-index: 1;
+}

@@ -3,42 +3,105 @@ import { test } from "node:test";
 import { workspaceBrowser } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
+async function openUpdater(page, deferCheck = false) {
+  await page.addInitScript((deferCheck) => {
+    window.isTauri = true;
+    window.updaterCalls = [];
+    window.updateHandlers = {};
+    let callbackId = 0;
+    const callbacks = {};
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: (handler) => {
+        callbacks[++callbackId] = handler;
+        return callbackId;
+      },
+      invoke: async (method, args) => {
+        if (method === "plugin:event|listen") {
+          window.updateHandlers[args.event] = callbacks[args.handler];
+          return args.handler;
+        }
+        window.updaterCalls.push(method);
+        if (method === "check_app_update" && deferCheck) {
+          return new Promise((resolve, reject) => {
+            window.resolveUpdateCheck = resolve;
+            window.rejectUpdateCheck = reject;
+          });
+        }
+        if (method === "check_app_update")
+          return { current: "0.2.0", version: "0.3.0" };
+        if (method === "download_app_update") {
+          return new Promise((resolve) => {
+            window.completeUpdateDownload = resolve;
+          });
+        }
+        if (method === "open_update_notes") return;
+        if (method === "install_app_update")
+          throw "Отключись от робота перед установкой.";
+      },
+    };
+  }, deferCheck);
+  await page.goto(fixture.url);
+}
+
+for (const [result, expected] of [
+  ["none", "Новых обновлений нет."],
+  ["error", "Нет связи с сервером."],
+  ["available", ""],
+]) {
+  test(`manual checks join a pending startup check and report its result: ${result}`, async () => {
+    const page = await fixture.browser.newPage();
+    try {
+      await openUpdater(page, true);
+      await page.waitForFunction(
+        () =>
+          window.resolveUpdateCheck &&
+          window.updateHandlers["app-update-check"],
+      );
+      const notice = page.locator("#notice");
+      assert.equal(await notice.textContent(), "");
+      await page.evaluate(() => {
+        const check = () =>
+          window.updateHandlers["app-update-check"]({ payload: null });
+        check();
+        check();
+      });
+      assert.equal(await notice.textContent(), "Проверяем обновления…");
+      await page.evaluate((result) => {
+        if (result === "error")
+          window.rejectUpdateCheck("Нет связи с сервером.");
+        else
+          window.resolveUpdateCheck(
+            result === "none" ? null : { current: "0.2.0", version: "0.3.0" },
+          );
+      }, result);
+      if (result === "available") await page.locator("#app-update").waitFor();
+      await page.waitForFunction(
+        (text) => document.querySelector("#notice").textContent === text,
+        expected,
+      );
+      assert.equal(
+        await page.locator("#app-update").isVisible(),
+        result === "available",
+      );
+      assert.equal(
+        await page.evaluate(
+          () =>
+            window.updaterCalls.filter((x) => x === "check_app_update").length,
+        ),
+        1,
+      );
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 test("startup notification card can be dismissed and reopened; installation is a separate action", async () => {
   const page = await fixture.browser.newPage({
     viewport: { width: 480, height: 520 },
   });
   try {
-    await page.addInitScript(() => {
-      window.isTauri = true;
-      window.updaterCalls = [];
-      window.updateHandlers = {};
-      let callbackId = 0;
-      const callbacks = {};
-      window.__TAURI_INTERNALS__ = {
-        transformCallback: (handler) => {
-          callbacks[++callbackId] = handler;
-          return callbackId;
-        },
-        invoke: async (method, args) => {
-          if (method === "plugin:event|listen") {
-            window.updateHandlers[args.event] = callbacks[args.handler];
-            return args.handler;
-          }
-          window.updaterCalls.push(method);
-          if (method === "check_app_update")
-            return { current: "0.2.0", version: "0.3.0" };
-          if (method === "download_app_update") {
-            return new Promise((resolve) => {
-              window.completeUpdateDownload = resolve;
-            });
-          }
-          if (method === "open_update_notes") return;
-          if (method === "install_app_update")
-            throw "Отключись от робота перед установкой.";
-        },
-      };
-    });
-    await page.goto(fixture.url);
+    await openUpdater(page);
     const card = page.getByRole("region", { name: "Обновление PAcmaHS" });
     await card.waitFor();
     assert.match(await card.textContent(), /0\.2\.0 → 0\.3\.0/);

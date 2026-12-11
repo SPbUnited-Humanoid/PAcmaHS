@@ -1,11 +1,23 @@
 import "./workspace.css";
+import { BatteryHistory, renderLiveBattery } from "./battery-history";
 import { startAppUpdates } from "./app-update";
 import { dualSenseIndicator, watchDualSense } from "./dualsense";
 import { exportLayout } from "./layout-export";
-import { bindJoystick, finishJoystickGestures } from "./joystick";
+import {
+  bindJoystick,
+  finishJoystickGestures,
+  formatHeadFeedback,
+} from "./joystick";
 import { bindMotors } from "./motors/panel";
 import { createLayoutMenu } from "./layout-menu";
-import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
+import {
+  availableK1Profiles,
+  connectK1Profile,
+  currentK1Snapshot,
+  switchFixture,
+  valueOf,
+  type K1Snapshot,
+} from "./k1-client";
 import {
   compactLayout,
   compactRatios,
@@ -26,13 +38,11 @@ import {
   type Split,
 } from "./layout";
 import {
-  loadWorkspace,
+  createWorkspacePersistence,
   recoveryCopies,
   recoveryLabel,
   rawCopy,
-  replaceUnreadable,
   parseWorkspace,
-  saveWorkspace,
   serialize,
   type Workspace,
 } from "./layout-storage";
@@ -47,22 +57,24 @@ document.body.innerHTML = `
         <header class="toolbar">
           <label data-web-layout-menu>Раскладка <select id="layouts" aria-label="Выбрать раскладку"></select></label>
           <button id="repair-storage" hidden>Восстановить сохранение…</button>
+          <button id="reload-workspace" hidden>Открыть сохранённое…</button>
           <button data-web-layout-menu id="save">Сохранить как…</button>
           <button data-web-layout-menu id="update" hidden>Обновить</button>
           <button data-web-layout-menu id="delete" hidden>Удалить раскладку</button>
-          <select id="add" aria-label="Добавить панель"></select>
+          <select data-web-layout-menu id="add" aria-label="Добавить панель"></select>
           <span class="space"></span>
-          <button id="demo" aria-pressed="false">Демо</button>
-          <details class="backup"><summary>Резервная копия</summary><div><button id="export">Экспорт JSON</button><button id="import">Импорт JSON</button><select id="raw-copies" aria-label="Исходный файл раскладок" hidden></select><button id="export-raw" hidden>Скачать исходник</button></div></details>
+          <button data-web-layout-menu id="demo" aria-pressed="false">Демо</button>
+          <details class="backup" id="backup"><summary>Резервная копия</summary><div><button data-web-layout-menu id="export">Экспорт JSON</button><button data-web-layout-menu id="import">Импорт JSON</button><select id="raw-copies" aria-label="Исходный файл раскладок" hidden></select><button id="export-raw" hidden>Скачать исходник</button></div></details>
           <input type="file" id="file" accept=".json,application/json" hidden />
         </header>
         <div class="canvas" id="canvas"><div id="dock"></div></div>
       </section>
-      <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Штатный K1 без изменений кода на роботе. Рабочий транспорт ещё не подключён к интерфейсу. Эта сборка не подключается к устройству и не отправляет команды.</p><button id="preview">Открыть панели в демо-режиме</button></div></section>
+      <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Только чтение телеметрии. Приложение не отправляет команды на робота.</p><p id="k1-profile-message" role="status"></p><form id="k1-profile-form" hidden><label>Робот <select id="k1-profile" required></select></label> <button type="submit" class="primary">Подключиться</button></form><button id="k1-stop" type="button" hidden>Отключиться</button> <button id="preview">Открыть панели в демо-режиме</button></div></section>
     </main>
   </div>
   <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span>${dualSenseIndicator}</footer>
   <dialog id="confirm-dialog" aria-labelledby="confirm-label"><form method="dialog"><p id="confirm-label"></p><div><button value="cancel" autofocus>Отмена</button><button value="accept" class="primary">Подтвердить</button></div></form></dialog>
+  <dialog id="import-dialog" aria-labelledby="import-title"><form method="dialog"><h2 id="import-title">Импорт раскладок</h2><p>Выбери ранее сохранённый JSON.</p><div><button value="cancel">Отмена</button><button type="button" class="primary" id="choose-import">Выбрать файл…</button></div></form></dialog>
   <dialog id="save-dialog"><form><h2>Сохранить раскладку</h2><label>Название<input id="name" maxlength="60" required autocomplete="off"></label><p id="save-error" role="status"></p><div><button type="button" id="cancel">Отмена</button><button class="primary">Сохранить</button></div></form></dialog>
 `;
 
@@ -74,13 +86,25 @@ const viewport = element("canvas");
 const picker = element<HTMLSelectElement>("layouts");
 const adder = element<HTMLSelectElement>("add");
 const demoButton = element<HTMLButtonElement>("demo");
-let workspace: Workspace = {
+const freshWorkspace = (): Workspace => ({
   active: structuredClone(presets[0].tree),
   saved: [],
-};
+});
+const workspacePersistence = createWorkspacePersistence();
+let workspace = freshWorkspace();
 let selection = "";
 let demo = false;
 let snapshot: K1Snapshot | null = null;
+const liveBatteryHistory = new BatteryHistory();
+let liveLabel: string | null = null;
+let liveEpoch = 0;
+let liveTimer: number | undefined;
+let sampleExpiry: number | undefined;
+let sessionMessage = "";
+const motorsView = new WeakMap<
+  HTMLElement,
+  (snapshot: K1Snapshot | null) => void
+>();
 let statusTab: StatusTab = "Joints";
 let compactSource: Layout | null = null;
 let compactTree: Layout | null = null;
@@ -93,8 +117,17 @@ const notice = (message: string) => {
   element("notice").textContent = message;
 };
 let storageBlocked = false;
+let storageConflict = false;
+const showStorageConflict = () => {
+  storageConflict = true;
+  syncRecovery();
+  notice(
+    "Другое окно изменило раскладки. Эти правки не записаны. Их можно экспортировать перед загрузкой сохранённого.",
+  );
+};
 function syncRecovery(): void {
-  element("repair-storage").hidden = !storageBlocked;
+  element("repair-storage").hidden = !storageBlocked || storageConflict;
+  element("reload-workspace").hidden = !storageConflict;
   const copies = element<HTMLSelectElement>("raw-copies");
   const ids = storageBlocked ? ["current"] : [];
   try {
@@ -104,9 +137,10 @@ function syncRecovery(): void {
   }
   copies.replaceChildren(...ids.map((id) => new Option(recoveryLabel(id), id)));
   copies.hidden = element("export-raw").hidden = !ids.length;
+  element("backup").toggleAttribute("data-has-recovery", ids.length > 0);
 }
 try {
-  workspace = loadWorkspace() ?? workspace;
+  workspace = workspacePersistence.load() ?? workspace;
   restoreSelection();
 } catch {
   storageBlocked = true;
@@ -124,7 +158,10 @@ element("repair-storage").addEventListener("click", async () => {
   )
     return;
   try {
-    replaceUnreadable(workspace);
+    if (!workspacePersistence.save(workspace, true)) {
+      showStorageConflict();
+      return;
+    }
     storageBlocked = false;
     syncRecovery();
     notice(
@@ -146,7 +183,33 @@ element("export-raw").addEventListener("click", () => {
   }
 });
 
+element("reload-workspace").addEventListener("click", async () => {
+  if (
+    !storageConflict ||
+    !(await confirmChange(
+      "Открыть последнюю сохранённую раскладку? Несохранённые изменения этого окна будут потеряны.",
+    ))
+  )
+    return;
+  try {
+    workspace = workspacePersistence.load() ?? freshWorkspace();
+    storageConflict = storageBlocked = false;
+    restoreSelection();
+    syncRecovery();
+    draw();
+    notice("Открыта последняя сохранённая раскладка.");
+  } catch {
+    notice(
+      "Сохранённое не читается. Рабочая раскладка этого окна сохранена в памяти.",
+    );
+  }
+});
+
 function persist(message?: string): void {
+  if (storageConflict) {
+    showStorageConflict();
+    return;
+  }
   if (storageBlocked) {
     notice(
       "Изменения только в этом окне: исходные данные защищены. Выбери «Восстановить сохранение…».",
@@ -154,7 +217,10 @@ function persist(message?: string): void {
     return;
   }
   try {
-    saveWorkspace(workspace);
+    if (!workspacePersistence.save(workspace)) {
+      showStorageConflict();
+      return;
+    }
     if (message) notice(message);
   } catch {
     notice("Не удалось сохранить раскладку. Экспортируй резервную копию.");
@@ -188,15 +254,43 @@ function restoreSelection(): void {
   selection = pos < 0 ? "" : "s:" + pos;
 }
 const nativeLayouts = createLayoutMenu((action) => {
-  if (confirmationPending || document.querySelector("dialog[open]")) return;
-  if (action === "save" || action === "update" || action === "delete") {
+  if (action === "link-error") {
+    notice("Не удалось открыть ссылку GitHub.");
+    return;
+  }
+  if (confirmationPending || document.querySelector("dialog[open]")) {
+    syncControls(true);
+    return;
+  }
+  if (action === "connection") {
+    switchPage("connection");
+  } else if (action === "demo") {
+    switchPage("dashboard");
+    void setDemo(!demo).finally(() => syncControls(true));
+  } else if (action.startsWith("add:")) {
+    const id = action.slice(4);
+    if (!isPanel(id)) return;
+    switchPage("dashboard");
+    addPanel(id);
+  } else if (action === "import") {
+    switchPage("dashboard");
+    element<HTMLDialogElement>("import-dialog").showModal();
+  } else if (
+    action === "export" ||
+    action === "save" ||
+    action === "update" ||
+    action === "delete"
+  ) {
+    if (action !== "export") switchPage("dashboard");
     element(action).click();
   } else if (action === "select:current") {
     switchPage("dashboard");
     selectLayout("");
+    syncControls(true);
   } else if (/^select:p:\d+$/.test(action)) {
     switchPage("dashboard");
     selectLayout(action.slice(7));
+    syncControls(true);
   } else if (action.startsWith("select:s:")) {
     const index = workspace.saved.findIndex(
       (entry) => entry.name === action.slice(9),
@@ -204,37 +298,47 @@ const nativeLayouts = createLayoutMenu((action) => {
     if (index >= 0) {
       switchPage("dashboard");
       selectLayout("s:" + index);
+      syncControls(true);
     }
   }
 });
 
-function syncControls(): void {
+function syncControls(forceMenu = false): void {
   picker.replaceChildren(
     new Option("Текущая", ""),
     ...presets.map((p, i) => new Option(p.label, "p:" + i)),
     ...workspace.saved.map((p, i) => new Option(p.name, "s:" + i)),
   );
   picker.value = selection;
-  nativeLayouts.sync({
-    entries: [
-      {
-        choice: "select:current",
-        label: "Текущая",
-        selected: selection === "",
-      },
-      ...presets.map((preset, i) => ({
-        choice: "select:p:" + i,
-        label: preset.label,
-        selected: selection === "p:" + i,
+  nativeLayouts.sync(
+    {
+      entries: [
+        {
+          choice: "select:current",
+          label: "Текущая",
+          selected: selection === "",
+        },
+        ...presets.map((preset, i) => ({
+          choice: "select:p:" + i,
+          label: preset.label,
+          selected: selection === "p:" + i,
+        })),
+        ...workspace.saved.map((entry, i) => ({
+          choice: "select:s:" + entry.name,
+          label: entry.name,
+          selected: selection === "s:" + i,
+        })),
+      ],
+      hasSavedSelection: selection.startsWith("s:"),
+      panels: (Object.keys(panels) as Panel[]).map((id) => ({
+        id,
+        label: panels[id].title,
+        opened: contains(workspace.active, id),
       })),
-      ...workspace.saved.map((entry, i) => ({
-        choice: "select:s:" + entry.name,
-        label: entry.name,
-        selected: selection === "s:" + i,
-      })),
-    ],
-    hasSavedSelection: selection.startsWith("s:"),
-  });
+      demo,
+    },
+    forceMenu,
+  );
   for (const id of ["update", "delete"])
     element(id).hidden = !selection.startsWith("s:");
   const missing = (Object.keys(panels) as Panel[]).filter(
@@ -247,8 +351,312 @@ function syncControls(): void {
   for (const id of missing) adder.add(new Option(panels[id].title, id));
 }
 
+const profile = element<HTMLSelectElement>("k1-profile");
+const profileForm = element<HTMLFormElement>("k1-profile-form");
+const disconnect = element<HTMLButtonElement>("k1-stop");
+let listedLabels = new Map<string, string>();
+
+async function loadK1Profiles(): Promise<void> {
+  if (liveLabel) return;
+  const hint = element("k1-profile-message");
+  const previously = profile.value;
+  const epoch = liveEpoch;
+  try {
+    const list = await availableK1Profiles();
+    if (epoch !== liveEpoch) return;
+    profile.replaceChildren(
+      ...(list?.profiles ?? []).map(({ id, label }, _, profiles) => {
+        const duplicate = profiles.some(
+          (p) => p.id !== id && p.label === label,
+        );
+        // Keep the unique part visible even when the name is truncated.
+        const option = new Option(duplicate ? `${id} · ${label}` : label, id);
+        option.title = option.text;
+        return option;
+      }),
+    );
+    if (Array.from(profile.options).some((o) => o.value === previously))
+      profile.value = previously;
+    listedLabels = new Map(
+      (list?.profiles ?? []).map(({ id, label }) => [id, label]),
+    );
+    profileForm.hidden = !list?.readerAvailable || !list.profiles.length;
+    if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
+      return;
+    hint.textContent = !list
+      ? "Подключение доступно только в настольном приложении."
+      : !list.readerAvailable
+        ? "В этой сборке нет подписчика K1."
+        : !list.profiles.length
+          ? "Нет локальных профилей с подтверждённым источником K1."
+          : "Выбери K1 из локальных профилей. Автоподключения нет.";
+  } catch (error) {
+    if (epoch !== liveEpoch) return;
+    profileForm.hidden = true;
+    if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
+      return;
+    hint.textContent =
+      typeof error === "string" ? error : "Не удалось прочитать профили K1.";
+  }
+}
+
+function repaintBattery(): void {
+  const plot = panelElements
+    .get("battery")
+    ?.querySelector<HTMLElement>("[data-live-battery]");
+  if (plot) renderLiveBattery(plot, liveBatteryHistory.view());
+}
+
+function resetBatteryHistory(): void {
+  liveBatteryHistory.reset();
+  repaintBattery();
+}
+
+function cancelLivePoll(): void {
+  resetBatteryHistory();
+  liveEpoch++;
+  clearTimeout(liveTimer);
+  clearTimeout(sampleExpiry);
+  liveLabel = null;
+  disconnect.hidden = true;
+}
+
+function applyLive(next: K1Snapshot | null): void {
+  snapshot = next;
+  liveBatteryHistory.update(next, Date.now());
+  repaintBattery();
+  const joints = panelElements.get("joints")?.querySelector("tbody");
+  if (joints && statusTab === "Joints") {
+    const updated = document.createElement("template");
+    updated.innerHTML = panelContent("joints", false, statusTab, next);
+    const rows = updated.content.querySelector("tbody");
+    if (rows && joints.innerHTML !== rows.innerHTML)
+      joints.replaceChildren(...rows.childNodes);
+  }
+  const motors = panelElements.get("motors");
+  if (motors) motorsView.get(motors)?.(next);
+  const head = panelElements
+    .get("head")
+    ?.querySelector<HTMLElement>("[data-head-feedback]");
+  const feedback = valueOf(next?.head.feedback);
+  if (head) {
+    head.hidden = !feedback;
+    head.textContent = feedback ? formatHeadFeedback(feedback) : "";
+  }
+}
+
+function sessionStatus(message: string): void {
+  sessionMessage = message;
+  element("state").textContent = message;
+  element("k1-profile-message").textContent = message;
+}
+
+function leaveDisplayedSource(): void {
+  cancelLivePoll();
+  const wasDemo = demo;
+  demo = false;
+  demoButton.setAttribute("aria-pressed", "false");
+  if (wasDemo) {
+    panelElements.clear();
+    snapshot = null;
+    draw();
+  } else applyLive(null);
+}
+
+function uncertain(message: string): void {
+  clearTimeout(sampleExpiry);
+  applyLive(null);
+  sessionStatus(message);
+  disconnect.hidden = false; // The operation may have failed before the reader was stopped.
+}
+
+function showLiveStatus(next: K1Snapshot): void {
+  const status = next.connection.status;
+  const charge = valueOf(next.battery)?.percent;
+  const reasons: Record<string, string> = {
+    target_identity_unverified: "Источник K1 не подтверждён",
+    sdk_reader_not_configured: "В сборке нет подписчика K1",
+    sdk_reader_start_failed: "Не удалось запустить подписчик K1",
+    sdk_reader_exited: "Подписчик K1 завершился",
+    sdk_reader_output_invalid: "Подписчик вернул неверные данные",
+    low_state_timeout: "Выбранный K1 не прислал данные",
+    low_state_stale: "Данные выбранного K1 перестали поступать",
+  };
+  const msg =
+    status === "connected"
+      ? (liveLabel ?? "Booster K1") +
+        " · только чтение" +
+        (charge === undefined ? "" : ` · заряд ${charge}%`)
+      : status === "connecting"
+        ? "Ожидаем данные выбранного K1…"
+        : (next.connection.reason && reasons[next.connection.reason]) ||
+          "Нет подключения";
+  sessionStatus(msg);
+}
+
+const lowTtlMs = 3_000; // Match the native LowState / battery TTLs.
+const batteryTtlMs = 10_000;
+const pollIntervalMs = 500;
+
+// Host and WebView use the same wall clock for receivedAtMs. Use it once to
+// determine the remaining lifetime, then let a monotonic timer expire the view
+// even when a pending IPC promise never settles.
+function remaining(received: number | undefined, ttl: number): number {
+  return received !== undefined && Number.isFinite(received)
+    ? Math.max(0, Math.min(ttl, received + ttl - Date.now()))
+    : 0;
+}
+
+function publishLive(
+  next: K1Snapshot,
+  epoch: number,
+  id: string,
+  label: string,
+): boolean {
+  clearTimeout(sampleExpiry);
+  if (!["connecting", "connected"].includes(next.connection.status)) {
+    if (next.connection.status === "demo") {
+      uncertain("Получен другой источник. Показания скрыты.");
+    } else {
+      applyLive(null);
+      showLiveStatus(next);
+      cancelLivePoll();
+    }
+    return false;
+  }
+  if (next.connection.source !== "stock_sdk" || next.profile?.id !== id) {
+    uncertain("Источник K1 не подтверждён. Показания скрыты.");
+    return false;
+  }
+  // Prefer the authority actually used to start the reader, not an old profile list.
+  liveLabel =
+    next.profile.label === listedLabels.get(id)
+      ? label
+      : id + " · " + next.profile.label;
+  disconnect.hidden = false;
+  if (next.connection.status === "connecting") {
+    applyLive(null);
+    showLiveStatus(next);
+    sampleExpiry = window.setTimeout(() => {
+      if (epoch === liveEpoch)
+        uncertain("Не удалось получить свежие данные K1.");
+    }, 5_000);
+    return true;
+  }
+  // Never label a demo sample as a measurement from a physical robot.
+  const readings = [
+    next.joints,
+    next.head.feedback,
+    next.temperatures,
+    next.imu,
+    next.battery,
+  ];
+  if (readings.some((r) => r?.status === "demo")) {
+    uncertain("Получен другой источник. Показания скрыты.");
+    return false;
+  }
+  const now = performance.now();
+  const lowEnd =
+    now +
+    remaining(
+      next.joints?.status === "available"
+        ? next.joints.sample.receivedAtMs
+        : undefined,
+      lowTtlMs,
+    );
+  const batteryEnd =
+    now +
+    remaining(
+      next.battery?.status === "available"
+        ? next.battery.sample.receivedAtMs
+        : undefined,
+      batteryTtlMs,
+    );
+  function paint() {
+    if (epoch !== liveEpoch) return;
+    const time = performance.now();
+    if (time >= lowEnd) {
+      uncertain("Нет свежих данных K1");
+      return;
+    }
+    const showBattery =
+      next.battery?.status === "available" && time < batteryEnd;
+    const current: K1Snapshot =
+      showBattery || next.battery?.status !== "available"
+        ? next
+        : {
+            ...next,
+            battery: { status: "unavailable", reason: "battery_stale" },
+          };
+    applyLive(current);
+    showLiveStatus(current);
+    sampleExpiry = window.setTimeout(
+      paint,
+      Math.max(
+        1,
+        Math.ceil((showBattery ? Math.min(lowEnd, batteryEnd) : lowEnd) - time),
+      ),
+    );
+  }
+  paint();
+  return true;
+}
+
+async function pollLive(
+  epoch: number,
+  id: string,
+  label: string,
+): Promise<void> {
+  if (epoch !== liveEpoch) return;
+  try {
+    const next = await currentK1Snapshot();
+    if (epoch !== liveEpoch) return;
+    if (publishLive(next, epoch, id, label)) {
+      liveTimer = window.setTimeout(
+        () => void pollLive(epoch, id, label),
+        pollIntervalMs,
+      );
+    }
+  } catch {
+    if (epoch !== liveEpoch) return;
+    uncertain("Нет свежих данных K1");
+    notice("Не удалось получить состояние K1. Отключись перед новой попыткой.");
+  }
+}
+
+profileForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (demoButton.disabled || !profile.value) return;
+  const id = profile.value;
+  const label = profile.selectedOptions[0].text;
+  leaveDisplayedSource();
+  const epoch = liveEpoch;
+  sessionStatus("Ожидаем данные выбранного K1…");
+  demoButton.disabled = true;
+  try {
+    const next = await connectK1Profile(id);
+    if (epoch !== liveEpoch) return;
+    if (publishLive(next, epoch, id, label)) {
+      switchPage("dashboard");
+      liveTimer = window.setTimeout(
+        () => void pollLive(epoch, id, label),
+        pollIntervalMs,
+      );
+    }
+  } catch (error) {
+    if (epoch !== liveEpoch) return;
+    uncertain("Не удалось подтвердить подключение K1");
+    notice(typeof error === "string" ? error : "Не удалось подключиться к K1.");
+  } finally {
+    demoButton.disabled = false;
+  }
+});
+
+disconnect.addEventListener("click", () => void setDemo(false));
+
 function switchPage(page: string): void {
   cancelDockDrag?.();
+  if (page === "connection") void loadK1Profiles();
   for (const id of ["dashboard", "connection"])
     element(id).hidden = id !== page;
   for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -264,24 +672,32 @@ function switchPage(page: string): void {
 async function setDemo(on: boolean): Promise<void> {
   if (demoButton.disabled) return;
   demoButton.disabled = true;
+  leaveDisplayedSource();
+  sessionStatus(on ? "Открываем демо…" : "Отключаемся…");
   try {
-    snapshot = await switchFixture(on);
+    const next = await switchFixture(on);
+    snapshot = on ? next : null;
     demo = on;
-    panelElements.clear(); // A source change invalidates every data-bearing panel.
+    panelElements.clear();
     demoButton.setAttribute("aria-pressed", String(on));
     const charge = valueOf(snapshot?.battery)?.percent;
-    element("state").textContent = on
-      ? snapshot
-        ? "Демо Rust · " +
-          (charge === undefined
-            ? "нет данных заряда"
-            : "заряд " + charge + "%") +
-          " · команды отключены"
-        : "Веб-превью · команды отключены"
-      : "Нет подключения";
+    sessionStatus(
+      on
+        ? snapshot
+          ? "Демо Rust · " +
+            (charge === undefined
+              ? "нет данных заряда"
+              : "заряд " + charge + "%") +
+            " · команды отключены"
+          : "Веб-превью · команды отключены"
+        : "Нет подключения.",
+    );
     draw();
   } catch {
-    notice("Не удалось переключить демо K1.");
+    uncertain(
+      on ? "Не удалось включить демо K1." : "Отключение K1 не подтверждено.",
+    );
+    notice("Показания скрыты. Попробуй отключиться ещё раз.");
   } finally {
     demoButton.disabled = false;
   }
@@ -367,8 +783,13 @@ function renderPanel(id: Panel): HTMLElement {
     panelContent(id, demo, statusTab, snapshot) +
     "</div>";
   if (id === "motors")
-    bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot);
+    motorsView.set(
+      card,
+      bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot),
+    );
   bindJoystick(card);
+  const battery = card.querySelector<HTMLElement>("[data-live-battery]");
+  if (battery) renderLiveBattery(battery, liveBatteryHistory.view());
   const handle = card.querySelector("header")!;
   handle.title = "Перетащить панель к краю другой панели";
   handle.addEventListener("pointerdown", (start) => {
@@ -443,13 +864,16 @@ function renderPanel(id: Panel): HTMLElement {
       const targetId = target?.dataset.panel;
       cleanup();
       if (!target || !isPanel(targetId) || !workspace.active) return;
-      delete workspace.compact;
-      workspace.active = dock(
+      const next = dock(
         workspace.active,
         id,
         targetId,
         nearestEdge(event, target),
+        canvas.dataset.compact === "true",
       );
+      if (next === workspace.active) return;
+      delete workspace.compact;
+      workspace.active = next;
       draw();
       persist("Панель перемещена");
     };
@@ -634,15 +1058,18 @@ function selectLayout(value: string): void {
   }
 }
 picker.addEventListener("change", () => selectLayout(picker.value));
-adder.addEventListener("change", () => {
-  if (!isPanel(adder.value) || contains(workspace.active, adder.value)) return;
-  const next = panel(adder.value);
+function addPanel(id: Panel): void {
+  if (contains(workspace.active, id)) return;
+  const next = panel(id);
   delete workspace.compact;
   workspace.active = workspace.active
     ? split("column", 0.7, workspace.active, next)
     : next;
   draw();
   persist("Панель добавлена");
+}
+adder.addEventListener("change", () => {
+  if (isPanel(adder.value)) addPanel(adder.value);
 });
 
 const dialog = element<HTMLDialogElement>("save-dialog");
@@ -712,6 +1139,10 @@ element("export").addEventListener("click", () =>
 );
 const input = element<HTMLInputElement>("file");
 element("import").addEventListener("click", () => input.click());
+element("choose-import").addEventListener("click", () => {
+  element<HTMLDialogElement>("import-dialog").close();
+  input.click();
+});
 input.addEventListener("change", async () => {
   const entry = input.files?.[0];
   input.value = "";
@@ -727,15 +1158,16 @@ input.addEventListener("change", async () => {
       ))
     )
       return;
-    if (storageBlocked) {
-      replaceUnreadable(imported);
-      storageBlocked = false;
-      syncRecovery();
+    if (!workspacePersistence.save(imported, storageBlocked)) {
+      showStorageConflict();
+      return;
     }
+    storageBlocked = storageConflict = false;
+    syncRecovery();
     workspace = imported;
     restoreSelection();
     draw();
-    persist("Раскладки импортированы");
+    notice("Раскладки импортированы");
   } catch {
     notice("Не удалось прочитать файл раскладок.");
   }

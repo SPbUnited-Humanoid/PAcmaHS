@@ -20,6 +20,14 @@
   letter-spacing: 0.09em;
   font-weight: 650;
 }
+.mi-temperature-note {
+  flex: none;
+  padding: 2px 8px;
+  border-bottom: 1px solid #2d3641;
+  background: #1b2530;
+  color: #bdc9d3;
+  font-size: 11px;
+}
 .mi-alarms {
   display: flex;
   align-items: center;

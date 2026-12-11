@@ -135,3 +135,45 @@ test("each illustrative temperature curve has a matching legend and accessible v
       ),
     );
   }));
+
+test("live battery history shows measured zero, gaps and a clean source switch", async () =>
+  withPage(async (page) => {
+    const plot = page.locator("[data-live-battery]");
+    assert.equal(await plot.getAttribute("tabindex"), null);
+    await page.evaluate(async () => {
+      const { BatteryHistory, renderLiveBattery } =
+        await import("/src/battery-history.ts");
+      const source = new BatteryHistory();
+      const plot = document.querySelector("[data-live-battery]");
+      const sample = (at, percent) => ({
+        connection: { status: "connected" },
+        battery: {
+          status: "available",
+          sample: { receivedAtMs: at, value: { percent } },
+        },
+      });
+      source.update(sample(1000, 0), 1000);
+      source.update(null, 1100);
+      source.update(sample(1200, 42), 1200);
+      renderLiveBattery(plot, source.view());
+      window.resetFixtureBattery = () => {
+        source.reset();
+        renderLiveBattery(plot, source.view());
+      };
+    });
+    assert.equal(await plot.locator("[data-battery-point]").count(), 2);
+    assert.equal(await plot.locator("[data-battery-segment]").count(), 0);
+    await plot.press("Home");
+    assert.match(
+      await plot.locator("[data-battery-detail]").textContent(),
+      /· 0 %$/,
+    );
+    await plot.press("End");
+    assert.match(
+      await plot.locator("[data-battery-detail]").textContent(),
+      /· 42 %$/,
+    );
+    await page.evaluate(() => window.resetFixtureBattery());
+    assert.equal(await plot.locator("[data-battery-point]").count(), 0);
+    assert.equal(await plot.getAttribute("tabindex"), null);
+  }));

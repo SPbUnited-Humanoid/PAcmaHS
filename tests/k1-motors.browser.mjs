@@ -329,6 +329,69 @@ test("docking next to Camera keeps readable temperatures and restores the panel 
   }
 });
 
+test("live raw readings never trigger Celsius thresholds and inactive limits are explained", () =>
+  withPanel({ width: 480, height: 520 }, async (page) => {
+    await page.evaluate(async () => {
+      const { bindMotors } = await import("/src/motors/panel.ts");
+      const old = document.querySelector(".mi");
+      const root = old.cloneNode(false);
+      old.replaceWith(root);
+      const update = bindMotors(root, false, null);
+      window.sendMotor = (raw, celsius) =>
+        update({
+          connection: { status: "connected" },
+          joints: {
+            status: "available",
+            sample: { value: [{ index: 0, motorTemperatureRaw: raw }] },
+          },
+          temperatures:
+            celsius === undefined
+              ? {
+                  status: "unavailable",
+                  reason: "temperature_mapping_unverified",
+                }
+              : {
+                  status: "available",
+                  sample: { value: [{ index: 0, celsius }] },
+                },
+        });
+      window.disconnectMotor = () => update(null);
+    });
+    const note = page.locator(".mi-temperature-note");
+    assert.equal(await note.isVisible(), false);
+    // Connection changed, even though no measurement has changed yet.
+    await page.evaluate(() => window.sendMotor());
+    assert.equal(await note.isVisible(), true);
+    assert.match(await note.innerText(), /°C.*Пороги не действуют/s);
+    await page.evaluate(() => window.sendMotor(99));
+    assert.equal(await page.locator("[data-alert], .mi-minitag").count(), 0);
+    await page.locator('[data-mi-pin="rawTemperature"]').check();
+    const reading = page.locator(
+      '.mi-rowbtn [data-parameter="rawTemperature"]',
+    );
+    assert.equal(await reading.textContent(), "raw T 99");
+    assert.equal(await note.isVisible(), true);
+    assert.ok(await note.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+    await page.locator('[data-panel="motors"]').evaluate((card) => {
+      card.style.width = "338px";
+      card.style.height = "328px";
+    });
+    const mini = await page.locator(".mi-mini").boundingBox();
+    const scroll = await page.locator(".mi-scroll").boundingBox();
+    assert.ok(
+      mini.y + mini.height <= scroll.y + scroll.height + 1,
+      "the notice must not clip the map",
+    );
+    await page.evaluate(() => window.sendMotor(99, 82));
+    assert.equal(await note.isVisible(), false);
+    assert.equal(await page.locator("[data-alert]").count(), 1);
+    await page.evaluate(() => window.sendMotor(99));
+    assert.equal(await note.isVisible(), true);
+    assert.equal(await page.locator("[data-alert]").count(), 0);
+    await page.evaluate(() => window.disconnectMotor());
+    assert.equal(await note.isVisible(), false);
+  }));
+
 test("only measured detail fields render, and a valid zero is large in a single-value card", () =>
   withPanel({ width: 1200, height: 820 }, async (page) => {
     await page.evaluate(async () => {

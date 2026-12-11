@@ -131,6 +131,8 @@ pub struct JointTemperature {
 
 #[derive(Debug, Serialize)]
 pub struct K1Snapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<super::RobotChoice>,
     pub connection: Connection,
     pub joints: Readout<Vec<JointReading>>,
     pub camera: Unavailable,
@@ -145,6 +147,7 @@ impl K1Snapshot {
     pub(super) fn new(connection: Connection) -> Self {
         let reason = connection.reason.unwrap_or(Reason::WaitingForLowState);
         Self {
+            profile: None,
             connection,
             joints: Readout::Unavailable { reason },
             camera: Unavailable::Unavailable {

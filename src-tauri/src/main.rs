@@ -6,7 +6,8 @@ mod layout_export;
 mod layout_menu;
 
 use dualsense::{DualSense, Sample};
-use pacmahs::k1::{ConnectRequest, K1Core, K1Snapshot};
+use pacmahs::k1::{ConnectRequest, K1Core, K1Snapshot, RobotBindings, RobotChoice};
+use std::path::PathBuf;
 use tauri::{Manager, RunEvent, State};
 
 #[tauri::command(async)]
@@ -27,6 +28,61 @@ fn k1_connect(
         return core.connect_from_ui(request);
     }
     core.snapshot()
+}
+
+fn k1_profile_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("k1-bindings.json"))
+        .map_err(|_| "Не удалось определить папку профилей K1.".into())
+}
+
+fn packaged_k1_reader() -> Result<PathBuf, String> {
+    let executable = std::env::current_exe().map_err(|_| "Не найден путь к PAcmaHS.")?;
+    Ok(executable.with_file_name(if cfg!(target_os = "windows") {
+        "pacmahs-k1-sdk-reader.exe"
+    } else {
+        "pacmahs-k1-sdk-reader"
+    }))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct K1Choices {
+    profiles: Vec<RobotChoice>,
+    reader_available: bool,
+}
+
+#[tauri::command(async)]
+fn k1_list_profiles(app: tauri::AppHandle) -> Result<K1Choices, String> {
+    let path = k1_profile_path(&app)?;
+    let profiles = RobotBindings::load(&path)
+        .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
+    Ok(K1Choices {
+        profiles: profiles.choices(),
+        reader_available: packaged_k1_reader()?.is_file(),
+    })
+}
+
+#[tauri::command(async)]
+fn k1_connect_pinned(
+    app: tauri::AppHandle,
+    core: State<'_, K1Core>,
+    updates: State<'_, app_update::Updates>,
+    robot_id: String,
+) -> Result<K1Snapshot, String> {
+    let gate = updates
+        .installing
+        .lock()
+        .map_err(|_| "Не удалось проверить состояние обновления.")?;
+    if *gate {
+        return Err("Дождись завершения обновления приложения.".into());
+    }
+    core.connect_pinned(&robot_id, || {
+        let profiles = RobotBindings::load(&k1_profile_path(&app)?)
+            .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
+        Ok((profiles, packaged_k1_reader()?))
+    })
 }
 
 #[tauri::command(async)]
@@ -51,19 +107,29 @@ fn dualsense_snapshot(input: State<'_, DualSense>) -> Option<Sample> {
     input.snapshot()
 }
 
+fn reset_reader_on_page_load(core: &K1Core, label: &str, phase: tauri::webview::PageLoadEvent) {
+    if label == "main" && matches!(phase, tauri::webview::PageLoadEvent::Started) {
+        core.disconnect();
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(app_update::Updates::default())
         .manage(K1Core::default())
         .manage(DualSense::default())
+        // A reloaded/replaced renderer has lost its source identity and poll timer.
+        // Do not keep a subscriber running behind a UI that starts disconnected.
+        .on_page_load(|view, load| {
+            reset_reader_on_page_load(&view.state::<K1Core>(), view.label(), load.event());
+        })
         .setup(|app| {
             if app.config().plugins.0.contains_key("updater") {
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
             layout_menu::install(app)?;
-            app_update::install_menu(app)?;
             app.state::<DualSense>().start();
             Ok(())
         })
@@ -75,6 +141,8 @@ fn main() {
             k1_get_snapshot,
             k1_connect,
             k1_disconnect,
+            k1_list_profiles,
+            k1_connect_pinned,
             export_layout_backup,
             layout_menu::sync_layout_menu,
             dualsense_snapshot,
@@ -90,4 +158,25 @@ fn main() {
                 app.state::<K1Core>().disconnect();
             }
         });
+}
+
+#[cfg(test)]
+mod session_lifecycle_tests {
+    use super::*;
+    use pacmahs::k1::ConnectionStatus;
+    use tauri::webview::PageLoadEvent;
+
+    #[test]
+    fn only_a_new_main_renderer_drops_the_old_session() {
+        let core = K1Core::default();
+        core.connect_from_ui(ConnectRequest::Demo {});
+        reset_reader_on_page_load(&core, "other", PageLoadEvent::Started);
+        reset_reader_on_page_load(&core, "main", PageLoadEvent::Finished);
+        assert_eq!(core.snapshot().connection.status, ConnectionStatus::Demo);
+        reset_reader_on_page_load(&core, "main", PageLoadEvent::Started);
+        assert_eq!(
+            core.snapshot().connection.status,
+            ConnectionStatus::Disconnected
+        );
+    }
 }
