@@ -32,9 +32,9 @@ sudo apt install make build-essential pkg-config curl wget file libssl-dev libxd
 
 ## Установщики
 
-Выполните `make bundle` на ОС, для которой нужен пакет. Цель использует конфигурацию Desktop Release и архитектуру текущей оболочки. Если нужная цель Rust ещё не установлена, добавьте её через `rustup target add <target>`. Готовый пакет ищите в `src-tauri/target/<target>/release/bundle/`. [Desktop Release](../.github/workflows/desktop-ci.yml) собирает неподписанные пакеты и сохраняет их как артефакты GitHub Actions.
+Выполните `make bundle` на целевой ОС. Для Windows x64 нужен CMake и MSVC, для Mac с Apple Silicon — CMake и Python 3. Если нужная цель Rust ещё не установлена, добавьте её через `rustup target add <target>`. Готовый пакет ищите в `src-tauri/target/<target>/release/bundle/`.
 
-`make install` берёт самый свежий пакет в этом каталоге. В Windows откроется мастер NSIS. На Ubuntu команда покажет, как передать локальный `.deb` в `dpkg`. На macOS откроется образ. Чтобы установить приложение, перетащите `PAcmaHS.app` из образа в Applications.
+`make install` берёт самый свежий пакет. В Windows откроется мастер Inno Setup. Если на компьютере ещё нет WebView2, мастер установит автономный Evergreen Runtime из EXE. На Ubuntu команда покажет, как передать локальный `.deb` в `dpkg`. На macOS откроется образ. Перетащите PAcmaHS по стрелке в «Программы», затем запустите приложение оттуда.
 
 Для проверки установки остановите Vite и откройте приложение из места установки. Если ОС блокирует неподписанную сборку, зафиксируйте это при проверке.
 
@@ -53,13 +53,13 @@ sudo apt install make build-essential pkg-config curl wget file libssl-dev libxd
 
 Для запуска готового бинарника на Ubuntu или macOS выполните `./src-tauri/target/release/pacmahs`. В PowerShell выполните `.\src-tauri\target\release\pacmahs.exe`.
 
-Для сборки установщика используйте команду Desktop Release для своей ОС. Если архитектура отличается, укажите соответствующую цель Rust. Например, на Intel Mac используйте `x86_64-apple-darwin`.
+Для сборки установщика из корня проекта используйте команду своей ОС.
 
 | ОС          | Команда                                                                                                                                             |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Windows x64 | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --target x86_64-pc-windows-msvc --bundles nsis --no-sign --ci -- --locked`  |
+| Windows x64 | В PowerShell выполните `./scripts/installers/windows.ps1 stage`, затем `./scripts/installers/windows.ps1 bundle`                                    |
 | Ubuntu x64  | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --target x86_64-unknown-linux-gnu --bundles deb --no-sign --ci -- --locked` |
-| macOS arm64 | `npm exec --no -- tauri build --config src-tauri/tauri.bundle.conf.json --target aarch64-apple-darwin --bundles dmg --no-sign --ci -- --locked`     |
+| macOS arm64 | `bash scripts/installers/macos.sh`                                                                                                                  |
 
 Откройте `*-setup.exe` или `.dmg` из каталога сборки. На Ubuntu передайте путь к файлу локального пакета в `sudo dpkg -i -- <путь-к-файлу.deb>`.
 
@@ -69,11 +69,23 @@ sudo apt install make build-essential pkg-config curl wget file libssl-dev libxd
 
 1. Подготовьте версию `X.Y.Z` в конфигурациях проекта и непустую запись `## X.Y.Z` в [CHANGELOG.md](../CHANGELOG.md). Проверьте согласованный коммит в `main` и получите согласие Юры на выпуск.
 2. В GitHub откройте **Actions → Desktop Release → Run workflow**, выберите `main` и укажите `X.Y.Z` без префикса `v`. Для предварительного выпуска включите **prerelease**. Перед запуском сверьте вершину ветки с согласованным коммитом: успешный запуск публикует релиз.
-3. Workflow фиксирует SHA и сначала запускает общие проверки: форматирование, TypeScript, тесты раскладки и Rust. Те же команды вызывает проверка PR. При ошибке сборка установщиков не начинается.
+3. Workflow требует успешный **PR Check** для того же дерева Git. Если подтверждение истекло или дерево изменилось при слиянии, один раз запустите **PR Check** на согласованном коммите в `main`.
 4. После общих тестов запускаются три независимых задания: **Windows x64**, **Ubuntu x64** и **macOS arm64**. Внутри каждого отдельно видны проверка окружения, сборка установщика и проверка запуска готового приложения. Пакет загружается только после успешной проверки запуска именно на этой ОС.
 5. Если все три задания прошли, workflow скачивает проверенные установщики этого запуска, создаёт `vX.Y.Z` на том же SHA и публикует GitHub Release. В **Assets** появляются EXE, DEB, DMG и `SHA256SUMS.txt`; описание берётся только из раздела этой версии в changelog. Если хотя бы одна платформа упала или была отменена, тег и релиз не создаются. Существующий тег не перезаписывается.
 
-Пакеты не подписываются. Даже если публикация не удалась, проверенные пакеты можно скачать через **Actions → Desktop Release → нужный запуск → Artifacts**, даже если другая платформа упала. В сводке запуска также есть отдельная ссылка для каждой успешной ОС. Автоматическая проверка запуска не заменяет проверку интерфейса и реального робота. В Ubuntu она проверяет извлечённый DEB под Xvfb, на macOS приложение из DMG, на Windows — приложение после тихой установки NSIS.
+Чтобы собрать и проверить кандидата без публикации и производственной подписи, снимите **publish** при запуске Desktop Release. Проверенные пакеты доступны в **Actions → Desktop Release → нужный запуск → Artifacts**. В Ubuntu автоматическая проверка запускает приложение из DEB под Xvfb. На Mac она проверяет содержимое DMG и запускает приложение из скопированного пакета. В Windows она ставит опубликованный NSIS, обновляет его до сборки Inno Setup, проверяет сохранность профиля и удаляет приложение.
+
+### Подпись пакетов
+
+В режиме **publish** настройте Azure Artifact Signing с федеративным доступом для ветки `main` и профилем Public Trust. Добавьте переменные репозитория `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT` и `AZURE_SIGNING_PROFILE`. [Настройка Artifact Signing](https://learn.microsoft.com/en-us/azure/trusted-signing/how-to-signing-integrations)
+
+Для Mac добавьте секреты `APPLE_CERTIFICATE` (PKCS#12 в Base64), `APPLE_CERTIFICATE_PASSWORD` и `APPLE_API_KEY_P8` (текст ключа App Store Connect). Также задайте переменные `APPLE_SIGNING_IDENTITY` с именем сертификата Developer ID Application, `APPLE_API_KEY_ID` и `APPLE_API_ISSUER`. Desktop Release прикрепляет к DMG билет notarization перед загрузкой артефакта. [Подписание и notarization у Apple](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+
+### Проверка первого запуска на чистой машине
+
+Скачайте EXE или DMG финального релиза браузером и пройдите установку с обычными настройками безопасности. На Windows проверьте мастера от обычного пользователя, запуск из «Пуска» и установку на машине без WebView2 и сети. На Mac проверьте окно Finder со стрелкой, перенос в «Программы» и первый запуск оттуда. Для подписанного DMG проверьте и первый запуск офлайн.
+
+Перед обновлением сохраните две именованные раскладки, измените компактные размеры и экспортируйте контрольный JSON. Закройте приложение, установите новую версию из скачанного файла и проверьте, что появились те же раскладки. На Windows проверьте переход с последнего NSIS и обновление с предыдущего Inno Setup. После удаления проверьте, что приложение, helper и ярлыки удалены, а экспортированный JSON остался доступен.
 
 ### Ограничения по платформам
 

@@ -1,0 +1,121 @@
+﻿[Setup]
+AppId=local.pacmahs.desktop
+AppName=PAcmaHS
+AppVersion={#Version}
+AppPublisher=SPbUnited-Humanoid
+AppPublisherURL=https://github.com/SPbUnited-Humanoid/PAcmaHS
+DefaultDirName={userpf}\PAcmaHS
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+DisableWelcomePage=no
+PrivilegesRequired=lowest
+MinVersion=10.0
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+WizardStyle=modern dynamic windows11
+SetupIconFile=..\..\src-tauri\icons\icon.ico
+UninstallDisplayIcon={app}\pacmahs.exe
+OutputDir={#OutputDir}
+OutputBaseFilename=PAcmaHS_{#Version}_x64-setup
+RestartApplications=no
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+
+[CustomMessages]
+english.RuntimeFailed=Microsoft Edge WebView2 Runtime could not be installed. Restart Windows if an update is pending, then run Setup again.
+russian.RuntimeFailed=Не удалось установить Microsoft Edge WebView2 Runtime. Если Windows ожидает перезагрузки, перезагрузите компьютер и запустите установщик снова.
+english.LegacyConflict=Remove the previous PAcmaHS installation from Installed apps before continuing. Keep the application data when uninstalling.
+russian.LegacyConflict=Удалите предыдущую версию PAcmaHS через список установленных приложений. При удалении сохраните данные приложения.
+english.LegacyFailed=The new version is installed. The previous PAcmaHS installation could not be removed. Close the previous version and run Setup again.
+russian.LegacyFailed=Новая версия установлена. Не удалось удалить предыдущую версию PAcmaHS. Закройте её и запустите установщик снова.
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+
+[Files]
+Source: "{#Payload}\pacmahs.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\pacmahs-k1-sdk-reader.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\licenses\*"; DestDir: "{app}\licenses"
+Source: "{#WebViewInstaller}"; DestName: "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Flags: dontcopy noencryption
+
+[Icons]
+Name: "{userprograms}\PAcmaHS"; Filename: "{app}\pacmahs.exe"
+Name: "{userdesktop}\PAcmaHS"; Filename: "{app}\pacmahs.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\pacmahs.exe"; Description: "{cm:LaunchProgram,PAcmaHS}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+const
+  WebViewKey = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  LegacyKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\PAcmaHS';
+
+var
+  LegacyUninstaller: String;
+
+function RuntimeVersionExists(Root: Integer): Boolean;
+var
+  VersionString: String;
+begin
+  Result := RegQueryStringValue(Root, WebViewKey, 'pv', VersionString) and
+    (VersionString <> '') and (VersionString <> '0.0.0.0');
+end;
+
+function HasWebView2: Boolean;
+begin
+  Result := RuntimeVersionExists(HKLM32) or RuntimeVersionExists(HKCU);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  InstallLocation, AppDir, OldDir: String;
+  ExitCode: Integer;
+begin
+  Result := '';
+  LegacyUninstaller := '';
+  if RegKeyExists(HKCU, LegacyKey) then begin
+    if not RegQueryStringValue(HKCU, LegacyKey, 'InstallLocation', InstallLocation) then begin
+      Result := CustomMessage('LegacyConflict');
+      Exit;
+    end;
+    OldDir := AddBackslash(ExpandFileName(RemoveQuotes(InstallLocation)));
+    AppDir := AddBackslash(ExpandFileName(ExpandConstant('{app}')));
+    { Keep the new payload out of the directory the old uninstaller deletes. }
+    if (Pos(Lowercase(OldDir), Lowercase(AppDir)) = 1) or
+       (Pos(Lowercase(AppDir), Lowercase(OldDir)) = 1) or
+       not FileExists(OldDir + 'pacmahs.exe') or
+       not FileExists(OldDir + 'uninstall.exe') then begin
+      Result := CustomMessage('LegacyConflict');
+      Exit;
+    end;
+    LegacyUninstaller := OldDir + 'uninstall.exe';
+  end;
+
+  if HasWebView2 then Exit;
+  ExtractTemporaryFile('MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
+  if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'),
+    '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or
+    not HasWebView2 then begin
+    Log(Format('WebView2 installation exit code: %d', [ExitCode]));
+    Result := CustomMessage('RuntimeFailed');
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ExitCode: Integer;
+begin
+  if (CurStep <> ssPostInstall) or (LegacyUninstaller = '') then Exit;
+  { Omit /DELETEAPPDATA so the existing WebView profile and layouts survive. }
+  if not Exec(LegacyUninstaller, '/S', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or
+    (ExitCode <> 0) or RegKeyExists(HKCU, LegacyKey) then
+    RaiseException(CustomMessage('LegacyFailed'));
+end;
+
+procedure RegisterExtraCloseApplicationsResources;
+begin
+  if LegacyUninstaller <> '' then
+    RegisterExtraCloseApplicationsResource(False, ExtractFileDir(LegacyUninstaller) + '\pacmahs.exe');
+end;

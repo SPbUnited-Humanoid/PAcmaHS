@@ -17,7 +17,7 @@ help:
 	  '' 'Сборка и установка' \
 	  '  build         Собрать бинарник в src-tauri/target/release/' \
 	  '  run           Открыть окно из готового бинарника без Vite' \
-	  '  bundle        Собрать установщик NSIS, .deb или .dmg для текущей ОС' \
+	  '  bundle        Собрать установщик Inno Setup, .deb или .dmg для текущей ОС' \
 	  '  install       Открыть готовый установщик или показать команду установки' \
 	  '' 'Windows: GNU Make в оболочке MSYS2 MSYS. Настройка и команды без Make — docs/development.md.'
 

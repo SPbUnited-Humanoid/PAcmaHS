@@ -12,6 +12,11 @@ on:
         required: false
         default: false
         type: boolean
+      publish:
+        description: "Sign and publish the installers. Disable for a build-only check."
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -23,9 +28,12 @@ concurrency:
 jobs:
   prepare:
     name: Validate release candidate
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || !inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Check out the exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -37,6 +45,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
           if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
@@ -62,21 +71,28 @@ jobs:
           }
           NODE
           node scripts/release-notes.mjs "$VERSION" >/dev/null
+          if [[ "$PUBLISH" != true ]]; then exit 0; fi
           existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .ref")"
           if [[ -n "$existing" ]]; then
             echo "::error::Tag v$VERSION already exists. It will not be overwritten."
             exit 1
           fi
 
-  code:
-    needs: prepare
-    uses: ./.github/workflows/code-tests.yml
+      - name: Require PR Check for the exact release tree
+        if: inputs.publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/installers/require-tested-tree.sh
 
   desktop:
-    needs: code
+    needs: prepare
     name: ${{ matrix.platform }} · Check, build, verify
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 52
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -84,9 +100,9 @@ jobs:
           - platform: Windows x64
             runner: windows-2022
             target: x86_64-pc-windows-msvc
-            bundle: nsis
+            bundle: inno
             installer: "*-setup.exe"
-            artifact: PAcmaHS-windows-x64-nsis
+            artifact: PAcmaHS-windows-x64-inno
           - platform: Ubuntu x64
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
@@ -144,9 +160,69 @@ jobs:
           esac
 
       - name: Build installer
+        if: runner.os == 'Linux'
         run: >-
           npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json
           --target ${{ matrix.target }} --bundles ${{ matrix.bundle }} --no-sign --ci -- --locked
+
+      - name: Stage Windows application and K1 reader
+        if: runner.os == 'Windows'
+        run: ./scripts/installers/windows.ps1 stage
+
+      - name: Authenticate to Azure Artifact Signing
+        if: runner.os == 'Windows' && inputs.publish
+        uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Sign Windows application and K1 reader
+        if: runner.os == 'Windows' && inputs.publish
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}/src-tauri/target/${{ matrix.target }}/release/inno-payload
+          files-folder-filter: exe
+
+      - name: Build Windows setup wizard
+        if: runner.os == 'Windows'
+        run: ./scripts/installers/windows.ps1 bundle
+
+      - name: Sign Windows installer
+        if: runner.os == 'Windows' && inputs.publish
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}/src-tauri/target/${{ matrix.target }}/release/bundle/inno
+          files-folder-filter: exe
+
+      - name: Import Apple Developer ID certificate
+        if: runner.os == 'macOS' && inputs.publish
+        uses: Apple-Actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+
+      - name: Build macOS drag-to-Applications installer
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          APPLE_SIGNING_IDENTITY: ${{ inputs.publish && vars.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_API_KEY_P8: ${{ inputs.publish && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ inputs.publish && vars.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ inputs.publish && vars.APPLE_API_ISSUER || '' }}
+        run: |
+          if [[ "$PUBLISH" == true && "$APPLE_SIGNING_IDENTITY" != 'Developer ID Application: '* ]]; then
+            echo '::error::Configure APPLE_SIGNING_IDENTITY with the Developer ID Application certificate name.'
+            exit 1
+          fi
+          bash scripts/installers/macos.sh
 
       - name: Install Linux smoke-test dependencies
         if: runner.os == 'Linux'
@@ -166,7 +242,8 @@ jobs:
         shell: pwsh
         env:
           PACKAGE_DIR: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}
-        run: ./scripts/ci-smoke-package.ps1 $env:PACKAGE_DIR
+          PUBLISH: ${{ inputs.publish }}
+        run: ./scripts/ci-smoke-package.ps1 $env:PACKAGE_DIR -RequireSignature:($env:PUBLISH -eq 'true')
 
       - name: Upload verified installer
         id: upload
@@ -187,7 +264,7 @@ jobs:
   publish:
     name: Tag and publish verified installers
     needs: desktop
-    if: github.ref == 'refs/heads/main' && success()
+    if: github.ref == 'refs/heads/main' && inputs.publish && success()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -223,7 +300,7 @@ jobs:
             test -s "$source" || { echo "::error::Missing verified installer $source"; exit 1; }
             cp -- "$source" "release-files/$2"
           }
-          stage release-artifacts/PAcmaHS-windows-x64-nsis "$win"
+          stage release-artifacts/PAcmaHS-windows-x64-inno "$win"
           stage release-artifacts/PAcmaHS-ubuntu-x64-deb "$linux"
           stage release-artifacts/PAcmaHS-macos-arm64-dmg "$mac"
           node scripts/release-notes.mjs "$VERSION" > release-files/notes.md
