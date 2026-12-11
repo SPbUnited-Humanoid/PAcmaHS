@@ -247,10 +247,6 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$VERSION"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag is already published; nothing to change."
-            exit 0
-          fi
           mkdir release-files
           win="PAcmaHS_${VERSION}_x64-setup.exe"
           linux="PAcmaHS_${VERSION}_amd64.deb"
@@ -277,14 +273,22 @@ jobs:
             sha256sum -- "$win" "$linux" "$mac" > SHA256SUMS.txt
           )
 
-          ref="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" \
-            --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
-          if [[ -z "$ref" ]]; then
+          inspect_publication() {
+            ref="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" \
+              --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+            state="$(node scripts/release-publication.mjs "$ref" "$RUNNER_TEMP/releases.json" \
+              "release-files/$win" "release-files/$linux" "release-files/$mac" \
+              release-files/SHA256SUMS.txt "${updater_assets[@]}")"
+          }
+
+          inspect_publication
+          if [[ "$state" == published ]]; then
+            echo "Release $tag already matches the verified commit, channel and asset hashes." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          elif [[ "$state" == create-tag ]]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
               -f "ref=refs/tags/$tag" -f "sha=$RELEASE_SHA" --jq .ref
-          elif [[ "$ref" != "$RELEASE_SHA" ]]; then
-            echo "::error::Tag $tag is not at the verified commit."
-            exit 1
           fi
 
           flags=()
@@ -295,4 +299,9 @@ jobs:
             "release-files/$mac#macOS Apple Silicon (.dmg)" \
             'release-files/SHA256SUMS.txt#SHA-256' "${updater_assets[@]}" \
             --verify-tag --title "PAcmaHS $tag" --notes-file release-files/notes.md "${flags[@]}")"
+          inspect_publication
+          if [[ "$state" != published ]]; then
+            echo "::error::Could not confirm publication of $tag. Inspect GitHub Releases before retrying."
+            exit 1
+          fi
           printf '[GitHub Release %s](%s) at `%s`\n' "$tag" "$url" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
