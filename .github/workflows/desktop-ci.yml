@@ -7,6 +7,11 @@ on:
         description: "Release version without v (must match the project version)"
         required: true
         type: string
+      prerelease:
+        description: "Mark this GitHub Release as a prerelease"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -55,16 +60,8 @@ jobs:
             console.error('src-tauri/Cargo.toml: version must match ' + version);
             process.exit(1);
           }
-          const changelog = fs.readFileSync('CHANGELOG.md', 'utf8');
-          const lines = changelog.split(/\r?\n/);
-          const start = lines.indexOf('## ' + version);
-          const end = lines.findIndex((line, i) => i > start && /^##\s/.test(line));
-          const entry = lines.slice(start + 1, end === -1 ? undefined : end);
-          if (start === -1 || !entry.some((line) => /^\s*-\s+\S/.test(line))) {
-            console.error('CHANGELOG.md: add a section ## ' + version + ' with a change bullet.');
-            process.exit(1);
-          }
           NODE
+          node scripts/release-notes.mjs "$VERSION" >/dev/null
           existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .ref")"
           if [[ -n "$existing" ]]; then
             echo "::error::Tag v$VERSION already exists. It will not be overwritten."
@@ -187,21 +184,70 @@ jobs:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         run: printf '### %s\n\n[Download verified installer](%s)\n' "$PLATFORM" "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
 
-  tag:
-    name: Tag verified commit
+  publish:
+    name: Tag and publish verified installers
     needs: desktop
     if: github.ref == 'refs/heads/main' && success()
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write
+      actions: read
     steps:
-      - name: Create the tag
+      - name: Check out the exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download the installers verified by this run
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: PAcmaHS-*
+          path: release-artifacts
+
+      - name: Create tag and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-            -f "ref=refs/tags/v$VERSION" -f "sha=$GITHUB_SHA" --jq .ref
-          printf 'Tag: `v%s` at `%s`\n' "$VERSION" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          tag="v$VERSION"
+          mkdir release-files
+          win="PAcmaHS_${VERSION}_x64-setup.exe"
+          linux="PAcmaHS_${VERSION}_amd64.deb"
+          mac="PAcmaHS_${VERSION}_aarch64.dmg"
+          stage() {
+            local source="$1/$2"
+            test -s "$source" || { echo "::error::Missing verified installer $source"; exit 1; }
+            cp -- "$source" "release-files/$2"
+          }
+          stage release-artifacts/PAcmaHS-windows-x64-nsis "$win"
+          stage release-artifacts/PAcmaHS-ubuntu-x64-deb "$linux"
+          stage release-artifacts/PAcmaHS-macos-arm64-dmg "$mac"
+          node scripts/release-notes.mjs "$VERSION" > release-files/notes.md
+          (
+            cd release-files
+            sha256sum -- "$win" "$linux" "$mac" > SHA256SUMS.txt
+          )
+
+          ref="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" \
+            --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
+          if [[ -z "$ref" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" --jq .ref
+          elif [[ "$ref" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $tag is not at the verified commit."
+            exit 1
+          fi
+
+          flags=()
+          if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); fi
+          url="$(gh release create "$tag" \
+            "release-files/$win#Windows x64 (.exe)" \
+            "release-files/$linux#Ubuntu x64 (.deb)" \
+            "release-files/$mac#macOS Apple Silicon (.dmg)" \
+            'release-files/SHA256SUMS.txt#SHA-256' \
+            --verify-tag --title "PAcmaHS $tag" --notes-file release-files/notes.md "${flags[@]}")"
+          printf '[GitHub Release %s](%s) at `%s`\n' "$tag" "$url" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
