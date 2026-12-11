@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/installer-preview.yml"
       - "scripts/installers/**"
+      - "scripts/ci-smoke-package.sh"
       - "scripts/build-k1-windows-reader.mjs"
       - "src-tauri/k1-native-reader/**"
       - "src-tauri/tauri.k1-macos.conf.json"

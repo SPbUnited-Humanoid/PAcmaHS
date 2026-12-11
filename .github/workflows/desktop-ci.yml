@@ -164,17 +164,12 @@ jobs:
           npm exec -- tauri build --config src-tauri/tauri.bundle.conf.json --config "src-tauri/tauri.k1-$k1_platform.conf.json" --config updater-build.json \
             --target "$TARGET" --bundles "$BUNDLE" "${signing[@]}" --ci -- --locked
 
-      - name: Install Linux smoke-test dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 \
-            libayatana-appindicator3-1 librsvg2-common libudev1 xvfb xauth
-
       - name: Verify packaged app launches
         if: runner.os != 'Windows'
         shell: bash
         env:
           PACKAGE_DIR: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}
+          PACMAHS_REQUIRE_APPLE_TRUST: ${{ vars.PACMAHS_REQUIRE_APPLE_TRUST }}
         run: bash scripts/ci-smoke-package.sh "$PACKAGE_DIR"
 
       - name: Verify packaged app launches
