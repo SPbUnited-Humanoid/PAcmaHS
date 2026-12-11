@@ -113,3 +113,23 @@ test("chart inspection is keyboard-accessible and unavailable without data", asy
     await plot.locator(".chart-crosshair").waitFor({ state: "detached" });
   });
 });
+
+test("each illustrative temperature curve has a matching legend and accessible value", async () =>
+  withPage(async (page) => {
+    const panel = page.locator('[data-panel="temperatures"]');
+    assert.equal(await panel.locator(".chart-key").count(), 0);
+    await page.locator("#demo").click();
+    const plot = panel.locator("k1-chart-plot");
+    const labels = await panel.locator(".chart-key").allTextContents();
+    assert.deepEqual(labels, ["Демо 1", "Демо 2", "Демо 3", "Демо 4"]);
+    await plot.focus();
+    await plot.press("Home");
+    const announced = await panel.locator(".chart-announcement").textContent();
+    labels.forEach((label) => assert(announced.includes(label + ": ")));
+    const values = await panel.locator(".chart-value").allTextContents();
+    assert(
+      values.every(
+        (v, i) => v.startsWith(labels[i] + ": ") && v.endsWith("°C"),
+      ),
+    );
+  }));
