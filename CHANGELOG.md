@@ -4,11 +4,21 @@
 
 ## 0.2.1
 
+**Platform limitations.** On Windows x64, Ubuntu x64 and macOS arm64, connecting to a physical Booster K1, receiving live camera and telemetry data, and sending commands to the robot remain unavailable. DualSense input changes control values in the app.
+
+Changes since [v0.2.0](https://github.com/SPbUnited-Humanoid/PAcmaHS/releases/tag/v0.2.0).
+
+- On Windows, the Inno Setup wizard installs PAcmaHS for the current user and includes WebView2 for offline installation. It migrates previous NSIS installations while preserving the application profile and saved layouts.
+- On Apple Silicon Macs, the DMG opens a Finder window with an arrow from PAcmaHS to Applications.
+- The Windows and macOS installers include the native K1 telemetry helper for future testing on the robot.
+
+### Русский
+
 **Ограничения по платформам.** На Windows x64, Ubuntu x64 и macOS arm64 подключение к физическому Booster K1, живые камера и телеметрия и отправка команд роботу пока недоступны. DualSense меняет значения ввода в приложении.
 
 Изменения с [v0.2.0](https://github.com/SPbUnited-Humanoid/PAcmaHS/releases/tag/v0.2.0).
 
-- На Windows PAcmaHS устанавливается через системный мастер для текущего пользователя. Если WebView2 отсутствует, мастер устанавливает его из пакета. Мастер обновляет прежнюю установку NSIS с сохранением профиля приложения.
+- На Windows мастер Inno Setup устанавливает PAcmaHS для текущего пользователя. Если WebView2 отсутствует, мастер устанавливает его из пакета без сети. При обновлении с NSIS сохраняются профиль приложения и раскладки.
 - На Mac с Apple Silicon образ открывает окно Finder со стрелкой от PAcmaHS к папке «Программы».
 - В пакеты Windows и macOS включён нативный помощник телеметрии K1 для дальнейшей проверки на роботе.
 
