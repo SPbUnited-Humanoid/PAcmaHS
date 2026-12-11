@@ -21,21 +21,36 @@ const probe = String.raw`
       *) cat >/dev/null ;;
     esac
   }
+  wanted="$1"
   reg.exe() {
-    [[ $1 == query && $2 == "$present" && $3 == /v && $4 == pv && $5 == /reg:32 ]] || return 1
+    # Preserve the arguments even when doctor redirects probe output.
+    printf 'reg:%s\n' "$*" >&3
+    [[ $2 == "$wanted"* ]] || return 1
     echo '    pv    REG_SZ    123.0.1.0'
   }
-  present="$1"
-  source scripts/desktop.sh doctor
+  source scripts/desktop.sh doctor 3>&1
 `;
 
 for (const hive of ["HKLM", "HKCU", "absent"]) {
   test(`make doctor detects the WebView2 runtime: ${hive}`, () => {
-    const key = String.raw`${hive}\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`;
-    const result = spawnSync(bash, ["-c", probe, "doctor", key], {
-      encoding: "utf8",
-    });
+    // Keep quoting and registry backslashes out of the Windows → Git Bash argv boundary.
+    const result = spawnSync(
+      bash,
+      ["--noprofile", "--norc", "-s", "--", hive],
+      {
+        input: probe,
+        encoding: "utf8",
+      },
+    );
     assert.ifError(result.error);
+    const key = (name) =>
+      String.raw`${name}\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`;
+    const queried = hive === "HKLM" ? ["HKLM"] : ["HKLM", "HKCU"];
+    assert.deepEqual(
+      result.stdout.split(/\r?\n/).filter((line) => line.startsWith("reg:")),
+      queried.map((name) => "reg:query " + key(name) + " /v pv /reg:32"),
+      result.stderr,
+    );
     assert.equal(result.status, hive === "absent" ? 1 : 0, result.stderr);
     if (hive === "absent") assert.match(result.stderr, /WebView2 Runtime/);
   });
