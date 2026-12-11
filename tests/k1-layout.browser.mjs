@@ -6,7 +6,8 @@ import { createServer } from "vite";
 const sizes = [
   { width: 1440, height: 900, wide: true },
   { width: 1100, height: 690, wide: true },
-  { width: 940, height: 610, wide: true },
+  // Well above the switch, even with an always-visible vertical scrollbar.
+  { width: 970, height: 610, wide: true },
   { width: 800, height: 600, wide: false },
   { width: 640, height: 560, wide: false },
   { width: 480, height: 520, wide: false },
