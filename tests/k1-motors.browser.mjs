@@ -30,19 +30,18 @@ test("all 22 CAD drives are reachable independently by keyboard, offline means n
       );
     }
     assert.equal(
-      await page
-        .locator(".mi-detail dd")
-        .allTextContents()
-        .then((v) => v.every((x) => x === "—")),
-      true,
+      await page.locator(".mi-detail dl, .mi-call rect, .mi-rowbtn").count(),
+      0,
     );
+    assert.equal(await page.locator(".mi-minitag").count(), 22);
+    assert.equal(await page.locator("[data-parameter]").count(), 0);
     await page.locator('.mi-zones path[data-mi-id="19"]').click();
     assert.match(await page.locator(".mi-detail h3").innerText(), /19/);
   }));
-test("pin settings persist; temperature alerts survive current-only mode and both threshold boundaries", () =>
+test("pin settings persist; temperature alerts survive velocity-only mode and both threshold boundaries", () =>
   withPanel({ width: 1280, height: 800 }, async (page) => {
     await page.locator("#demo").click();
-    await page.locator("[data-mi-mode]").selectOption("current");
+    await page.locator("[data-mi-mode]").selectOption("velocity");
     await page.getByText("Пороги температуры", { exact: true }).click();
     await page.locator('[name="warning"]').fill("42");
     await page.locator('[name="error"]').fill("45");
@@ -56,18 +55,35 @@ test("pin settings persist; temperature alerts survive current-only mode and bot
         await error.locator('[data-parameter="temperature"]').textContent()
       ).includes("45 °C"),
     );
-    assert.ok(
-      (
-        await error.locator('[data-parameter="current"]').textContent()
-      ).includes("—"),
+    assert.match(
+      await error.locator('[data-parameter="velocity"]').textContent(),
+      /0.00/,
     );
+    const fields = await page
+      .locator("[data-mi-mode] option")
+      .evaluateAll((es) => es.map((e) => e.value));
+    assert.deepEqual(fields, [
+      "temperature",
+      "position",
+      "velocity",
+      "modeRaw",
+      "rawTemperature",
+    ]);
+    const big = await page
+      .locator('.mi-call[data-mi-id="1"] .mi-reading')
+      .evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    const normal = await error
+      .locator(".mi-reading")
+      .first()
+      .evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    assert.ok(big > normal + 4);
     await page.locator('[data-alert="4"]').click();
     assert.match(await page.locator(".mi-detail h3").innerText(), /04/);
     await page.getByText("Отображать всегда", { exact: true }).click();
     await page.locator('[data-mi-pin="position"]').check();
     assert.equal(
       await page.locator('.mi-call [data-parameter="position"]').count(),
-      22,
+      18,
     );
     await page.locator('[name="error"]').fill("40");
     await page.getByRole("button", { name: "Применить" }).click();
@@ -78,11 +94,11 @@ test("pin settings persist; temperature alerts survive current-only mode and bot
     assert.equal(await error.getAttribute("data-level"), "error");
     await page.reload();
     await page.locator(".mi-call").first().waitFor();
-    assert.equal(await page.locator("[data-mi-mode]").inputValue(), "current");
+    assert.equal(await page.locator("[data-mi-mode]").inputValue(), "velocity");
     assert.equal(await page.locator('[name="error"]').inputValue(), "45");
     assert.equal(
       await page.locator('.mi-call [data-parameter="position"]').count(),
-      22,
+      0,
     );
     assert.equal(await page.locator("[data-alert]").count(), 0);
   }));
@@ -97,7 +113,14 @@ test("module can be added and closed without changing the preset; narrow rail do
       .evaluate((e) => e.scrollWidth - e.clientWidth);
     assert.ok(over <= 1, "module overflow " + over);
     assert.ok((await graphic.boundingBox()).height >= 140);
-    assert.equal(await page.locator(".mi-rowbtn:visible").count(), 22);
+    assert.equal(await page.locator(".mi-minitag:visible").count(), 22);
+    assert.equal(await page.locator(".mi-rowbtn:visible").count(), 18);
+    assert.equal(await page.locator('.mi-rowbtn[data-mi-id="14"]').count(), 0);
+    const tag = page.locator('.mi-minitag[data-mi-id="14"]');
+    await tag.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await tag.evaluate((e) => e === document.activeElement), true);
+    assert.equal(await page.locator(".mi-compact-detail dl").count(), 0);
     assert.ok(
       (await page
         .locator(".mi-rowbtn strong")
@@ -176,7 +199,23 @@ test("docking next to Camera keeps readable motor IDs and restores the panel aft
       .first()
       .evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
     assert.ok(font >= 10, "rendered font: " + font);
-    assert.equal(await inspector.locator(".mi-rowbtn:visible").count(), 22);
+    assert.equal(await inspector.locator(".mi-minitag:visible").count(), 22);
+    assert.equal(await inspector.locator(".mi-rowbtn:visible").count(), 0);
+    await inspector.evaluate((e) => {
+      e.style.width = "338px";
+      e.style.height = "328px";
+    });
+    await page.waitForFunction(() => {
+      const root = document.querySelector('[data-panel="motors"]');
+      const image = root.querySelector(".mi-mini").getBoundingClientRect();
+      return (
+        root.clientWidth <= 338 &&
+        image.height >= 130 &&
+        image.bottom <=
+          root.querySelector(".mi-scroll").getBoundingClientRect().bottom + 1
+      );
+    });
+
     await page.reload();
     await inspector.waitFor();
     assert.ok(await sameRow());
@@ -184,3 +223,76 @@ test("docking next to Camera keeps readable motor IDs and restores the panel aft
     await page.close();
   }
 });
+
+test("only measured detail fields render, and a valid zero is large in a single-value card", () =>
+  withPanel({ width: 1200, height: 820 }, async (page) => {
+    await page.evaluate(async () => {
+      const { bindMotors } = await import("/src/motors/panel.ts");
+      const source = {
+        connection: { status: "connected" },
+        joints: { status: "unavailable" },
+        temperatures: {
+          status: "available",
+          sample: { receivedAtMs: 0, value: [{ index: 0, celsius: 0 }] },
+        },
+      };
+      const old = document.querySelector(".mi");
+      const root = old.cloneNode(false);
+      old.replaceWith(root);
+      bindMotors(root, false, source);
+    });
+    assert.equal(await page.locator(".mi-source").textContent(), "ТЕЛЕМЕТРИЯ");
+    assert.equal(await page.locator(".mi-call rect").count(), 1);
+    assert.equal(await page.locator(".mi-call [data-parameter]").count(), 1);
+    assert.match(
+      await page.locator(".mi-call [data-parameter]").textContent(),
+      /0 °C/,
+    );
+    assert.equal(
+      await page.locator('.mi-detail dl[data-count="1"] dd').textContent(),
+      "0 °C",
+    );
+    assert.ok(
+      (await page
+        .locator(".mi-detail dd")
+        .evaluate((e) => parseFloat(getComputedStyle(e).fontSize))) >= 16,
+    );
+    assert.equal(await page.locator(".mi-rowbtn").count(), 1);
+    await page.locator("[data-mi-mode]").selectOption("velocity");
+    assert.equal(await page.locator(".mi-call rect, .mi-rowbtn").count(), 0);
+    assert.equal(await page.locator(".mi-zones path").count(), 22);
+  }));
+
+test("retired mode and pins are migrated in storage without losing thresholds or other pins", () =>
+  withPanel({ width: 1100, height: 720 }, async (page) => {
+    await page.evaluate(() =>
+      localStorage.setItem(
+        "pacmahs.motor-inspector.v1",
+        JSON.stringify({
+          version: 1,
+          mode: "current",
+          pins: ["torque", "position", "current"],
+          warning: 56,
+          error: 71,
+        }),
+      ),
+    );
+    await page.reload();
+    await page.locator("[data-mi-mode]").waitFor();
+    assert.equal(
+      await page.locator("[data-mi-mode]").inputValue(),
+      "temperature",
+    );
+    assert.deepEqual(
+      await page.evaluate(() =>
+        JSON.parse(localStorage.getItem("pacmahs.motor-inspector.v1")),
+      ),
+      {
+        version: 1,
+        mode: "temperature",
+        pins: ["position"],
+        warning: 56,
+        error: 71,
+      },
+    );
+  }));

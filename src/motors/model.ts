@@ -3,9 +3,7 @@ import type { K1Snapshot } from "../k1-client";
 export const metrics = {
   temperature: { label: "Температура", short: "T", unit: "°C", digits: 0 },
   position: { label: "Положение", short: "q", unit: "рад", digits: 2 },
-  current: { label: "Ток", short: "I", unit: "А", digits: 2 },
   velocity: { label: "Скорость", short: "dq", unit: "рад/с", digits: 2 },
-  torque: { label: "Момент (оценка)", short: "τ", unit: "Н·м", digits: 2 },
   modeRaw: { label: "Режим (raw)", short: "mode", unit: "", digits: 0 },
   rawTemperature: {
     label: "Температура (raw)",
@@ -44,7 +42,6 @@ export function decodeSettings(raw: unknown): Settings {
     const s = raw as Partial<Settings>;
     if (
       s.version === 1 &&
-      isMetric(s.mode) &&
       Array.isArray(s.pins) &&
       typeof s.warning === "number" &&
       typeof s.error === "number" &&
@@ -52,7 +49,7 @@ export function decodeSettings(raw: unknown): Settings {
     )
       return {
         version: 1,
-        mode: s.mode,
+        mode: isMetric(s.mode) ? s.mode : defaults.mode,
         pins: [...new Set(s.pins.filter(isMetric))],
         warning: s.warning,
         error: s.error,
@@ -77,6 +74,10 @@ export function metricsFor(
     ]),
   ];
 }
+/** Filter after selecting mode and pins; numeric zero is a real reading. */
+export function measured(keys: readonly Metric[], values: Values): Metric[] {
+  return keys.filter((k) => Number.isFinite(values[k]));
+}
 export function isCrank(i: number): boolean {
   return [14, 15, 20, 21].includes(i);
 }
@@ -97,12 +98,11 @@ export function motorValues(
     snapshot.temperatures?.status === status
       ? snapshot.temperatures.sample.value.find((t) => t.index === id)?.celsius
       : undefined;
-  // Raw SDK temperature is not implicitly Celsius. Battery current is not motor current.
+  // Raw SDK temperature is not implicitly Celsius.
   return Object.fromEntries(
     Object.entries({
       position: j?.positionRad,
       velocity: j?.velocityRadS,
-      torque: j?.estimatedTorqueNm,
       modeRaw: j?.motorModeRaw,
       rawTemperature: j?.motorTemperatureRaw,
       temperature,

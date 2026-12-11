@@ -4,6 +4,7 @@ import {
   defaults,
   decodeSettings,
   metricsFor,
+  measured,
   motorValues,
   severity,
 } from "../src/motors/model.ts";
@@ -13,8 +14,8 @@ test("thermal alarms include each boundary and stay visible for other metrics", 
   assert.equal(severity(0, defaults), "normal");
   assert.equal(severity(defaults.warning, defaults), "warning");
   assert.equal(severity(defaults.error, defaults), "error");
-  assert.deepEqual(metricsFor("current", ["position"], "error"), [
-    "current",
+  assert.deepEqual(metricsFor("velocity", ["position"], "error"), [
+    "velocity",
     "position",
     "temperature",
   ]);
@@ -27,6 +28,30 @@ test("preferences reject invalid bounds and unsafe or unknown metric names", () 
   );
   assert.deepEqual(decodeSettings({ ...defaults, version: 2 }), defaults);
   assert.deepEqual(decodeSettings({ ...defaults, mode: "evil" }), defaults);
+  assert.deepEqual(
+    decodeSettings({
+      ...defaults,
+      mode: "torque",
+      pins: ["current", "position", "torque", "velocity"],
+      warning: 41,
+      error: 59,
+    }),
+    {
+      ...defaults,
+      mode: "temperature",
+      pins: ["position", "velocity"],
+      warning: 41,
+      error: 59,
+    },
+  );
+  assert.deepEqual(
+    measured(["velocity", "position", "rawTemperature", "temperature"], {
+      velocity: NaN,
+      position: 0,
+      temperature: Infinity,
+    }),
+    ["position"],
+  );
   assert.deepEqual(
     decodeSettings({ ...defaults, pins: ["position", "position", "nope"] })
       .pins,
@@ -58,6 +83,7 @@ test("no measured current from battery, stale samples or virtual ankle angles", 
   };
   assert.equal(motorValues(1, false, snapshot).position, 0);
   assert.equal(motorValues(1, false, snapshot).current, undefined);
+  assert.equal(motorValues(1, false, snapshot).torque, undefined);
   assert.equal(motorValues(1, false, snapshot).temperature, undefined);
   assert.equal(motorValues(1, false, snapshot).rawTemperature, 230);
   assert.equal(motorValues(14, false, snapshot).position, undefined);
