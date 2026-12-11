@@ -254,6 +254,12 @@ jobs:
           path: updater-artifacts
           merge-multiple: false
 
+      - name: Set up Rust for signed updater verification
+        if: needs.prepare.outputs.update_mode == 'signed'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
       - name: Create tag and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -261,6 +267,7 @@ jobs:
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
           RELEASE_SHA: ${{ github.sha }}
           RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
+          PACMAHS_UPDATER_PUBLIC_KEY: ${{ vars.PACMAHS_UPDATER_PUBLIC_KEY }}
           PACMAHS_UPDATE_MODE: ${{ needs.prepare.outputs.update_mode }}
         run: |
           set -euo pipefail
@@ -281,10 +288,14 @@ jobs:
           updater_assets=()
           if [[ "$PACMAHS_UPDATE_MODE" == manual ]]; then
             printf '\n> **Manual installation only.** This build cannot check for updates.\n>\n> **Только ручная установка.** Эта сборка не проверяет наличие обновлений.\n' >> release-files/notes.md
-          elif [[ "$PRERELEASE" != true ]]; then
-            node scripts/update-release.mjs manifest updater-artifacts release-files "$VERSION" release-files/notes.md
-            updater_assets+=('release-files/latest.json')
-            updater_assets+=(release-files/*.app.tar.gz)
+          elif [[ "$PACMAHS_UPDATE_MODE" == signed ]]; then
+            env -u GH_TOKEN node scripts/update-release.mjs manifest updater-artifacts release-files "$VERSION" release-files/notes.md
+            if [[ "$PRERELEASE" != true ]]; then
+              updater_assets+=('release-files/latest.json')
+              updater_assets+=(release-files/*.app.tar.gz)
+            fi
+          else
+            echo "::error::Unexpected updater mode"; exit 1
           fi
           (
             cd release-files
