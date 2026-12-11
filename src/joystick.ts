@@ -128,6 +128,10 @@ export function bindJoystick(panel: HTMLElement): void {
     pad.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         heldKeys.clear();
+        const pointer = activePointer;
+        activePointer = null;
+        if (pointer !== null && pad.hasPointerCapture(pointer))
+          pad.releasePointerCapture(pointer);
         center(pad);
       } else {
         const move = moves[event.key];

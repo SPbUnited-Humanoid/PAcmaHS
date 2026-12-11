@@ -101,3 +101,24 @@ test("head pad works in compact layout, with cancellation and keyboard input", a
     await page.close();
   }
 });
+
+test("Escape cancels a held fixed joystick without replay on release", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 1250, height: 840 },
+  });
+  try {
+    await page.goto(fixture.url);
+    const root = page.locator('[data-controller="motion"]');
+    await root.locator("select").selectOption("fixed");
+    const pad = root.locator('[data-joystick-pad="xy"]');
+    await drag(page, pad);
+    assert(Number(await axis(root, "X")) > 0.5);
+    await page.keyboard.press("Escape");
+    assert.equal(await axis(root, "X"), "0.00");
+    await page.mouse.up();
+    assert.equal(await axis(root, "X"), "0.00");
+    assert.equal(await axis(root, "Y"), "0.00");
+  } finally {
+    await page.close();
+  }
+});
