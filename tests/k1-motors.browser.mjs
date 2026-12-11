@@ -7,7 +7,7 @@ async function withPanel(viewport, fn) {
   try {
     await page.goto(fixture.url);
     await page.locator("#layouts").selectOption({ label: "Карта моторов K1" });
-    await page.locator(".mi [data-mi-mode]").waitFor();
+    await page.getByText("Параметры на карте", { exact: true }).waitFor();
     await fn(page);
   } finally {
     await page.close();
@@ -88,10 +88,13 @@ test("the front SVG and 22 contours share one vector frame and all compact targe
     );
   }));
 
-test("pin settings persist; temperature alerts survive velocity-only mode and both threshold boundaries", () =>
+test("checkbox settings persist; temperature alerts survive when temperature is unchecked", () =>
   withPanel({ width: 1280, height: 800 }, async (page) => {
     await page.locator("#demo").click();
-    await page.locator("[data-mi-mode]").selectOption("velocity");
+    await page.getByText("Параметры на карте", { exact: true }).click();
+    await page.locator('[data-mi-pin="temperature"]').uncheck();
+    assert.equal(await page.locator(".mi-call rect").count(), 0);
+    await page.locator('[data-mi-pin="velocity"]').check();
     await page.getByText("Пороги температуры", { exact: true }).click();
     await page.locator('[name="warning"]').fill("42");
     await page.locator('[name="error"]').fill("45");
@@ -110,8 +113,9 @@ test("pin settings persist; temperature alerts survive velocity-only mode and bo
       /0.00/,
     );
     const fields = await page
-      .locator("[data-mi-mode] option")
-      .evaluateAll((es) => es.map((e) => e.value));
+      .locator("[data-mi-pin]")
+      .evaluateAll((es) => es.map((e) => e.dataset.miPin));
+    assert.equal(await page.locator(".mi select").count(), 0);
     assert.deepEqual(fields, [
       "temperature",
       "position",
@@ -130,7 +134,6 @@ test("pin settings persist; temperature alerts survive velocity-only mode and bo
     assert.ok(await page.locator(".mi-alarms").isVisible());
     await page.locator('[data-alert="4"]').click();
     assert.match(await page.locator(".mi-detail h3").innerText(), /04/);
-    await page.getByText("Отображать всегда", { exact: true }).click();
     await page.locator('[data-mi-pin="position"]').check();
     assert.equal(
       await page.locator('.mi-call [data-parameter="position"]').count(),
@@ -145,7 +148,14 @@ test("pin settings persist; temperature alerts survive velocity-only mode and bo
     assert.equal(await error.getAttribute("data-level"), "error");
     await page.reload();
     await page.locator(".mi-call").first().waitFor();
-    assert.equal(await page.locator("[data-mi-mode]").inputValue(), "velocity");
+    assert.equal(
+      await page.locator('[data-mi-pin="velocity"]').isChecked(),
+      true,
+    );
+    assert.equal(
+      await page.locator('[data-mi-pin="temperature"]').isChecked(),
+      false,
+    );
     assert.equal(await page.locator('[name="error"]').inputValue(), "45");
     assert.equal(
       await page.locator('.mi-call [data-parameter="position"]').count(),
@@ -172,9 +182,12 @@ test("module can be added and closed without changing the preset; narrow rail do
     const tag = page.locator('.mi-minitag[data-mi-id="0"]');
     for (const t of await page.locator(".mi-minitag:visible").all())
       assert.match(await t.textContent(), /^\d+ °C$/);
-    await page.locator("[data-mi-mode]").selectOption("velocity");
+    await page.locator('[data-mi-pin="temperature"]').uncheck();
+    await page.locator('[data-mi-pin="velocity"]').check();
     assert.match(await tag.textContent(), /^\d+ °C$/);
-    await page.locator("[data-mi-mode]").selectOption("temperature");
+    await page.locator('[data-mi-pin="velocity"]').uncheck();
+    await page.locator('[data-mi-pin="temperature"]').check();
+    await page.getByText("Параметры на карте", { exact: true }).click();
     await tag.focus();
     await page.keyboard.press("Enter");
     assert.equal(await tag.evaluate((e) => e === document.activeElement), true);
@@ -347,7 +360,9 @@ test("only measured detail fields render, and a valid zero is large in a single-
     assert.deepEqual(await page.locator(".mi-minitag").allTextContents(), [
       "0 °C",
     ]);
-    await page.locator("[data-mi-mode]").selectOption("velocity");
+    await page.getByText("Параметры на карте", { exact: true }).click();
+    await page.locator('[data-mi-pin="temperature"]').uncheck();
+    await page.locator('[data-mi-pin="velocity"]').check();
     assert.equal(await page.locator(".mi-call rect, .mi-rowbtn").count(), 0);
     assert.equal(
       await page.locator(".mi-map .mi-model-parts path").count(),
@@ -370,19 +385,15 @@ test("retired mode and pins are migrated in storage without losing thresholds or
       ),
     );
     await page.reload();
-    await page.locator("[data-mi-mode]").waitFor();
-    assert.equal(
-      await page.locator("[data-mi-mode]").inputValue(),
-      "temperature",
-    );
+    await page.getByText("Параметры на карте", { exact: true }).waitFor();
+    assert.ok(await page.locator('[data-mi-pin="temperature"]').isChecked());
     assert.deepEqual(
       await page.evaluate(() =>
         JSON.parse(localStorage.getItem("pacmahs.motor-inspector.v1")),
       ),
       {
-        version: 1,
-        mode: "temperature",
-        pins: ["position"],
+        version: 2,
+        pins: ["temperature", "position"],
         warning: 56,
         error: 71,
       },

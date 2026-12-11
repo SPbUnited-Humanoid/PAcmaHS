@@ -14,7 +14,6 @@
 .mi * {
   box-sizing: border-box;
 }
-.mi-field,
 .mi-detail > small:first-child {
   color: #a4b5c4;
   font-size: 10px;
@@ -93,12 +92,10 @@
   padding: 10px;
   border-left: 1px solid #2c3641;
 }
-.mi-field,
 .mi-controls {
   display: grid;
   gap: 5px;
 }
-.mi select,
 .mi input[type="number"] {
   max-width: 100%;
   min-width: 0;
@@ -242,9 +239,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
     gap: 3px 8px;
-  }
-  .mi-field {
-    grid-row: span 2;
   }
   .mi-options {
     padding: 4px 0;

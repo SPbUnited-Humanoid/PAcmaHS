@@ -112,12 +112,11 @@ export function bindMotors(
   try {
     const saved = JSON.parse(localStorage.getItem(prefKey) ?? "null");
     pref = decodeSettings(saved);
-    // Migrate retired metrics only; never overwrite an unknown schema.
-    const retired = (k: unknown) => k === "current" || k === "torque";
+    // The version-1 mode becomes a checked parameter alongside the existing pins.
     if (
       saved?.version === 1 &&
-      (retired(saved.mode) ||
-        (Array.isArray(saved.pins) && saved.pins.some(retired)))
+      Array.isArray(saved.pins) &&
+      validLimits(saved.warning, saved.error)
     ) {
       localStorage.setItem(prefKey, JSON.stringify(pref));
     }
@@ -131,11 +130,10 @@ export function bindMotors(
   root.innerHTML = `<div class="mi-alarms" hidden aria-label="Температурные предупреждения и ошибки"></div>
   <div class="mi-scroll">
   <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Температура физических приводов"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div></section>
-  <aside class="mi-rail"><div class="mi-controls"><label class="mi-field">ПАРАМЕТР НА КАРТЕ<select data-mi-mode>${keys.map((k) => `<option value="${k}">${metrics[k].label}</option>`).join("")}</select></label>
-  <details class="mi-options"><summary>Отображать всегда</summary><div>${keys.map((k) => `<label><input type="checkbox" data-mi-pin="${k}"/>${metrics[k].label}</label>`).join("")}</div></details>
+  <aside class="mi-rail"><div class="mi-controls">
+  <details class="mi-options"><summary>Параметры на карте</summary><div>${keys.map((k) => `<label><input type="checkbox" data-mi-pin="${k}"/>${metrics[k].label}</label>`).join("")}</div></details>
   <details class="mi-options"><summary>Пороги температуры</summary><form class="mi-limits"><small>Общие для 22 моторов. Только для отображения, не заводские пределы.</small><label>Предупреждение, °C<input name="warning" type="number" min="0" max="255" step="any" required /></label><label>Ошибка, °C<input name="error" type="number" min="0" max="255" step="any" required /></label><button type="submit">Применить</button><small role="status" data-mi-note></small></form></details></div>
   <section class="mi-detail" aria-label="Выбранный привод"></section></aside></div></div>`;
-  root.querySelector<HTMLSelectElement>("[data-mi-mode]")!.value = pref.mode;
   root.querySelectorAll<HTMLInputElement>("[data-mi-pin]").forEach((x) => {
     x.checked = pref.pins.includes(x.dataset.miPin as Metric);
   });
@@ -172,7 +170,7 @@ export function bindMotors(
           .join("")
       : "";
     const lineKeys = states.map((s, i) =>
-      measured(metricsFor(pref.mode, pref.pins, s), values[i]),
+      measured(metricsFor(pref.pins, s), values[i]),
     );
     const rowH = Math.max(
       43,
@@ -246,12 +244,7 @@ export function bindMotors(
   }
   root.addEventListener("change", (e) => {
     const target = e.target;
-    if (target instanceof HTMLSelectElement && isMetric(target.value))
-      pref.mode = target.value;
-    else if (
-      target instanceof HTMLInputElement &&
-      isMetric(target.dataset.miPin)
-    ) {
+    if (target instanceof HTMLInputElement && isMetric(target.dataset.miPin)) {
       const k = target.dataset.miPin;
       pref.pins = target.checked
         ? [...new Set([...pref.pins, k])]

@@ -14,7 +14,7 @@ test("thermal alarms include each boundary and stay visible for other metrics", 
   assert.equal(severity(0, defaults), "normal");
   assert.equal(severity(defaults.warning, defaults), "warning");
   assert.equal(severity(defaults.error, defaults), "error");
-  assert.deepEqual(metricsFor("velocity", ["position"], "error"), [
+  assert.deepEqual(metricsFor(["velocity", "position"], "error"), [
     "velocity",
     "position",
     "temperature",
@@ -26,11 +26,12 @@ test("preferences reject invalid bounds and unsafe or unknown metric names", () 
     decodeSettings({ ...defaults, warning: 90, error: 70 }),
     defaults,
   );
-  assert.deepEqual(decodeSettings({ ...defaults, version: 2 }), defaults);
-  assert.deepEqual(decodeSettings({ ...defaults, mode: "evil" }), defaults);
+  assert.deepEqual(decodeSettings({ ...defaults, version: 3 }), defaults);
+  assert.deepEqual(decodeSettings({ ...defaults, pins: [] }).pins, []);
   assert.deepEqual(
     decodeSettings({
       ...defaults,
+      version: 1,
       mode: "torque",
       pins: ["current", "position", "torque", "velocity"],
       warning: 41,
@@ -38,8 +39,7 @@ test("preferences reject invalid bounds and unsafe or unknown metric names", () 
     }),
     {
       ...defaults,
-      mode: "temperature",
-      pins: ["position", "velocity"],
+      pins: ["temperature", "position", "velocity"],
       warning: 41,
       error: 59,
     },
