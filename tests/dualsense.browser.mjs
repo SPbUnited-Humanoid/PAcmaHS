@@ -36,6 +36,8 @@ test("DualSense shows connection, drives both joystick panels, and drops input o
         invoke: async (name) => {
           if (name === "check_app_update") return null;
           window.calls.add(name);
+          if (name === "k1_list_profiles")
+            return { readerAvailable: false, profiles: [] };
           if (name !== "dualsense_snapshot") throw new Error(name);
           window.polls++;
           return window.pad;
@@ -141,6 +143,7 @@ test("DualSense shows connection, drives both joystick panels, and drops input o
     assert.equal(await status.getAttribute("data-connected"), "false");
     assert.deepEqual(await page.evaluate(() => [...window.calls]), [
       "dualsense_snapshot",
+      "k1_list_profiles",
     ]);
   } finally {
     await page.close();
