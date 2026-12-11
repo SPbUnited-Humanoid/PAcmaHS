@@ -510,8 +510,8 @@ test("compact preview keeps full width and commits its projected order without m
     assert(cam && cam.y + cam.height * 0.25 > view.y);
     await page.mouse.move(cam.x + cam.width * 0.5, cam.y + cam.height * 0.25);
     const slot = page.locator('[data-dock-slot="motion"]');
-    await slot.waitFor();
-    const planned = await slot.boundingBox();
+    await slot.waitFor({ timeout: 2500 });
+    const planned = await slot.boundingBox({ timeout: 2000 });
     assert(planned);
     assert.equal(planned.width, before.width);
     assert.equal(await page.locator("[data-dock-animating]").count(), 0);
@@ -550,7 +550,7 @@ test("docking preserves a moved table and split resizing uses the new pane", asy
     await page.mouse.down();
     await page.mouse.move(camera.x + 5, camera.y + camera.height / 2);
     const slot = page.locator('[data-dock-slot="joints"]');
-    await slot.waitFor();
+    await slot.waitFor({ timeout: 2500 });
     await page.mouse.up();
     assert.equal(await scroll.evaluate((el) => el.scrollTop), startScroll);
 
@@ -570,6 +570,60 @@ test("docking preserves a moved table and split resizing uses the new pane", asy
       resized && Math.abs(resized.width - pane.width - 35) <= 1,
       "the divider starts from the actual committed pane width",
     );
+  } finally {
+    await page.close();
+  }
+});
+
+test("retargets only across the current visible panels and accepts the live slot", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: sizes[0],
+    reducedMotion: "reduce",
+  });
+  try {
+    await page.goto(fixture.url);
+    const status = page.locator('[data-panel="joints"]');
+    const motion = page.locator('[data-panel="motion"]');
+    const head = page.locator('[data-panel="head"]');
+    const start = await status.locator(".panel-header").boundingBox();
+    const oldMotion = await motion.boundingBox();
+    assert(start && oldMotion);
+    await page.mouse.move(start.x + start.width * 0.45, start.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(
+      oldMotion.x + 5,
+      oldMotion.y + oldMotion.height * 0.5,
+    );
+    const slot = page.locator('[data-dock-slot="joints"]');
+    await slot.waitFor({ timeout: 2000 });
+    assert.equal(await motion.getAttribute("data-dock"), "left");
+
+    const visibleMotion = await motion.boundingBox();
+    assert(visibleMotion && oldMotion.x > visibleMotion.x + 8);
+    const y = visibleMotion.y + visibleMotion.height * 0.5;
+    await page.mouse.move(oldMotion.x + 8, y);
+    const planBefore = await slot.boundingBox();
+    // Cross the old border while staying over the same visible Motion pane.
+    await page.mouse.move(oldMotion.x - 8, y, { steps: 4 });
+    assert.deepEqual(await slot.boundingBox({ timeout: 1000 }), planBefore);
+    assert.equal(await motion.getAttribute("data-dock"), "left");
+
+    const visibleHead = await head.boundingBox();
+    assert(visibleHead);
+    await page.mouse.move(
+      visibleHead.x + 9,
+      visibleHead.y + visibleHead.height * 0.5,
+    );
+    assert.equal(await head.getAttribute("data-dock"), "left");
+    const plan = await slot.boundingBox();
+    assert(plan);
+    await page.mouse.move(
+      plan.x + plan.width * 0.5,
+      plan.y + plan.height * 0.5,
+    );
+    assert.deepEqual(await slot.boundingBox(), plan);
+    await page.mouse.up();
+    assert.deepEqual(await status.boundingBox(), plan);
   } finally {
     await page.close();
   }

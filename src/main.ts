@@ -7,7 +7,8 @@ import {
   asDockTransform,
   dockDuration,
   dockEasing,
-  dockTargetAt,
+  nearestDockEdge,
+  type DockTarget,
   reduceDockMotion,
 } from "./dock-preview";
 import { exportLayout } from "./layout-export";
@@ -779,15 +780,9 @@ function beginDockDrag(
   const bounds = card.getBoundingClientRect();
   const maxWidth = canvas.clientWidth;
   const maxHeight = canvas.clientHeight;
-  const initialScroll = { x: viewport.scrollLeft, y: viewport.scrollTop };
   const sourceScroll = snapshotDockScroll(card);
   const restoreSourceScroll = () => restoreDockScroll(sourceScroll);
 
-  const hitBoxes = new Map(
-    [...panelElements].map(
-      ([key, pane]) => [key, pane.getBoundingClientRect()] as const,
-    ),
-  );
   const initialGeometry = compact
     ? JSON.stringify(compactLayout(base))
     : JSON.stringify(base);
@@ -807,7 +802,8 @@ function beginDockDrag(
   let ghost: HTMLElement | undefined;
   let projected: { tree: Layout; visible: Layout } | undefined;
 
-  const locate = (x: number, y: number) => {
+  type Hit = HTMLElement | "slot" | "gap" | "outside";
+  const locate = (x: number, y: number): Hit => {
     const view = viewport.getBoundingClientRect();
     if (
       x < view.left ||
@@ -815,16 +811,15 @@ function beginDockDrag(
       y < view.top ||
       y >= view.top + viewport.clientHeight
     )
-      return;
-    return dockTargetAt(
-      x + viewport.scrollLeft - initialScroll.x,
-      y + viewport.scrollTop - initialScroll.y,
-      hitBoxes,
-      id,
-      compact,
-    );
+      return "outside";
+    // Browser hit-testing follows the live paint order, including animated
+    // panel outlines. Pointer capture does not interfere with elementFromPoint.
+    const element = document.elementFromPoint(x, y);
+    if (slot.contains(element)) return "slot";
+    const pane = element?.closest<HTMLElement>(".panel[data-panel]");
+    return pane && pane !== card && canvas.contains(pane) ? pane : "gap";
   };
-  const keyOf = (target: ReturnType<typeof locate>) =>
+  const keyOf = (target: DockTarget | undefined) =>
     target ? target.id + ":" + target.edge : "";
   const measure = () => {
     if (!slot.isConnected) return;
@@ -865,7 +860,7 @@ function beginDockDrag(
     }
     measure();
   };
-  const shift = (target: ReturnType<typeof locate>) => {
+  const shift = (target: DockTarget | undefined) => {
     const key = keyOf(target);
     if (key === hoverKey) return;
     hoverKey = key;
@@ -920,7 +915,6 @@ function beginDockDrag(
     document.removeEventListener("keydown", keydown, true);
     window.removeEventListener("blur", abort);
     window.removeEventListener("resize", abort);
-    viewport.removeEventListener("scroll", onScroll);
     canvas.removeEventListener("pointermove", move);
     canvas.removeEventListener("pointerup", finish);
     canvas.removeEventListener("pointercancel", cancel);
@@ -944,19 +938,37 @@ function beginDockDrag(
   };
   let lastX = start.clientX;
   let lastY = start.clientY;
-  const onScroll = () => {
-    if (ghost) shift(locate(lastX, lastY));
+  const retarget = (hit: Hit, previous: Hit, x: number, y: number) => {
+    if (hit === "outside") {
+      shift(undefined);
+    } else if (hit instanceof HTMLElement && (hit !== previous || !projected)) {
+      const id = hit.dataset.panel;
+      if (isPanel(id)) {
+        shift({
+          id,
+          edge: nearestDockEdge(x, y, hit.getBoundingClientRect(), compact),
+        });
+      }
+    }
+    // The slot and thin gutters keep the displayed projection intact. In
+    // particular, entering the slot never targets the panel that used to be there.
   };
   const move = (event: PointerEvent) => {
     if (event.pointerId !== pointer) return;
-    lastX = event.clientX;
-    lastY = event.clientY;
+    const x = event.clientX;
+    const y = event.clientY;
     if (!ghost) {
-      if (Math.hypot(lastX - start.clientX, lastY - start.clientY) < 5) return;
+      if (Math.hypot(x - start.clientX, y - start.clientY) < 5) return;
       startGhost();
     }
-    positionGhost(lastX, lastY);
-    shift(locate(lastX, lastY));
+    positionGhost(x, y);
+    const hit = locate(x, y);
+    // Compare both pointer samples in the *same* visible frame. A FLIP
+    // transition moving a pane underneath a near-stationary pointer isn't
+    // a pointer crossing and must not flip the preview back.
+    retarget(hit, locate(lastX, lastY), x, y);
+    lastX = x;
+    lastY = y;
   };
   const cancel = (event: PointerEvent) => {
     if (event.pointerId === pointer) abort();
@@ -966,7 +978,7 @@ function beginDockDrag(
     if (
       !ghost ||
       !projected ||
-      keyOf(locate(event.clientX, event.clientY)) !== hoverKey
+      locate(event.clientX, event.clientY) === "outside"
     ) {
       abort();
       return;
@@ -1018,7 +1030,6 @@ function beginDockDrag(
   document.addEventListener("keydown", keydown, true);
   window.addEventListener("blur", abort);
   window.addEventListener("resize", abort);
-  viewport.addEventListener("scroll", onScroll, { passive: true });
   canvas.addEventListener("pointermove", move);
   canvas.addEventListener("pointerup", finish);
   canvas.addEventListener("pointercancel", cancel);

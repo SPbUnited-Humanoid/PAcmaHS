@@ -6,30 +6,24 @@ export const dockEasing = "cubic-bezier(.22,.82,.22,1)";
 export const reduceDockMotion = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-// Translate stable pre-gesture panel bounds when the compact canvas scrolls.
-// Never hit-test an animated panel, which may move out from under the pointer.
-export function dockTargetAt(
+// The rect is sampled from the painted panel, including its current FLIP
+// transform. The side is chosen on entry, not by hidden mid-panel boundaries.
+export function nearestDockEdge(
   x: number,
   y: number,
-  bounds: ReadonlyMap<Panel, DOMRect>,
-  moving: Panel,
+  box: DOMRect,
   compact: boolean,
-): DockTarget | undefined {
-  for (const [id, box] of bounds) {
-    if (x < box.left || x >= box.right || y < box.top || y >= box.bottom)
-      continue;
-    if (id === moving) return;
-    const dy = (y - box.top) / box.height;
-    if (compact) return { id, edge: dy < 0.5 ? "top" : "bottom" };
-    const dx = (x - box.left) / box.width;
-    const edges: [number, Edge][] = [
-      [dx, "left"],
-      [1 - dx, "right"],
-      [dy, "top"],
-      [1 - dy, "bottom"],
-    ];
-    return { id, edge: edges.reduce((a, b) => (a[0] <= b[0] ? a : b))[1] };
-  }
+): Edge {
+  const dy = (y - box.top) / box.height;
+  if (compact) return dy < 0.5 ? "top" : "bottom";
+  const dx = (x - box.left) / box.width;
+  const edges: [number, Edge][] = [
+    [dx, "left"],
+    [1 - dx, "right"],
+    [dy, "top"],
+    [1 - dy, "bottom"],
+  ];
+  return edges.reduce((a, b) => (a[0] <= b[0] ? a : b))[1];
 }
 
 export function asDockTransform(

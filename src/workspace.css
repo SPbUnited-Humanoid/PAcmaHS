@@ -282,7 +282,8 @@ main {
   background: repeating-linear-gradient(130deg, #342c4d 0 1px, #2b2540 1px 9px);
   color: #eee5ff;
   text-align: center;
-  pointer-events: none;
+  position: relative;
+  z-index: 2;
 }
 .panel-dock-slot span {
   border: 1px solid #7361a6;
