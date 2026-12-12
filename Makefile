@@ -28,6 +28,7 @@ help:
 	  '  sim-test      Проверить WebSocket и штатный читатель с NUSim' \
 	  '  sim-panels    Проверить модули в Playwright на данных читателя' \
 	  '  sim-scenario  Повторять появление и потерю мяча с камерой' \
+	  '  sim-measure   Измерить частоты локальных потоков за 10 с модели' \
 	  '  sim-brain     Проверить решения RoboCup Demo и остановку игры' \
 	  '  sim-vision    Передать 40 кадров NUSim через vision в brain' \
 	  '' 'Сборка и установка' \
@@ -67,7 +68,7 @@ test-ui:
 build:
 	@npm run build
 
-.PHONY: sim-build sim-smoke sim sim-camera sim-test sim-panels sim-scenario sim-brain sim-vision
+.PHONY: sim-build sim-smoke sim sim-camera sim-test sim-panels sim-scenario sim-measure sim-brain sim-vision
 sim-build:
 	docker build -t pacmahs-k1:sim sim/k1
 
@@ -88,6 +89,9 @@ sim-panels: sim-build
 
 sim-scenario: sim-build
 	node sim/k1/run.mjs --camera --scenario
+
+sim-measure: sim-build
+	node sim/k1/run.mjs --measure
 
 sim-brain:
 	docker build --target fixtures -t pacmahs-k1:brain sim/k1/brain

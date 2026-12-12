@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -39,6 +40,7 @@ int main(int argc, char** argv) try {
     params.seed = 42;
     params.from_start = true;
     OdometryModel odometry(params);
+    OdometryModel::Estimate origin;
     std::unique_ptr<HeadCamera> head;
     if (camera) head = std::make_unique<HeadCamera>(model);
 
@@ -56,8 +58,23 @@ int main(int argc, char** argv) try {
             base.z < 0.50 || base.z > 0.60) {
             throw std::runtime_error("expected one standing K1 and a ball");
         }
-        const auto& odom = odometry.update(robot.sim_time, base.x, base.y, imu.rpy[2],
+        // Use the base orientation just like NUSim's StatePublisher. IMU is a separate sensor.
+        const auto& [w, x, y, z] = base.quat;
+        const double yaw = std::atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
+        const auto& odom = odometry.update(robot.sim_time, base.x, base.y, yaw,
                                            base.lin_vel[0], base.lin_vel[1], base.ang_vel[2]);
+        if (smoke && scenario) {
+            if (tick == 1) origin = {base.x, base.y, yaw};
+            if (tick == 400) {
+                const auto actual = OdometryModel::from_start({base.x, base.y, yaw}, origin);
+                // Test diagnostics only. Never feed pose truth to the bridge or soccer nodes.
+                std::cerr << nlohmann::json{
+                    {"base_displacement_m", std::hypot(actual.x, actual.y)},
+                    {"odometry_displacement_m", std::hypot(odom.x, odom.y)},
+                    {"position_error_m", std::hypot(odom.x - actual.x, odom.y - actual.y)},
+                }.dump() << std::endl;
+            }
+        }
         nlohmann::json sample = {
             {"ns", robot.step_count * 1000000ULL},
             {"rpy", imu.rpy}, {"gyro", imu.gyro}, {"acc", imu.acc},

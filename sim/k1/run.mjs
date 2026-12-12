@@ -3,10 +3,14 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { bridge } from "./bridge.mjs";
+import { measure } from "./measure.mjs";
 
-const args = process.argv.slice(2);
+const measuring = process.argv[2] === "--measure" && process.argv.length === 3;
+const args = measuring ? ["--camera", "--scenario"] : process.argv.slice(2);
 if (args.some((arg) => !["--camera", "--scenario"].includes(arg)))
-  throw new Error("Usage: node sim/k1/run.mjs [--camera] [--scenario]");
+  throw new Error(
+    "Usage: node sim/k1/run.mjs [--camera] [--scenario] | --measure",
+  );
 const camera = args.includes("--camera");
 const server = await bridge({ camera });
 const name = "pacmahs-sim-" + randomUUID();
@@ -57,6 +61,14 @@ try {
         "Симулятор · ws://127.0.0.1:8765/ · только чтение · " +
           (camera ? "камера включена" : "без рендера"),
       );
+      if (measuring) {
+        measure()
+          .catch((error) => {
+            console.error(error);
+            process.exitCode = 1;
+          })
+          .finally(stop);
+      }
     }
   }
   const [code] = await done;

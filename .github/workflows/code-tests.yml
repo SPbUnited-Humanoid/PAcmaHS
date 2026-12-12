@@ -42,7 +42,7 @@ jobs:
         run: npm run test:rust
       - name: Check the real K1 simulator and desktop reader
         if: runner.os == 'Linux'
-        run: make sim-smoke sim-test
+        run: make sim-smoke sim-test sim-measure
       - name: Check wide and compact panels with real simulator data
         if: runner.os == 'Linux'
         run: |

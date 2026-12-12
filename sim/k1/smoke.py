@@ -35,5 +35,18 @@ def run(camera=False):
     return samples
 
 
+def check_standing_drift():
+    result = subprocess.run(["./k1", "--smoke", "--scenario"], timeout=30, check=True,
+                            capture_output=True)
+    samples = [json.loads(line) for line in result.stdout.splitlines()]
+    assert len(samples) == 400 and samples[-1]["ns"] == 8_000_000_000
+    stats = json.loads(result.stderr)
+    assert stats["base_displacement_m"] < 0.02
+    assert math.isclose(stats["odometry_displacement_m"], math.hypot(*samples[-1]["odom"][:2]))
+    assert 0 < stats["position_error_m"] <= stats["odometry_displacement_m"] + stats["base_displacement_m"]
+    print("Stationary test (0.02 to 8.00 s):", stats)
+
+
 if __name__ == "__main__":
     assert run() == run(True), "rendering changed the seeded rollout"
+    check_standing_drift()
