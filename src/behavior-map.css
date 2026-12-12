@@ -87,7 +87,7 @@
 
 @media (hover: hover) {
   .behavior-map-art .map-zone:hover > .map-hit {
-    stroke: rgb(182 166 255 / 55%);
+    stroke: var(--map-hover);
   }
 }
 
@@ -118,6 +118,6 @@
     .behavior-map-art:has([data-parents~="keeper-freekick"]:hover)
     [data-module="keeper-freekick"]
     > .map-hit {
-    stroke: rgb(182 166 255 / 42%);
+    stroke: var(--map-parent-hover);
   }
 }
