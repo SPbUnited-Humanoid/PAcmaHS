@@ -75,5 +75,5 @@ jobs:
       - name: Install browser
         if: runner.os != 'Linux'
         run: npm exec --no -- playwright install ${{ matrix.browser }}
-      - name: Check dashboard at different window sizes
+      - name: Check dashboard sizes, interactions and Appearance
         run: npm run test:ui
