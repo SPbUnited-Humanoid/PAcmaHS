@@ -88,3 +88,27 @@ macOS or Linux, not maintained separately by hand. After changing `telemetry.idl
 run `python3 generate-wire.py --idlc /path/to/cyclone-0.10.5/bin/idlc` on macOS
 or Linux. Add `--check` to verify that the outputs exactly match regeneration.
 CMake refuses to compile the Windows descriptors if the IDL fingerprint changes.
+
+## Prepare a profile at the field
+
+Start with only the intended K1 on a trusted network segment. From the
+**computer** that will run PAcmaHS, run the newly built helper:
+
+```sh
+pacmahs-k1-sdk-reader --discover <computer-ipv4> 0 5000
+```
+
+This reports currently matched participant GUIDs separately for LowState and
+battery. It sends DDS discovery/subscription traffic but no robot command,
+writes no file, and does not connect the app. A match does not prove robot
+identity or that samples are arriving. Compare with the robot offline and then
+online on the isolated segment. Do not select a source on a shared network from
+this output alone. If battery origin is unclear, omit the battery pin. If
+LowState origin is unclear, stop before creating a profile.
+
+Insert only independently confirmed GUIDs in
+[`k1-bindings.json`](../../docs/k1-workspace.md#выбор-робота), then choose the
+profile in PAcmaHS. Confirm that joints and head readings arrive, and that
+disconnect clears them. If battery was pinned, compare its reading with Studio.
+After a robot-side DDS restart, rerun discovery and reverify the profile rather
+than reusing a stale GUID. No changes to the robot are required.
