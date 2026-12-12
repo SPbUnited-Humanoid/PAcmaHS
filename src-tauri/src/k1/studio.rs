@@ -1,8 +1,9 @@
 use super::{
-    Reason,
+    Battery, CameraFrame, ImuReading, Odometry, Reason,
     sdk::ReaderState,
-    telemetry::{BridgeJoints, Received},
+    telemetry::{BridgeJoints, BridgeLowState, Received, Telemetry},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -150,8 +151,8 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
     }
 
     socket.get_mut().handshake_deadline = None;
-    let mut matched = None;
-    let mut next = Instant::now();
+    let mut matched = [None; TOPICS.len()];
+    let mut next = [Instant::now(); TOPICS.len()];
     while !stop.load(Ordering::Relaxed) {
         match socket.read() {
             Ok(Message::Text(text)) => {
@@ -160,50 +161,61 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
                 if v["op"] == "advertise" {
                     let channels: Vec<Channel> = serde_json::from_value(v["channels"].clone())
                         .map_err(|_| Reason::SdkReaderOutputInvalid)?;
-                    for channel in channels {
-                        if channel.topic != "/joint_states"
-                            || channel.encoding != "cdr"
-                            || channel.schema_name != "sensor_msgs/msg/JointState"
-                        {
+                    let mut subscriptions = Vec::new();
+                    for c in channels {
+                        if c.encoding != "cdr" {
                             continue;
                         }
-                        if matched == Some(channel.id) {
+                        let Some(i) = TOPICS.iter().position(|(topic, schema, _)| {
+                            c.topic == *topic && c.schema_name == *schema
+                        }) else {
+                            continue;
+                        };
+                        if matched[i] == Some(c.id) {
                             continue;
                         }
-                        if matched.is_some() {
+                        if matched[i].is_some() || matched.contains(&Some(c.id)) {
                             return Err(Reason::TargetIdentityUnverified);
                         }
-                        // This is the only data operation the client can send.
+                        subscriptions.push(json!({"id":i+1, "channelId":c.id}));
+                        matched[i] = Some(c.id);
+                    }
+                    if !subscriptions.is_empty() {
+                        // This is the only application operation we send: no publish, services,
+                        // parameter writes or device commands, even when the bridge offers them.
                         socket
                             .send(Message::Text(
-                                json!({"op":"subscribe","subscriptions":[
-                                    {"id":1,"channelId":channel.id}
-                                ]})
-                                .to_string()
-                                .into(),
+                                json!({"op":"subscribe","subscriptions":subscriptions})
+                                    .to_string()
+                                    .into(),
                             ))
                             .map_err(|_| Reason::SdkReaderExited)?;
-                        matched = Some(channel.id);
                     }
-                } else if v["op"] == "unadvertise"
-                    && matched.is_some_and(|id| {
-                        v["channelIds"]
-                            .as_array()
-                            .is_some_and(|ids| ids.iter().any(|v| v == id))
-                    })
-                {
-                    return Err(Reason::SdkReaderExited);
+                } else if v["op"] == "unadvertise" {
+                    let mut state = state.lock().unwrap();
+                    for (i, slot) in matched.iter_mut().enumerate() {
+                        if slot.is_some_and(|id| {
+                            v["channelIds"]
+                                .as_array()
+                                .is_some_and(|ids| ids.iter().any(|v| v == id))
+                        }) {
+                            if i == 0 {
+                                return Err(Reason::SdkReaderExited);
+                            }
+                            *slot = None;
+                            clear_topic(i, &mut state.telemetry);
+                        }
+                    }
                 }
             }
-            Ok(Message::Binary(bytes))
-                if matched.is_some()
-                    && bytes.get(..5) == Some(&[1, 1, 0, 0, 0])
-                    && Instant::now() >= next =>
-            {
-                if let Some(frame) = bytes.get(13..).and_then(decode_joint_state) {
-                    let now = Instant::now();
-                    next = now + Duration::from_millis(40);
-                    state.lock().unwrap().telemetry.bridge_joints = Some(Received::new(frame, now));
+            Ok(Message::Binary(bytes)) => {
+                let Some(i) = subscription_slot(&bytes).filter(|i| matched[*i].is_some()) else {
+                    continue;
+                };
+                let now = Instant::now();
+                if now >= next[i] {
+                    next[i] = now + Duration::from_millis(TOPICS[i].2);
+                    receive_topic(i, &bytes[13..], now, state);
                 }
             }
             Ok(Message::Close(_)) => break,
@@ -220,6 +232,56 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
         }
     }
     Ok(())
+}
+
+// Keep subscription IDs stable and independent of the robot's channel IDs.
+const TOPICS: [(&str, &str, u64); 5] = [
+    ("/joint_states", "sensor_msgs/msg/JointState", 40),
+    ("/low_state", "booster_interface/msg/LowState", 40),
+    ("/battery_state", "booster_interface/msg/BatteryState", 200),
+    (
+        "/booster_video_stream",
+        "sensor_msgs/msg/CompressedImage",
+        250,
+    ),
+    ("/odometer_state", "booster_interface/msg/Odometer", 100),
+];
+
+fn subscription_slot(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 13 || bytes[0] != 1 {
+        return None;
+    }
+    let id = u32::from_le_bytes(bytes.get(1..5)?.try_into().ok()?);
+    let slot = usize::try_from(id.checked_sub(1)?).ok()?;
+    (slot < TOPICS.len()).then_some(slot)
+}
+
+fn receive_topic(i: usize, payload: &[u8], now: Instant, state: &Mutex<ReaderState>) {
+    macro_rules! read {
+        ($decoder:ident, $field:ident) => {
+            if let Some(value) = $decoder(payload) {
+                state.lock().unwrap().telemetry.$field = Some(Received::new(value, now));
+            }
+        };
+    }
+    match i {
+        0 => read!(decode_joint_state, bridge_joints),
+        1 => read!(decode_low_state, bridge_low_state),
+        2 => read!(decode_battery, battery),
+        3 => read!(decode_camera, bridge_camera),
+        4 => read!(decode_odometry, bridge_odometry),
+        _ => {}
+    }
+}
+
+fn clear_topic(i: usize, state: &mut Telemetry) {
+    match i {
+        1 => state.bridge_low_state = None,
+        2 => state.battery = None,
+        3 => state.bridge_camera = None,
+        4 => state.bridge_odometry = None,
+        _ => {}
+    }
 }
 
 pub(super) const NAMES: [&str; 22] = [
@@ -280,6 +342,99 @@ impl<'a> Cdr<'a> {
             })
             .collect()
     }
+}
+
+fn cdr(bytes: &[u8]) -> Option<Cdr<'_>> {
+    (bytes.get(..2)? == [0, 1]).then_some(Cdr {
+        bytes: bytes.get(4..)?,
+        offset: 0,
+    })
+}
+fn floats<const N: usize>(c: &mut Cdr<'_>) -> Option<[f32; N]> {
+    let mut values = [0.; N];
+    for v in &mut values {
+        *v = f32::from_le_bytes(c.take(4, 4)?.try_into().ok()?);
+        if !v.is_finite() {
+            return None;
+        }
+    }
+    Some(values)
+}
+
+fn decode_low_state(bytes: &[u8]) -> Option<BridgeLowState> {
+    // CDR1 K1: 9 IMU floats, 22 physical motors, then 22 serial (kinematic) joints.
+    // The serial array's temperature field is zero on this firmware; do not use it.
+    if bytes.len() != 1632 {
+        return None;
+    }
+    let mut c = cdr(bytes)?;
+    let imu = ImuReading {
+        rpy: floats(&mut c)?,
+        gyro: floats(&mut c)?,
+        acc: floats(&mut c)?,
+    };
+    if c.count()? != NAMES.len() {
+        return None;
+    }
+    let mut motor_temperature = [0; 22];
+    let mut motor_mode = [0; 22];
+    for (temperature, mode) in motor_temperature.iter_mut().zip(&mut motor_mode) {
+        let motor = c.take(36, 4)?;
+        *temperature = motor[20];
+        *mode = motor[0];
+    }
+    if c.count()? != NAMES.len() {
+        return None;
+    }
+    c.take(36 * NAMES.len(), 4)?;
+    (c.offset == c.bytes.len()).then_some(BridgeLowState {
+        imu,
+        motor_temperature,
+        motor_mode,
+    })
+}
+
+fn decode_battery(bytes: &[u8]) -> Option<Battery> {
+    if bytes.len() != 20 {
+        return None;
+    }
+    let [voltage_v, current_a, percent, _average_voltage] = floats(&mut cdr(bytes)?)?;
+    (voltage_v > 0. && (0. ..=100.).contains(&percent)).then_some(Battery {
+        percent,
+        voltage_v,
+        current_a,
+    })
+}
+
+fn decode_odometry(bytes: &[u8]) -> Option<Odometry> {
+    if bytes.len() != 16 {
+        return None;
+    }
+    let [x, y, theta] = floats(&mut cdr(bytes)?)?;
+    Some(Odometry { x, y, theta })
+}
+
+fn decode_camera(bytes: &[u8]) -> Option<CameraFrame> {
+    let mut c = cdr(bytes)?;
+    c.take(8, 4)?; // ROS timestamp
+    c.string()?; // frame_id
+    if !matches!(c.string()?, "jpeg" | "jpg") {
+        return None;
+    }
+    let n = c.count()?;
+    if !(4..=512 * 1024).contains(&n) {
+        return None;
+    }
+    let jpeg = c.take(n, 1)?;
+    if c.offset != c.bytes.len()
+        || !jpeg.starts_with(&[0xff, 0xd8])
+        || !jpeg.ends_with(&[0xff, 0xd9])
+    {
+        return None;
+    }
+    Some(CameraFrame {
+        jpeg_base64: BASE64.encode(jpeg),
+    })
 }
 
 fn decode_joint_state(bytes: &[u8]) -> Option<BridgeJoints> {
@@ -358,6 +513,64 @@ mod tests {
         num(&mut b, 0);
         num(&mut b, 0);
         [[0, 1, 0, 0].as_slice(), &b].concat()
+    }
+    #[test]
+    fn separate_physical_motor_temperature_from_kinematic_joint_fields() {
+        let mut b = vec![0, 1, 0, 0];
+        for i in 1..=9 {
+            b.extend((i as f32).to_le_bytes());
+        }
+        for physical in [true, false] {
+            b.extend(22u32.to_le_bytes());
+            for i in 0..22 {
+                let mut motor = [0; 36];
+                motor[0] = if physical { 3 } else { 0 };
+                motor[20] = if physical { 35 + i } else { 0 };
+                b.extend(motor);
+            }
+        }
+        let low = decode_low_state(&b).unwrap();
+        assert_eq!(low.motor_temperature[14], 49);
+        assert_eq!(low.motor_mode[14], 3);
+        assert_eq!(low.imu.rpy, [1., 2., 3.]);
+        assert_eq!(low.imu.gyro, [4., 5., 6.]);
+        assert_eq!(low.imu.acc, [7., 8., 9.]);
+        let mut invalid_count = b.clone();
+        invalid_count[40] = 21;
+        assert!(decode_low_state(&invalid_count).is_none());
+        assert!(decode_low_state(&b[..b.len() - 1]).is_none());
+        b[4..8].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(decode_low_state(&b).is_none());
+    }
+
+    #[test]
+    fn bridge_decodes_only_the_expected_jpeg_and_preserves_a_measured_zero_soc() {
+        let mut j = Vec::new();
+        num(&mut j, 0);
+        num(&mut j, 0);
+        text(&mut j, "optical");
+        text(&mut j, "jpeg");
+        num(&mut j, 4);
+        j.extend([0xff, 0xd8, 0xff, 0xd9]);
+        let mut c = [vec![0, 1, 0, 0], j].concat();
+        assert_eq!(decode_camera(&c).unwrap().jpeg_base64, "/9j/2Q==");
+        *c.last_mut().unwrap() = 0;
+        assert!(decode_camera(&c).is_none());
+        assert!(decode_camera(&c[..10]).is_none());
+        let make = |values: &[f32]| {
+            let mut b = vec![0, 1, 0, 0];
+            for v in values {
+                b.extend(v.to_le_bytes());
+            }
+            b
+        };
+        let batt = decode_battery(&make(&[48., -2., 0., 47.])).unwrap();
+        assert_eq!(batt.percent, 0.);
+        assert_eq!(batt.current_a, -2.);
+        assert!(decode_battery(&make(&[48., 0., 101., 47.])).is_none());
+        assert!(decode_battery(&make(&[0., 0., 0., 0.])).is_none());
+        assert_eq!(decode_odometry(&make(&[0., -0.5, 0.25])).unwrap().y, -0.5);
+        assert!(decode_odometry(&make(&[0., f32::NAN, 1.])).is_none());
     }
     #[test]
     fn maps_by_name_and_never_fills_absent_velocity() {

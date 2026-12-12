@@ -2681,6 +2681,7 @@ dependencies = [
 name = "pacmahs"
 version = "0.2.0"
 dependencies = [
+ "base64 0.21.7",
  "gilrs",
  "objc2-core-foundation",
  "objc2-io-kit",

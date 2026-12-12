@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Read};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use super::dto::{HeadAngles, JointTemperature};
+use super::dto::{CameraFrame, HeadAngles, JointTemperature, Odometry};
 
 // Serial feedback order, from JointIndexK1. The ankle labels keep the SDK's
 // upper/lower ordering until the mapping to Studio joint names is verified.
@@ -192,10 +192,20 @@ pub(super) struct BridgeJoints {
     pub velocity: [Option<f32>; 22],
 }
 
+pub(super) struct BridgeLowState {
+    pub imu: ImuReading,
+    // These are physical actuators, not the kinematic ankle pitch/roll axes.
+    pub motor_temperature: [u8; 22],
+    pub motor_mode: [u8; 22],
+}
+
 #[derive(Default)]
 pub(super) struct Telemetry {
     pub low_state: Option<Received<Box<LowState>>>,
     pub bridge_joints: Option<Received<BridgeJoints>>,
+    pub bridge_low_state: Option<Received<BridgeLowState>>,
+    pub bridge_camera: Option<Received<CameraFrame>>,
+    pub bridge_odometry: Option<Received<Odometry>>,
     pub battery: Option<Received<Battery>>,
 }
 

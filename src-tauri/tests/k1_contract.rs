@@ -24,10 +24,11 @@ fn initial_snapshot_has_the_expected_module_ids_and_no_samples() {
             "imu",
             "joints",
             "motion",
+            "odometry",
             "temperatures"
         ]
     );
-    for reading in ["joints", "battery", "temperatures", "imu"] {
+    for reading in ["joints", "battery", "temperatures", "imu", "odometry"] {
         assert_eq!(
             snapshot[reading],
             json!({"status": "unavailable", "reason": "not_connected"})
