@@ -37,3 +37,102 @@
     padding-inline: 7px;
   }
 }
+
+#appearance-accent {
+  min-inline-size: 0;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+#appearance-accent legend {
+  margin-bottom: 5px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.accent-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.accent-choice {
+  position: relative;
+  display: grid;
+  min-height: 38px;
+  min-width: 38px;
+  place-items: center;
+  cursor: pointer;
+}
+
+.accent-choice input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+}
+
+.accent-choice input + span {
+  display: grid;
+  place-items: center;
+  color: var(--fg);
+  transition: box-shadow 120ms ease;
+}
+
+.accent-choice input:focus-visible + span {
+  outline: 2px solid var(--fg);
+  outline-offset: 3px;
+}
+
+.accent-choice input:checked + span {
+  box-shadow:
+    0 0 0 2px var(--dialog),
+    0 0 0 3px var(--accent);
+}
+
+.accent-swatch-color {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--swatch);
+}
+
+.accent-swatch-color::after {
+  content: "✓";
+  color: var(--bg);
+  font-weight: 700;
+  opacity: 0;
+}
+
+.accent-choice input:checked + .accent-swatch-color::after {
+  opacity: 1;
+}
+
+.accent-swatch-default {
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--control);
+  white-space: nowrap;
+}
+
+.accent-choice:hover .accent-swatch-default {
+  background: var(--control-hover);
+}
+
+#appearance-accent-name {
+  min-height: 1.4em;
+  margin: 3px 0 0;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .accent-choice input + span {
+    transition: none;
+  }
+}
