@@ -55,6 +55,7 @@ test("native layout menu manages the same workspace and removes duplicate contro
     await page.goto(fixture.url);
     await page.locator("[data-native-layouts]").waitFor();
     assert.equal(await page.locator("#layouts").isVisible(), false);
+    assert.equal(await page.locator("#appearance-open").isVisible(), false);
     assert.equal(await page.locator("#save").isVisible(), false);
     assert.equal(await page.locator("#add").isVisible(), false);
     assert.equal(await page.locator(".backup").isVisible(), false);
@@ -76,6 +77,20 @@ test("native layout menu manages the same workspace and removes duplicate contro
     await checkCanvasFillsDashboard();
     await page.locator('[data-page="behavior-map"]').click();
     assert.equal(await page.locator("#behavior-map").isVisible(), true);
+    await page.locator('[data-map-zoom="in"]').click();
+    const map = page.locator("#behavior-map svg.behavior-map-art");
+    const width = await map.evaluate((svg) => svg.clientWidth);
+    await native("appearance");
+    await page.locator("#appearance-accent").selectOption("teal");
+    await native("demo"); // A second menu command cannot change the active view under a dialog.
+    await page.locator("#appearance-close").click();
+    assert.equal(
+      await page.locator("html").getAttribute("data-accent"),
+      "teal",
+    );
+    assert.equal(await map.isVisible(), true);
+    assert.equal(await map.evaluate((svg) => svg.clientWidth), width);
+    assert.equal(await page.evaluate(() => window.layoutMenu.demo), false);
     assert.ok(
       await page.evaluate(() =>
         window.layoutMenu.panels.some(
@@ -199,8 +214,168 @@ test("desktop leaves browser controls available when menu synchronization fails"
     await page.goto(fixture.url);
     await page.waitForFunction(() => window.menuAttempted);
     assert.equal(await page.locator("#layouts").isVisible(), true);
+    assert.equal(await page.locator("#appearance-open").isVisible(), true);
     await page.locator("#save").click();
     await page.locator("#save-dialog").waitFor();
+  } finally {
+    await page.close();
+  }
+});
+
+// Keep these on the same Vite/browser worker as the desktop menu bridge.
+const preference = "pacmahs.appearance";
+const readAppearance = (page) =>
+  page.evaluate((key) => JSON.parse(localStorage.getItem(key)), preference);
+
+test("Appearance applies each accent live, preserves the dashboard and remembers the selection", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 1440, height: 900 },
+  });
+  try {
+    await page.goto(fixture.url);
+    const root = page.locator("html");
+    assert.equal(await root.getAttribute("data-theme"), "graphite");
+    await page.locator("#layouts").selectOption("p:0");
+    await page.locator("#demo").click();
+    await page.locator('#demo[aria-pressed="true"]').waitFor();
+    const dashboard = () =>
+      page.evaluate(() => ({
+        layout: localStorage.getItem("pacmahs.workspace.layouts"),
+        state: document.querySelector("#state").textContent,
+        gamepad: getComputedStyle(document.querySelector("#dualsense")).color,
+        chart: Array.from(
+          document.querySelectorAll(".plot .series"),
+          (el) => getComputedStyle(el).stroke,
+        ),
+      }));
+    const before = await dashboard();
+    assert.ok(before.layout && before.chart.length);
+    const stick = await page
+      .locator('[data-panel="motion"] .joystick-pad i')
+      .first()
+      .elementHandle();
+    const tabInk = () =>
+      page
+        .locator('.tabs [aria-current="page"]')
+        .evaluate((el) => getComputedStyle(el).borderBottomColor);
+    const initial = await tabInk();
+    await page.locator("#appearance-open").click();
+    const accents = page.locator("#appearance-accent");
+    assert.equal(
+      await page.locator("#appearance-theme").inputValue(),
+      "graphite",
+    );
+    assert.equal(await accents.inputValue(), "");
+    const colors = new Set();
+    for (const id of ["violet", "teal", "amber", "blue"]) {
+      await accents.selectOption(id);
+      assert.equal(await root.getAttribute("data-accent"), id);
+      const ink = await tabInk();
+      colors.add(ink);
+      assert.equal(
+        await stick.evaluate(
+          (el) => el.isConnected && getComputedStyle(el).backgroundColor,
+        ),
+        ink,
+      );
+      assert.deepEqual(await dashboard(), before);
+    }
+    assert.equal(colors.size, 4);
+    await page.keyboard.press("Escape");
+    await page.locator("#appearance-dialog").waitFor({ state: "hidden" });
+    assert.deepEqual(await readAppearance(page), {
+      version: 1,
+      themeId: "graphite",
+      accentId: "blue",
+    });
+    const blue = await tabInk();
+    await page.reload();
+    assert.equal(await tabInk(), blue);
+    await page.locator("#appearance-open").click();
+    assert.equal(await accents.inputValue(), "blue");
+    await accents.selectOption("");
+    await page.locator("#appearance-close").click();
+    assert.equal(await tabInk(), initial);
+    assert.equal((await readAppearance(page)).accentId, null);
+  } finally {
+    await page.close();
+  }
+});
+
+test("Appearance falls back without rewriting damaged or future preferences", async () => {
+  const page = await fixture.browser.newPage();
+  try {
+    await page.goto(fixture.url);
+    for (const raw of [
+      "{",
+      '{"version":1,"themeId":"missing","accentId":"missing"}',
+      '{"version":2,"themeId":"future","accentId":"blue"}',
+    ]) {
+      await page.evaluate(
+        ([key, data]) => localStorage.setItem(key, data),
+        [preference, raw],
+      );
+      await page.reload();
+      await page.locator("#appearance-open").click();
+      assert.equal(
+        await page.locator("#appearance-theme").inputValue(),
+        "graphite",
+      );
+      assert.equal(await page.locator("#appearance-accent").inputValue(), "");
+      assert.equal(
+        await page.evaluate((key) => localStorage.getItem(key), preference),
+        raw,
+      );
+      await page.locator("#appearance-close").click();
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test("Appearance remains usable in the smallest window when storage fails", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 480, height: 520 },
+  });
+  try {
+    await page.addInitScript((key) => {
+      for (const method of ["getItem", "setItem"]) {
+        const original = Storage.prototype[method];
+        Storage.prototype[method] = function (name, ...args) {
+          if (name === key)
+            throw new DOMException("Storage blocked", "SecurityError");
+          return original.call(this, name, ...args);
+        };
+      }
+    }, preference);
+    await page.goto(fixture.url);
+    const open = page.locator("#appearance-open");
+    assert.ok(
+      await open.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return (
+          r.left >= 0 &&
+          r.right <= innerWidth + 1 &&
+          r.top >= 0 &&
+          r.bottom <= innerHeight
+        );
+      }),
+    );
+    await open.click();
+    await page.locator("#appearance-accent").selectOption("teal");
+    assert.equal(await page.locator("#appearance-status").isVisible(), true);
+    assert.ok(
+      await page
+        .locator("#appearance-dialog")
+        .evaluate(
+          (el) =>
+            el.scrollWidth <= el.clientWidth &&
+            el.scrollHeight <= el.clientHeight,
+        ),
+    );
+    await page.locator("#appearance-close").click();
+    await open.click();
+    assert.equal(await page.locator("#appearance-accent").inputValue(), "teal");
   } finally {
     await page.close();
   }
