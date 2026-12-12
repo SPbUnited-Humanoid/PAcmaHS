@@ -35,6 +35,7 @@
 @media (max-width: 600px) {
   body:not([data-native-layouts]) .tabs button {
     padding-inline: 7px;
+    white-space: normal;
   }
 }
 

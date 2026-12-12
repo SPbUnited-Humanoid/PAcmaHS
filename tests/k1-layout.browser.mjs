@@ -441,6 +441,11 @@ test("the native minimum supports the full toolbar and a scrollable default dash
   const page = await fixture.browser.newPage({ viewport: { width, height } });
   try {
     await page.goto(fixture.url);
+    // Reproduce the wider font metrics seen in Ubuntu WebKit.
+    await page.addStyleTag({
+      content:
+        ':root { font-family: "DejaVu Sans", sans-serif; } .tabs button { letter-spacing: 0.06em; }',
+    });
     await page.locator("#dock article").first().waitFor();
     await page.locator("#save").click();
     await page
