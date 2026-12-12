@@ -1,6 +1,7 @@
 mod bindings;
 mod dto;
 mod sdk;
+mod studio;
 mod telemetry;
 
 pub use bindings::{RobotBindings, RobotChoice};
@@ -70,8 +71,12 @@ impl K1Core {
         // Resolve inside this lock: a failed file read or executable lookup must leave
         // the old reader stopped, and a concurrent disconnect cannot pass the replacement.
         let (profiles, reader_path) = resolve()?;
-        *session = match profiles.target(robot_id) {
-            Some((choice, target, low, battery)) => {
+        *session = match profiles.binding(robot_id) {
+            Some(bindings::Binding {
+                choice,
+                transport: bindings::Transport::Dds(target, low, battery),
+            }) => {
+                let (target, battery) = (*target, battery.as_ref());
                 match SdkReader::start_pinned(&reader_path, target, low, battery) {
                     Ok(reader) => Session::Stock {
                         profile: Some(choice.clone()),
@@ -82,6 +87,19 @@ impl K1Core {
                     Err(reason) => Session::unavailable(Source::StockSdk, reason, Some(target)),
                 }
             }
+            Some(bindings::Binding {
+                choice,
+                transport: bindings::Transport::Studio(ip),
+            }) => match studio::StudioReader::start(*ip) {
+                Ok(reader) => Session::Studio {
+                    profile: choice.clone(),
+                    started: Instant::now(),
+                    reader,
+                },
+                Err(_) => {
+                    Session::unavailable(Source::StockSdk, Reason::SdkReaderStartFailed, None)
+                }
+            },
             None => Session::unavailable(Source::StockSdk, Reason::TargetIdentityUnverified, None),
         };
         Ok(session.snapshot())
@@ -101,6 +119,11 @@ impl K1Core {
 enum Session {
     Inactive(Connection),
     Demo(Telemetry),
+    Studio {
+        profile: RobotChoice,
+        started: Instant,
+        reader: studio::StudioReader,
+    },
     Stock {
         profile: Option<RobotChoice>,
         target: SdkTarget,
@@ -168,6 +191,18 @@ impl Session {
                 };
                 readings(connection, Source::Demo, telemetry, None)
             }
+            Self::Studio {
+                profile,
+                started,
+                reader,
+            } => {
+                let mut snapshot = studio_snapshot(*started, &reader.state(), Instant::now());
+                snapshot.profile = Some(profile.clone());
+                if snapshot.connection.status == ConnectionStatus::Disconnected {
+                    *self = Self::Inactive(snapshot.connection);
+                }
+                snapshot
+            }
             Self::Stock {
                 profile,
                 target,
@@ -198,6 +233,72 @@ fn sdk_target(host_ipv4: &str, domain_id: u16) -> Result<SdkTarget, Reason> {
         host_ipv4,
         domain_id,
     })
+}
+
+fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Snapshot {
+    let snapshot_for = |status, reason| {
+        K1Snapshot::new(Connection {
+            status,
+            source: Some(Source::StockSdk),
+            reason,
+            sdk_target: None,
+        })
+    };
+    if let Some(reason) = state.stopped {
+        return snapshot_for(ConnectionStatus::Disconnected, Some(reason));
+    }
+    let Some(joints) = &state.telemetry.bridge_joints else {
+        return if now.duration_since(started) < FIRST_SAMPLE_TIMEOUT {
+            snapshot_for(
+                ConnectionStatus::Connecting,
+                Some(Reason::WaitingForLowState),
+            )
+        } else {
+            snapshot_for(
+                ConnectionStatus::Disconnected,
+                Some(Reason::LowStateTimeout),
+            )
+        };
+    };
+    if now.duration_since(joints.instant) >= LOW_STATE_TTL {
+        return snapshot_for(ConnectionStatus::Disconnected, Some(Reason::LowStateStale));
+    }
+    let mut snapshot = snapshot_for(ConnectionStatus::Connected, None);
+    snapshot.joints = Readout::from_sample(
+        Source::StockSdk,
+        joints,
+        studio::NAMES
+            .iter()
+            .enumerate()
+            .map(|(index, name)| JointReading {
+                index,
+                name,
+                position_rad: joints.value.position[index],
+                velocity_rad_s: joints.value.velocity[index],
+                estimated_torque_nm: None,
+                motor_mode_raw: None,
+                motor_temperature_raw: None,
+            })
+            .collect(),
+    );
+    snapshot.head.feedback = Readout::from_sample(
+        Source::StockSdk,
+        joints,
+        HeadAngles {
+            yaw_rad: joints.value.position[0],
+            pitch_rad: joints.value.position[1],
+        },
+    );
+    snapshot.imu = Readout::Unavailable {
+        reason: Reason::StudioJointsOnly,
+    };
+    snapshot.battery = Readout::Unavailable {
+        reason: Reason::NoBatterySample,
+    };
+    snapshot.temperatures = Readout::Unavailable {
+        reason: Reason::TemperatureMappingUnverified,
+    };
+    snapshot
 }
 
 fn stock_snapshot(

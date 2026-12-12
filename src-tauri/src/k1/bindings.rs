@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
+use std::net::Ipv4Addr;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -35,11 +36,14 @@ pub struct RobotChoice {
     pub label: String,
 }
 
-struct Binding {
-    choice: RobotChoice,
-    target: SdkTarget,
-    low: Participant,
-    battery: Option<Participant>,
+pub(super) struct Binding {
+    pub(super) choice: RobotChoice,
+    pub(super) transport: Transport,
+}
+
+pub(super) enum Transport {
+    Dds(SdkTarget, Participant, Option<Participant>),
+    Studio(Ipv4Addr),
 }
 
 #[derive(Default)]
@@ -57,10 +61,10 @@ struct Manifest {
 struct Profile {
     id: String,
     label: String,
-    host_ipv4: String,
-    #[serde(default)]
-    domain_id: u16,
-    low_state_guid: String,
+    host_ipv4: Option<String>,
+    domain_id: Option<u16>,
+    low_state_guid: Option<String>,
+    studio_bridge_ipv4: Option<Ipv4Addr>,
     battery_guid: Option<String>,
 }
 
@@ -94,6 +98,7 @@ impl RobotBindings {
         }
         let mut ids = HashSet::new();
         let mut authorities = HashMap::new();
+        let mut studio_addresses = HashSet::new();
         let mut entries = HashMap::new();
         for profile in manifest.robots {
             if profile.id.is_empty()
@@ -110,21 +115,38 @@ impl RobotBindings {
                 return Err("Invalid or duplicate robot profile");
             }
 
-            let target = sdk_target(&profile.host_ipv4, profile.domain_id)
-                .map_err(|_| "Invalid robot interface or DDS domain")?;
-            let low = Participant::parse(profile.low_state_guid)?;
-            let battery = profile.battery_guid.map(Participant::parse).transpose()?;
-
-            // The LowState and battery of one robot can share a participant,
-            // but two different robots in one domain must never share a pin.
-            for guid in std::iter::once(&low).chain(battery.as_ref()) {
-                let key = (target.domain_id, guid.0.clone());
-                if let Some(other) = authorities.insert(key, profile.id.clone())
-                    && other != profile.id
+            let transport = if let Some(ip) = profile.studio_bridge_ipv4 {
+                if !ip.is_private()
+                    || !studio_addresses.insert(ip)
+                    || profile.host_ipv4.is_some()
+                    || profile.domain_id.is_some()
+                    || profile.low_state_guid.is_some()
+                    || profile.battery_guid.is_some()
                 {
-                    return Err("A DDS participant belongs to more than one profile");
+                    return Err("Invalid or mixed Studio bridge profile");
                 }
-            }
+                Transport::Studio(ip)
+            } else {
+                let host = profile.host_ipv4.ok_or("Missing DDS interface")?;
+                let target = sdk_target(&host, profile.domain_id.unwrap_or(0))
+                    .map_err(|_| "Invalid robot interface or DDS domain")?;
+                let low =
+                    Participant::parse(profile.low_state_guid.ok_or("Missing DDS participant")?)?;
+                let battery = profile.battery_guid.map(Participant::parse).transpose()?;
+
+                // The LowState and battery of one robot can share a participant,
+                // but two different robots in one domain must never share a pin.
+                for guid in std::iter::once(&low).chain(battery.as_ref()) {
+                    let key = (target.domain_id, guid.0.clone());
+                    if let Some(other) = authorities.insert(key, profile.id.clone())
+                        && other != profile.id
+                    {
+                        return Err("A DDS participant belongs to more than one profile");
+                    }
+                }
+
+                Transport::Dds(target, low, battery)
+            };
 
             entries.insert(
                 profile.id.clone(),
@@ -133,9 +155,7 @@ impl RobotBindings {
                         id: profile.id,
                         label: profile.label.trim().into(),
                     },
-                    target,
-                    low,
-                    battery,
+                    transport,
                 },
             );
         }
@@ -148,13 +168,28 @@ impl RobotBindings {
         choices
     }
 
-    pub(super) fn target(
+    pub fn has_studio_profiles(&self) -> bool {
+        self.0
+            .values()
+            .any(|binding| matches!(binding.transport, Transport::Studio(_)))
+    }
+
+    pub(super) fn binding(&self, id: &str) -> Option<&Binding> {
+        self.0.get(id)
+    }
+
+    #[cfg(test)]
+    fn target(
         &self,
         id: &str,
     ) -> Option<(&RobotChoice, SdkTarget, &Participant, Option<&Participant>)> {
-        self.0
-            .get(id)
-            .map(|p| (&p.choice, p.target, &p.low, p.battery.as_ref()))
+        let binding = self.binding(id)?;
+        match &binding.transport {
+            Transport::Dds(target, low, battery) => {
+                Some((&binding.choice, *target, low, battery.as_ref()))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -183,6 +218,23 @@ mod tests {
         assert_eq!(low.as_str(), A.to_ascii_lowercase());
         assert_eq!(battery.unwrap().as_str(), B);
         assert!(entries.target("b").is_none());
+    }
+
+    #[test]
+    fn studio_requires_private_ipv4_and_rejects_mixed_authorities() {
+        let studio = json!({"id":"studio","label":"Studio","studioBridgeIpv4":"192.168.10.5"});
+        let decoded = decode(json!([studio.clone()])).unwrap();
+        assert!(decoded.has_studio_profiles());
+        assert!(matches!(
+            decoded.binding("studio").unwrap().transport,
+            Transport::Studio(_)
+        ));
+        let mut mixed = studio.clone();
+        mixed["lowStateGuid"] = json!(A);
+        assert!(decode(json!([mixed])).is_err());
+        let mut public = studio;
+        public["studioBridgeIpv4"] = json!("203.0.113.1");
+        assert!(decode(json!([public])).is_err());
     }
 
     #[test]

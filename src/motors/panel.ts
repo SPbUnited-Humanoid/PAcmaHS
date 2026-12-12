@@ -95,10 +95,11 @@ function browserDemo(): Source {
       status: "demo",
       sample: {
         receivedAtMs: 0,
-        value: joints.map((j) => ({
-          index: j.index,
-          celsius: j.motorTemperatureRaw,
-        })),
+        value: joints.flatMap((j) =>
+          j.motorTemperatureRaw === null
+            ? []
+            : [{ index: j.index, celsius: j.motorTemperatureRaw }],
+        ),
       },
     },
   };

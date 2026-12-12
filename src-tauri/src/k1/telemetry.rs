@@ -50,10 +50,10 @@ pub struct JointReading {
     pub index: usize,
     pub name: &'static str,
     pub position_rad: f32,
-    pub velocity_rad_s: f32,
-    pub estimated_torque_nm: f32,
-    pub motor_mode_raw: u8,
-    pub motor_temperature_raw: u8,
+    pub velocity_rad_s: Option<f32>,
+    pub estimated_torque_nm: Option<f32>,
+    pub motor_mode_raw: Option<u8>,
+    pub motor_temperature_raw: Option<u8>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -81,10 +81,10 @@ impl LowState {
                 index,
                 name,
                 position_rad: motor.position_rad,
-                velocity_rad_s: motor.velocity_rad_s,
-                estimated_torque_nm: motor.estimated_torque_nm,
-                motor_mode_raw: motor.motor_mode_raw,
-                motor_temperature_raw: motor.motor_temperature_raw,
+                velocity_rad_s: Some(motor.velocity_rad_s),
+                estimated_torque_nm: Some(motor.estimated_torque_nm),
+                motor_mode_raw: Some(motor.motor_mode_raw),
+                motor_temperature_raw: Some(motor.motor_temperature_raw),
             })
             .collect()
     }
@@ -172,7 +172,7 @@ pub(super) struct Received<T> {
 }
 
 impl<T> Received<T> {
-    fn new(value: T, instant: Instant) -> Self {
+    pub(super) fn new(value: T, instant: Instant) -> Self {
         let millis = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -187,9 +187,15 @@ impl<T> Received<T> {
 
 pub(super) const DEMO_FIXTURE: &str = include_str!("../../fixtures/k1-demo.ndjson");
 
+pub(super) struct BridgeJoints {
+    pub position: [f32; 22],
+    pub velocity: [Option<f32>; 22],
+}
+
 #[derive(Default)]
 pub(super) struct Telemetry {
     pub low_state: Option<Received<Box<LowState>>>,
+    pub bridge_joints: Option<Received<BridgeJoints>>,
     pub battery: Option<Received<Battery>>,
 }
 
