@@ -68,13 +68,6 @@ export function k1ControlMarkup(): string {
         ${actions.map(([id, label]) => `<button type="button" data-k1-action="${id}">${label}</button>`).join("")}
       </div>
     </section>
-    <section class="k1-control-group k1-control-manual" aria-labelledby="k1-continuous-title">
-      <h3 id="k1-continuous-title">Ручное управление</h3>
-      <div class="k1-control-buttons">
-        <button type="button" data-k1-open="motion">Джойстик ходьбы</button>
-        <button type="button" data-k1-open="head">Поворот головы</button>
-      </div>
-    </section>
     <p class="k1-control-result" role="status" data-k1-control-result></p>
   </div>`;
 }
@@ -82,7 +75,6 @@ export function k1ControlMarkup(): string {
 export function bindK1Control(
   root: HTMLElement,
   demo: boolean,
-  openPanel: (panel: "motion" | "head") => void,
 ): (snapshot?: K1Snapshot | null) => void {
   const agent = root.querySelector<HTMLSelectElement>("[data-k1-agent]")!;
   const apply = root.querySelector<HTMLButtonElement>("[data-k1-apply]")!;
@@ -308,13 +300,6 @@ export function bindK1Control(
       if (action[0] === "lie") mode = "DAMP";
       result.textContent = `Демо: ${action[1]}.`;
       show();
-    });
-  for (const button of root.querySelectorAll<HTMLButtonElement>(
-    "[data-k1-open]",
-  ))
-    button.addEventListener("click", () => {
-      const panel = button.dataset.k1Open;
-      if (panel === "motion" || panel === "head") openPanel(panel);
     });
   update();
   return update;

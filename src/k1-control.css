@@ -97,7 +97,7 @@
     grid-template-areas:
       "summary agent"
       "modes modes"
-      "actions manual"
+      "actions actions"
       "result result";
   }
   .k1-control-summary {
@@ -111,9 +111,6 @@
   }
   .k1-control-actions {
     grid-area: actions;
-  }
-  .k1-control-manual {
-    grid-area: manual;
   }
   .k1-control-result {
     grid-area: result;

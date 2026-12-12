@@ -1077,13 +1077,6 @@ function renderPanel(id: Panel): HTMLElement {
     const update = bindK1Control(
       card.querySelector<HTMLElement>("[data-k1-control]")!,
       demo,
-      (panel) => {
-        addPanel(panel);
-        panelElements
-          .get(panel)
-          ?.querySelector<HTMLElement>("[data-joystick-pad]")
-          ?.focus({ preventScroll: true });
-      },
     );
     k1ControlViews.set(card, update);
     update(snapshot);

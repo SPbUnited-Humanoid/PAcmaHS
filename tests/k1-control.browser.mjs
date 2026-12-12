@@ -47,8 +47,8 @@ test("optional K1 controls work in demo and fit a narrow docked panel", async ()
       /Soccer Master/,
     );
     assert.equal(await within(page, "[data-k1-apply]").isDisabled(), true);
-    await within(page, '[data-k1-open="head"]').click();
-    assert.equal(await page.locator('[data-panel="head"]').count(), 1);
+    assert.equal(await within(page, ".k1-control-manual").count(), 0);
+    assert.equal(await within(page, "[data-k1-open]").count(), 0);
     const sizes = await within(page, ".k1-control").evaluate((el) => [
       el.scrollWidth,
       el.clientWidth,
