@@ -18,21 +18,21 @@ k1-chart-plot:focus-visible {
   position: absolute;
   inset-block: 0;
   width: 1px;
-  background: #e4dff2;
+  background: var(--plot-cursor);
 }
 .chart-marker,
 .chart-value {
   position: absolute;
-  color: #8abf88;
+  color: var(--series-0);
 }
 .chart-ink-1 {
-  color: #a58ef0;
+  color: var(--series-1);
 }
 .chart-ink-2 {
-  color: #d3a771;
+  color: var(--series-2);
 }
 .chart-ink-3 {
-  color: #79b4bd;
+  color: var(--series-3);
 }
 .chart-marker {
   width: 7px;
@@ -44,7 +44,7 @@ k1-chart-plot:focus-visible {
 }
 .chart-value {
   border-radius: 3px;
-  background: #25232a;
+  background: var(--plot-tag);
   border: 1px solid currentColor;
   font-size: 10px;
   line-height: 1.15;
@@ -79,11 +79,11 @@ k1-chart-plot:focus-visible {
   background: currentColor;
 }
 .chart-ink-0 {
-  color: #8abf88;
+  color: var(--series-0);
 }
 
 .live-battery [data-battery-point] {
-  fill: #8abf88;
+  fill: var(--series-0);
 }
 .live-battery .battery-gap {
   position: absolute;
