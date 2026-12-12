@@ -94,3 +94,11 @@ jobs:
           name: PAcmaHS-preview-${{ matrix.bundle }}
           path: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}/*.${{ matrix.extension }}
           if-no-files-found: error
+
+  failure-summary:
+    needs: [package]
+    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/failure-summary.yml
