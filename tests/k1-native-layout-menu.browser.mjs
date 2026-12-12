@@ -81,7 +81,7 @@ test("native layout menu manages the same workspace and removes duplicate contro
     const map = page.locator("#behavior-map svg.behavior-map-art");
     const width = await map.evaluate((svg) => svg.clientWidth);
     await native("appearance");
-    await page.locator("#appearance-accent").selectOption("teal");
+    await pickAccent(page, "teal");
     await native("demo"); // A second menu command cannot change the active view under a dialog.
     await page.locator("#appearance-close").click();
     assert.equal(
@@ -224,8 +224,59 @@ test("desktop leaves browser controls available when menu synchronization fails"
 
 // Keep these on the same Vite/browser worker as the desktop menu bridge.
 const preference = "pacmahs.appearance";
+const pickAccent = (page, id) =>
+  page.locator(`#appearance-accent [data-accent-choice="${id}"]`).click();
+const currentAccent = (page) =>
+  page.locator("#appearance-accent input:checked").inputValue();
 const readAppearance = (page) =>
   page.evaluate((key) => JSON.parse(localStorage.getItem(key)), preference);
+
+test("Appearance shows separate color swatches and supports keyboard navigation", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 480, height: 520 },
+  });
+  try {
+    await page.goto(fixture.url);
+    await page.locator("#appearance-open").click();
+    const palette = page.getByRole("group", { name: "Акцент" });
+    assert.equal(await palette.count(), 1);
+    const choices = palette.getByRole("radio");
+    assert.equal(await choices.count(), 5);
+    const defaultChoice = palette.getByRole("radio", { name: "Как в теме" });
+    assert.equal(await defaultChoice.isChecked(), true);
+    assert.equal(
+      new Set(
+        await palette
+          .locator(".accent-swatch-color")
+          .evaluateAll((nodes) =>
+            nodes.map((node) => getComputedStyle(node).backgroundColor),
+          ),
+      ).size,
+      4,
+    );
+    await defaultChoice.focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(
+      await palette.getByRole("radio", { name: "Фиолетовый" }).isChecked(),
+      true,
+    );
+    await page.keyboard.press("ArrowRight");
+    assert.equal(
+      await palette.getByRole("radio", { name: "Бирюзовый" }).isChecked(),
+      true,
+    );
+    assert.equal(
+      await page.locator("html").getAttribute("data-accent"),
+      "teal",
+    );
+    assert.equal(
+      await page.locator("#appearance-accent-name").textContent(),
+      "Бирюзовый",
+    );
+  } finally {
+    await page.close();
+  }
+});
 
 test("Appearance applies each accent live, preserves the dashboard and remembers the selection", async () => {
   const page = await fixture.browser.newPage({
@@ -260,15 +311,14 @@ test("Appearance applies each accent live, preserves the dashboard and remembers
         .evaluate((el) => getComputedStyle(el).borderBottomColor);
     const initial = await tabInk();
     await page.locator("#appearance-open").click();
-    const accents = page.locator("#appearance-accent");
     assert.equal(
       await page.locator("#appearance-theme").inputValue(),
       "graphite",
     );
-    assert.equal(await accents.inputValue(), "");
+    assert.equal(await currentAccent(page), "");
     const colors = new Set();
     for (const id of ["violet", "teal", "amber", "blue"]) {
-      await accents.selectOption(id);
+      await pickAccent(page, id);
       assert.equal(await root.getAttribute("data-accent"), id);
       const ink = await tabInk();
       colors.add(ink);
@@ -292,8 +342,8 @@ test("Appearance applies each accent live, preserves the dashboard and remembers
     await page.reload();
     assert.equal(await tabInk(), blue);
     await page.locator("#appearance-open").click();
-    assert.equal(await accents.inputValue(), "blue");
-    await accents.selectOption("");
+    assert.equal(await currentAccent(page), "blue");
+    await pickAccent(page, "");
     await page.locator("#appearance-close").click();
     assert.equal(await tabInk(), initial);
     assert.equal((await readAppearance(page)).accentId, null);
@@ -321,7 +371,7 @@ test("Appearance falls back without rewriting damaged or future preferences", as
         await page.locator("#appearance-theme").inputValue(),
         "graphite",
       );
-      assert.equal(await page.locator("#appearance-accent").inputValue(), "");
+      assert.equal(await currentAccent(page), "");
       assert.equal(
         await page.evaluate((key) => localStorage.getItem(key), preference),
         raw,
@@ -362,7 +412,7 @@ test("Appearance remains usable in the smallest window when storage fails", asyn
       }),
     );
     await open.click();
-    await page.locator("#appearance-accent").selectOption("teal");
+    await pickAccent(page, "teal");
     assert.equal(await page.locator("#appearance-status").isVisible(), true);
     assert.ok(
       await page
@@ -375,7 +425,7 @@ test("Appearance remains usable in the smallest window when storage fails", asyn
     );
     await page.locator("#appearance-close").click();
     await open.click();
-    assert.equal(await page.locator("#appearance-accent").inputValue(), "teal");
+    assert.equal(await currentAccent(page), "teal");
   } finally {
     await page.close();
   }
