@@ -90,3 +90,34 @@
     stroke: rgb(182 166 255 / 55%);
   }
 }
+
+/* The sidebar lists decisions in one column, so the role and branch headers
+   are drawn separately from their children. Follow only those original outlines. */
+@media (hover: hover) {
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="play"]:hover)
+    [data-module="play"]
+    > .map-hit,
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="striker-play"]:hover)
+    [data-module="striker-play"]
+    > .map-hit,
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="keeper-play"]:hover)
+    [data-module="keeper-play"]
+    > .map-hit,
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="freekick"]:hover)
+    [data-module="freekick"]
+    > .map-hit,
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="striker-freekick"]:hover)
+    [data-module="striker-freekick"]
+    > .map-hit,
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="keeper-freekick"]:hover)
+    [data-module="keeper-freekick"]
+    > .map-hit {
+    stroke: rgb(182 166 255 / 42%);
+  }
+}

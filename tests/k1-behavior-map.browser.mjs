@@ -176,10 +176,34 @@ test("map hover follows the nested path in full and compact views without changi
     const bounds = await compact.boundingBox();
     await hoverAt(page, compact, 85, 390);
     assert.deepEqual(await hovered(compact), []);
-    await hoverAt(page, compact, 85, 263);
-    assert.deepEqual(await hovered(compact), [["map-zone", 27, 251]]);
-    await hoverAt(page, compact, 85, 280);
-    assert.deepEqual(await hovered(compact), [["map-zone", 27, 269]]);
+    const play = ["map-zone", 23, 122];
+    const striker = ["map-zone", 26, 152];
+    const keeper = ["map-zone", 190, 152];
+    await hoverAt(page, compact, 85, 263); // Chase is shared.
+    assert.deepEqual(await hovered(compact), [
+      play,
+      striker,
+      keeper,
+      ["map-zone", 27, 251],
+    ]);
+    await hoverAt(page, compact, 85, 280); // RLVisionKick is striker-only.
+    assert.deepEqual(await hovered(compact), [
+      play,
+      striker,
+      ["map-zone", 27, 269],
+    ]);
+    await hoverAt(page, compact, 85, 225); // find → GoToGoalBlockingPosition is keeper-only.
+    assert.deepEqual(await hovered(compact), [
+      play,
+      keeper,
+      ["map-zone", 27, 215],
+    ]);
+    await hoverAt(page, compact, 85, 572); // !known under GoalKeeperFreekick.
+    assert.deepEqual(await hovered(compact), [
+      ["map-zone", 23, 399],
+      ["map-zone", 190, 499],
+      ["map-zone", 27, 563],
+    ]);
     assert.equal(await selected.getAttribute("fill"), fill);
     assert.deepEqual(await compact.boundingBox(), bounds);
     await nav(page, "connection").hover();
