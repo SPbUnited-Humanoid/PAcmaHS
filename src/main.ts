@@ -6,6 +6,11 @@ import "./dock-rails.css";
 import { attachRails, landingSize, type SlotPlan } from "./dock-rails";
 import { bindBehaviorMap } from "./behavior-map";
 import { BatteryHistory, renderLiveBattery } from "./battery-history";
+import {
+  TemperatureHistory,
+  renderLiveTemperatures,
+} from "./temperature-history";
+import { renderLiveCamera } from "./live-camera";
 import { startAppUpdates } from "./app-update";
 import { watchDualSense } from "./dualsense";
 import {
@@ -57,7 +62,7 @@ import {
   serialize,
   type Workspace,
 } from "./layout-storage";
-import { panelContent, type StatusTab } from "./panels";
+import { panelContent, sensorContent, type StatusTab } from "./panels";
 
 const bindAppearance = initializeAppearance();
 document.body.innerHTML = shellMarkup;
@@ -81,6 +86,7 @@ let selection = "";
 let demo = false;
 let snapshot: K1Snapshot | null = null;
 const liveBatteryHistory = new BatteryHistory();
+const liveTemperatureHistory = new TemperatureHistory();
 let liveLabel: string | null = null;
 let liveEpoch = 0;
 let liveTimer: number | undefined;
@@ -387,20 +393,21 @@ async function loadK1Profiles(): Promise<void> {
   }
 }
 
-function repaintBattery(): void {
-  const plot = panelElements
-    .get("battery")
-    ?.querySelector<HTMLElement>("[data-live-battery]");
-  if (plot) renderLiveBattery(plot, liveBatteryHistory.view());
-}
-
-function resetBatteryHistory(): void {
-  liveBatteryHistory.reset();
-  repaintBattery();
+function repaintHistory(id: Panel, card = panelElements.get(id)): void {
+  if (id === "battery") {
+    const plot = card?.querySelector<HTMLElement>("[data-live-battery]");
+    if (plot) renderLiveBattery(plot, liveBatteryHistory.view());
+  } else if (id === "temperatures") {
+    const plot = card?.querySelector<HTMLElement>("[data-live-temperatures]");
+    if (plot) renderLiveTemperatures(plot, liveTemperatureHistory.view());
+  }
 }
 
 function cancelLivePoll(): void {
-  resetBatteryHistory();
+  liveBatteryHistory.reset();
+  liveTemperatureHistory.reset();
+  repaintHistory("battery");
+  repaintHistory("temperatures");
   liveEpoch++;
   clearTimeout(liveTimer);
   clearTimeout(sampleExpiry);
@@ -410,15 +417,28 @@ function cancelLivePoll(): void {
 
 function applyLive(next: K1Snapshot | null): void {
   snapshot = next;
-  liveBatteryHistory.update(next, Date.now());
-  repaintBattery();
-  const joints = panelElements.get("joints")?.querySelector("tbody");
+  const now = Date.now();
+  liveBatteryHistory.update(next, now);
+  liveTemperatureHistory.update(next, now);
+  repaintHistory("battery");
+  repaintHistory("temperatures");
+  renderLiveCamera(panelElements.get("camera"), next);
+  for (const preview of document.querySelectorAll<HTMLElement>(
+    "[data-camera-preview]",
+  ))
+    renderLiveCamera(preview, next);
+  const status = panelElements.get("joints");
+  const joints = status?.querySelector("tbody");
   if (joints && statusTab === "Joints") {
     const updated = document.createElement("template");
     updated.innerHTML = panelContent("joints", false, statusTab, next);
     const rows = updated.content.querySelector("tbody");
     if (rows && joints.innerHTML !== rows.innerHTML)
       joints.replaceChildren(...rows.childNodes);
+  } else if (status && statusTab === "Sensors") {
+    const scroll = status.querySelector(".table-scroll")!;
+    const html = sensorContent(next);
+    if (scroll.innerHTML !== html) scroll.innerHTML = html;
   }
   const motors = panelElements.get("motors");
   if (motors) motorsView.get(motors)?.(next);
@@ -481,9 +501,16 @@ function showLiveStatus(next: K1Snapshot): void {
   sessionStatus(msg);
 }
 
-const lowTtlMs = 3_000; // Match the native LowState / battery TTLs.
+const lowTtlMs = 3_000; // Native TTL for the joint stream and other live topics.
 const batteryTtlMs = 10_000;
 const pollIntervalMs = 500;
+const independentTopics = [
+  "battery",
+  "camera",
+  "imu",
+  "odometry",
+  "temperatures",
+] as const;
 
 // Host and WebView use the same wall clock for receivedAtMs. Use it once to
 // determine the remaining lifetime, then let a monotonic timer expire the view
@@ -534,9 +561,7 @@ function publishLive(
   const readings = [
     next.joints,
     next.head.feedback,
-    next.temperatures,
-    next.imu,
-    next.battery,
+    ...independentTopics.map((topic) => next[topic]),
   ];
   if (readings.some((r) => r?.status === "demo")) {
     uncertain("Получен другой источник. Показания скрыты.");
@@ -551,14 +576,12 @@ function publishLive(
         : undefined,
       lowTtlMs,
     );
-  const batteryEnd =
-    now +
-    remaining(
-      next.battery?.status === "available"
-        ? next.battery.sample.receivedAtMs
-        : undefined,
-      batteryTtlMs,
-    );
+  const deadlines = independentTopics.flatMap((topic) => {
+    const reading = next[topic];
+    if (reading?.status !== "available") return [];
+    const ttl = topic === "battery" ? batteryTtlMs : lowTtlMs;
+    return [{ topic, end: now + remaining(reading.sample?.receivedAtMs, ttl) }];
+  });
   function paint() {
     if (epoch !== liveEpoch) return;
     const time = performance.now();
@@ -566,23 +589,31 @@ function publishLive(
       uncertain("Нет свежих данных K1");
       return;
     }
-    const showBattery =
-      next.battery?.status === "available" && time < batteryEnd;
-    const current: K1Snapshot =
-      showBattery || next.battery?.status !== "available"
-        ? next
-        : {
-            ...next,
-            battery: { status: "unavailable", reason: "battery_stale" },
-          };
+    const current = { ...next };
+    let expiry = lowEnd;
+    for (const { topic, end } of deadlines) {
+      if (time < end) {
+        expiry = Math.min(expiry, end);
+        continue;
+      }
+      current[topic] = { status: "unavailable", reason: topic + "_stale" };
+      // Studio merges raw actuator values from the IMU's LowState sample
+      // into independently timestamped joint positions and velocities.
+      if (topic === "imu" && next.joints.status === "available") {
+        const { sample } = next.joints;
+        const value = sample.value.map((joint) => ({
+          ...joint,
+          motorTemperatureRaw: null,
+          motorModeRaw: null,
+        }));
+        current.joints = { status: "available", sample: { ...sample, value } };
+      }
+    }
     applyLive(current);
     showLiveStatus(current);
     sampleExpiry = window.setTimeout(
       paint,
-      Math.max(
-        1,
-        Math.ceil((showBattery ? Math.min(lowEnd, batteryEnd) : lowEnd) - time),
-      ),
+      Math.max(1, Math.ceil(expiry - performance.now())),
     );
   }
   paint();
@@ -698,6 +729,8 @@ function createPanelDragPreview(
 ): HTMLElement {
   const preview = card.cloneNode(true) as HTMLElement;
   preview.classList.add("panel-drag-preview");
+  if (card.dataset.panel === "camera" && !demo)
+    preview.dataset.cameraPreview = "";
   delete preview.dataset.panel;
   preview.inert = true;
   preview.setAttribute("aria-hidden", "true");
@@ -1029,14 +1062,14 @@ function renderPanel(id: Panel): HTMLElement {
     panels[id].title,
     panelContent(id, demo, statusTab, snapshot),
   );
+  if (id === "camera") renderLiveCamera(card, snapshot);
   if (id === "motors")
     motorsView.set(
       card,
       bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot),
     );
   bindJoystick(card);
-  const battery = card.querySelector<HTMLElement>("[data-live-battery]");
-  if (battery) renderLiveBattery(battery, liveBatteryHistory.view());
+  repaintHistory(id, card);
   handle.addEventListener("pointerdown", (event) =>
     beginDockDrag(event, id, card),
   );

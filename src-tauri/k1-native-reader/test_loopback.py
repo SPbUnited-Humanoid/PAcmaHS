@@ -42,6 +42,18 @@ assert subprocess.check_output([reader, "--protocol-version"], text=True).strip(
 args = ["127.0.0.1", str(random.randrange(100, 145))]
 assert subprocess.run([reader, *args], capture_output=True).returncode == 2
 
+def discover(wait_ms):
+    record = json.loads(subprocess.check_output(
+        [reader, "--discover", *args, str(wait_ms)], text=True, timeout=wait_ms / 1000 + 4
+    ))
+    assert record["kind"] == "discovery"
+    assert record["version"] == 1
+    return record["data"]
+
+
+assert discover(250) == {"lowStateParticipants": [], "batteryParticipants": []}
+assert subprocess.run([reader, "--discover", *args, "15001"], capture_output=True).returncode == 1
+
 with ExitStack() as stack:
     p1 = stack.enter_context(process([writer, *args, "73"]))
     p2 = stack.enter_context(process([writer, *args, "21"]))
@@ -72,6 +84,8 @@ with ExitStack() as stack:
                 "positionRad": 0.25, "velocityRadS": -0.5, "estimatedTorqueNm": 1.25,
                 "motorModeRaw": 3, "motorTemperatureRaw": 43,
             }
+    expected = sorted([low_guid, battery_guid])
+    assert discover(3000) == {"lowStateParticipants": expected, "batteryParticipants": expected}
     no_battery = channel(stack.enter_context(process([reader, *args, low_guid])))
     for _ in range(4):
         assert json.loads(no_battery.get(timeout=4))["kind"] == "low_state"
