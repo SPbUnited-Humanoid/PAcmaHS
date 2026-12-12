@@ -1,0 +1,121 @@
+.k1-control {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+.k1-control-summary {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--sidebar);
+}
+
+.k1-control-summary strong {
+  font-size: 13px;
+}
+
+.k1-control[data-source="demo"] [data-k1-control-source] {
+  color: var(--warning);
+}
+
+.k1-control-summary span,
+.k1-control-summary p,
+.k1-control-result {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.k1-control-group {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.k1-control-group h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.k1-agent-select,
+.k1-mode-grid,
+.k1-control-buttons {
+  display: grid;
+  gap: 6px;
+}
+
+.k1-agent-select {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.k1-mode-grid {
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+}
+
+.k1-control-buttons {
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+}
+
+.k1-mode-grid button {
+  display: grid;
+  gap: 3px;
+  white-space: normal;
+  justify-items: start;
+  text-align: left;
+}
+
+.k1-mode-grid small {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.k1-control-result {
+  min-height: 1.4em;
+}
+
+[data-panel="k1control"] .panel-content {
+  container: k1-controls / inline-size;
+}
+
+.k1-control-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@container k1-controls (min-width: 650px) {
+  .k1-control {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-areas:
+      "summary agent"
+      "modes modes"
+      "actions manual"
+      "result result";
+  }
+  .k1-control-summary {
+    grid-area: summary;
+  }
+  .k1-control-agent {
+    grid-area: agent;
+  }
+  .k1-control-modes {
+    grid-area: modes;
+  }
+  .k1-control-actions {
+    grid-area: actions;
+  }
+  .k1-control-manual {
+    grid-area: manual;
+  }
+  .k1-control-result {
+    grid-area: result;
+  }
+}

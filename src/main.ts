@@ -1,3 +1,4 @@
+import { bindK1Control } from "./k1-control";
 import { initializeAppearance } from "./ui/appearance";
 import { shellMarkup } from "./ui/shell";
 import { createPanelFrame } from "./ui/panel-frame";
@@ -417,6 +418,9 @@ function cancelLivePoll(): void {
 
 function applyLive(next: K1Snapshot | null): void {
   snapshot = next;
+  const control = panelElements.get("k1control");
+  if (control)
+    k1ControlViews.get(control)?.(next?.connection.status === "connected");
   const now = Date.now();
   liveBatteryHistory.update(next, now);
   liveTemperatureHistory.update(next, now);
@@ -768,6 +772,7 @@ function createPanelDragPreview(
 }
 
 const panelElements = new Map<Panel, HTMLElement>();
+const k1ControlViews = new WeakMap<HTMLElement, (connected: boolean) => void>();
 let cancelDockDrag: (() => void) | undefined;
 
 function beginDockDrag(
@@ -1063,6 +1068,21 @@ function renderPanel(id: Panel): HTMLElement {
     panelContent(id, demo, statusTab, snapshot),
   );
   if (id === "camera") renderLiveCamera(card, snapshot);
+  if (id === "k1control") {
+    const update = bindK1Control(
+      card.querySelector<HTMLElement>("[data-k1-control]")!,
+      demo,
+      (panel) => {
+        addPanel(panel);
+        panelElements
+          .get(panel)
+          ?.querySelector<HTMLElement>("[data-joy]")
+          ?.focus({ preventScroll: true });
+      },
+    );
+    k1ControlViews.set(card, update);
+    update(snapshot?.connection.status === "connected");
+  }
   if (id === "motors")
     motorsView.set(
       card,

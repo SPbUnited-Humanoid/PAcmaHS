@@ -1,4 +1,5 @@
 export const panels = {
+  k1control: { title: "K1 · Управление", min: [280, 270] },
   behavior: { title: "Игровые развилки", min: [300, 240] },
   motors: { title: "K1 · Моторы", min: [338, 328] },
   joints: { title: "Robot Status", min: [306, 226] },

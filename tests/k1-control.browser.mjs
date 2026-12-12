@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { workspaceBrowser } from "./browser-fixture.mjs";
+
+const fixture = workspaceBrowser();
+const panel = '[data-panel="k1control"]';
+const within = (page, selector) => page.locator(panel).locator(selector);
+
+test("optional K1 controls work in demo and fit a narrow docked panel", async () => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 580, height: 600 },
+  });
+  try {
+    await page.goto(fixture.url);
+    assert.equal(await page.locator(panel).count(), 0);
+    await page.locator("#add").selectOption("k1control");
+    await page.locator(panel).waitFor();
+    assert.equal(await within(page, "[data-k1-agent]").isDisabled(), true);
+    assert.equal(
+      await within(page, '[data-k1-mode="WALK"]').isDisabled(),
+      true,
+    );
+    await page.locator("#demo").click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("[data-k1-control]")?.dataset.source === "demo",
+    );
+    await within(page, '[data-k1-action="stand"]').click();
+    assert.equal(
+      await within(page, '[data-k1-mode="PREP"]').getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.equal(
+      await within(page, '[data-k1-action="dance"]').isDisabled(),
+      true,
+    );
+    await within(page, '[data-k1-mode="WALK"]').click();
+    await within(page, '[data-k1-action="dance"]').click();
+    assert.match(
+      await within(page, "[role=status]").innerText(),
+      /Демо: Танец/,
+    );
+    await within(page, "[data-k1-agent]").selectOption("soccer");
+    await within(page, "[data-k1-apply]").click();
+    assert.match(
+      await within(page, "[role=status]").innerText(),
+      /Soccer Master/,
+    );
+    assert.equal(await within(page, "[data-k1-apply]").isDisabled(), true);
+    await within(page, '[data-k1-open="head"]').click();
+    assert.equal(await page.locator('[data-panel="head"]').count(), 1);
+    const sizes = await within(page, ".k1-control").evaluate((el) => [
+      el.scrollWidth,
+      el.clientWidth,
+    ]);
+    assert.ok(sizes[0] <= sizes[1] + 1, JSON.stringify(sizes));
+    await page.locator("#demo").click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("[data-k1-control]")?.dataset.source ===
+        "offline",
+    );
+    assert.equal(
+      await within(page, '[data-k1-mode="WALK"]').isDisabled(),
+      true,
+    );
+    assert.equal(await within(page, "[role=status]").textContent(), "");
+  } finally {
+    await page.close();
+  }
+});
+
+test("read-only K1 profile offers no writes to the robot", async () => {
+  const page = await fixture.browser.newPage();
+  try {
+    await page.addInitScript(() => {
+      window.isTauri = true;
+      window.calls = [];
+      const profile = { id: "blue", label: "K1 test" };
+      const missing = { status: "unavailable", reason: "no_sample" };
+      const snapshot = {
+        connection: { status: "connected", source: "stock_sdk" },
+        profile,
+        joints: {
+          status: "available",
+          sample: {
+            receivedAtMs: Date.now(),
+            value: [{ index: 0, name: "head_yaw_joint" }],
+          },
+        },
+        head: { feedback: missing },
+        imu: missing,
+        temperatures: missing,
+        camera: missing,
+        odometry: missing,
+        battery: missing,
+      };
+      const callbacks = [];
+      window.__TAURI_INTERNALS__ = {
+        transformCallback: (handler) => callbacks.push(handler) - 1,
+        invoke: async (method, args) => {
+          window.calls.push(method);
+          if (method === "plugin:event|listen") {
+            if (args.event === "workspace-layout-action")
+              window.onLayout = callbacks[args.handler];
+            return 7;
+          }
+          if (method === "k1_list_profiles")
+            return { readerAvailable: true, profiles: [profile] };
+          if (method === "k1_connect_pinned" || method === "k1_get_snapshot")
+            return snapshot;
+          if (method === "k1_disconnect")
+            return { connection: { status: "disconnected" } };
+          return null;
+        },
+      };
+    });
+    await page.goto(fixture.url);
+    await page.waitForFunction(() => !!window.onLayout);
+    await page.evaluate(() => window.onLayout({ payload: "add:k1control" }));
+    await page.locator(panel).waitFor();
+    await page.locator('[data-page="connection"]').click();
+    await page.locator("#k1-profile-form button").click();
+    await page.locator('[data-page="dashboard"]').click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("[data-k1-control]")?.dataset.source ===
+        "read-only",
+    );
+    assert.equal(await within(page, "[data-k1-agent]").isDisabled(), true);
+    assert.equal(
+      await within(page, '[data-k1-mode="WALK"]').isDisabled(),
+      true,
+    );
+    assert.equal(
+      await within(page, '[data-k1-action="stand"]').isDisabled(),
+      true,
+    );
+    assert.deepEqual(
+      await page.evaluate(() => [
+        ...new Set(
+          window.calls.filter(
+            (method) =>
+              method.startsWith("k1_") &&
+              ![
+                "k1_list_profiles",
+                "k1_connect_pinned",
+                "k1_get_snapshot",
+                "k1_disconnect",
+              ].includes(method),
+          ),
+        ),
+      ]),
+      [],
+    );
+  } finally {
+    await page.close();
+  }
+});
