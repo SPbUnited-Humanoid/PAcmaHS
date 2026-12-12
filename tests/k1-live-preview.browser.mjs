@@ -1,0 +1,212 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { workspaceBrowser } from "./browser-fixture.mjs";
+
+const fixture = workspaceBrowser();
+const camera = '[data-panel="camera"]';
+const frame = camera + " img";
+
+async function withPreview(run) {
+  const page = await fixture.browser.newPage();
+  try {
+    await page.addInitScript(() => {
+      window.isTauri = true;
+      const profile = { id: "blue", label: "K1 синий" };
+      const missing = { status: "unavailable", reason: "no_sample" };
+      const sample = (value, age = 0) => ({
+        status: "available",
+        sample: { receivedAtMs: Date.now() - age, value },
+      });
+      // Real JPEG encoding/decoding in the browser, no network or camera access.
+      window.pictures = [16, 9].map((width) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = 25 - width;
+        return canvas.toDataURL("image/jpeg");
+      });
+      let temperatures = missing;
+      const snapshot = ({
+        picture = 0,
+        age = 0,
+        broken = false,
+        foreign = false,
+        celsius,
+      } = {}) => ({
+        connection: { status: "connected", source: "stock_sdk" },
+        profile: foreign ? { ...profile, id: "red" } : profile,
+        joints: sample([{ index: 0, name: "test_yaw" }]),
+        head: { feedback: missing },
+        imu: missing,
+        temperatures: celsius
+          ? (temperatures = sample(
+              celsius.map(([index, celsius]) => ({ index, celsius })),
+            ))
+          : temperatures,
+        battery: missing,
+        camera:
+          picture === null
+            ? missing
+            : sample(
+                {
+                  jpegBase64: broken
+                    ? "/9j/2Q=="
+                    : window.pictures[picture].split(",")[1],
+                },
+                age,
+              ),
+      });
+      const callbacks = [];
+      window.__TAURI_INTERNALS__ = {
+        transformCallback: (handler) => callbacks.push(handler) - 1,
+        invoke: async (method, args) => {
+          if (method === "plugin:event|listen") {
+            if (args.event === "workspace-layout-action")
+              window.onLayout = callbacks[args.handler];
+            return 7;
+          }
+          if (method === "k1_list_profiles")
+            return { readerAvailable: true, profiles: [profile] };
+          if (method === "k1_connect_pinned") return snapshot();
+          if (method === "k1_get_snapshot")
+            return new Promise((resolve) => {
+              window.reply = (opts) => {
+                delete window.reply;
+                resolve(snapshot(opts));
+              };
+            });
+          if (method === "k1_disconnect")
+            return { connection: { status: "disconnected" } };
+          return null;
+        },
+      };
+    });
+    await page.goto(fixture.url);
+    await page.locator("[data-native-layouts]").waitFor();
+    const bounds = await page.locator(camera).boundingBox();
+    await page.locator('[data-page="connection"]').click();
+    await page.locator("#k1-profile-form button").click();
+    await page.locator(frame).waitFor({ timeout: 5000 });
+    await run(page, bounds);
+  } finally {
+    await page.close();
+  }
+}
+
+async function reply(page, options) {
+  await page.waitForFunction(() => !!window.reply);
+  await page.evaluate((opts) => window.reply(opts), options);
+}
+
+async function checkFrame(page, index) {
+  await page.waitForFunction(
+    ([selector, index]) => {
+      const img = document.querySelector(selector);
+      return (
+        img?.complete &&
+        !img.hidden &&
+        img.naturalWidth === [16, 9][index] &&
+        img.getAttribute("src") === window.pictures[index]
+      );
+    },
+    [frame, index],
+    { timeout: 5000 },
+  );
+  assert.equal(await page.locator(frame).isVisible(), true);
+  assert.equal(await page.locator(camera + " .offline").isVisible(), false);
+}
+
+test("the selected K1's JPEG updates in place, survives remount and clears on disconnect", () =>
+  withPreview(async (page, bounds) => {
+    await checkFrame(page, 0);
+    await reply(page, { picture: 1 });
+    await checkFrame(page, 1);
+    assert.deepEqual(await page.locator(camera).boundingBox(), bounds);
+    await page.setViewportSize({ width: 480, height: 520 });
+    await page.locator(camera + " button.close").click();
+    await page.evaluate(() => window.onLayout({ payload: "add:camera" }));
+    // No poll has answered since the panel closed.
+    await checkFrame(page, 1);
+    assert.equal(
+      await page
+        .locator(frame)
+        .evaluate(
+          (img) =>
+            getComputedStyle(img).objectFit === "contain" &&
+            img.offsetHeight <= img.parentElement.clientHeight &&
+            img.offsetWidth <= img.parentElement.clientWidth,
+        ),
+      true,
+    );
+    await page.locator('[data-page="connection"]').click();
+    await page.locator("#k1-stop").click();
+    await page.locator('[data-page="dashboard"]').click();
+    await page.locator(camera + " .offline").waitFor();
+    assert.equal(await page.locator(frame).count(), 0);
+  }));
+
+test("lost, undecodable or expired frames clear independently of fresh joints even during a blocked poll", () =>
+  withPreview(async (page) => {
+    for (const options of [{ picture: null }, { broken: true }]) {
+      await reply(page, options);
+      await page.locator(camera + " .offline").waitFor();
+      assert.equal(await page.locator(frame).count(), 0);
+      await reply(page, { picture: 0 });
+      await checkFrame(page, 0);
+    }
+    await reply(page, { picture: 1, age: 1800 });
+    await checkFrame(page, 1);
+    await page.waitForFunction(() => !!window.reply);
+    await page.locator(camera + " .offline").waitFor();
+    assert.equal(await page.locator(frame).count(), 0);
+    assert.equal(await page.getByText("test_yaw").isVisible(), true);
+    await reply(page, { foreign: true });
+    await page
+      .locator("#state")
+      .filter({ hasText: "не подтверждён" })
+      .waitFor();
+    assert.equal(await page.locator(frame).count(), 0);
+  }));
+
+test("live temperature history keeps distinct physical peaks, supports keys and resets on disconnect", () =>
+  withPreview(async (page) => {
+    const plot = page.locator("[data-live-temperatures]");
+    const detail = plot.locator("[data-temperature-detail]");
+    assert.equal(
+      await plot.locator("[data-temperature-empty]").isVisible(),
+      true,
+    );
+    await reply(page, {
+      celsius: [
+        [0, 29],
+        [14, 43],
+        [2, 255],
+        [3, 0],
+      ],
+    });
+    await page.locator('[data-live-temperatures][data-samples="1"]').waitFor();
+    await reply(page, {}); // The next snapshot still has the same sample.
+    await reply(page, {
+      celsius: [
+        [0, 41],
+        [4, 38],
+      ],
+    });
+    await page.locator('[data-live-temperatures][data-samples="2"]').waitFor();
+    await page.locator('[data-panel="temperatures"] button.close').click();
+    await page.evaluate(() => window.onLayout({ payload: "add:temperatures" }));
+    assert.equal(await plot.getAttribute("data-samples"), "2");
+    await plot.press("Home");
+    assert.match(await detail.textContent(), /43 °C/);
+    await plot.press("ArrowRight");
+    assert.match(await detail.textContent(), /41 °C/);
+    await plot.press("Escape");
+    assert.equal(await detail.isVisible(), false);
+    await page.locator('[data-page="connection"]').click();
+    await page.locator("#k1-stop").click();
+    await page.locator('[data-page="dashboard"]').click();
+    assert.equal(await plot.getAttribute("data-samples"), "0");
+    assert.equal(
+      await plot.locator("[data-temperature-empty]").isVisible(),
+      true,
+    );
+  }));

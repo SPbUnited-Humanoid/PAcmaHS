@@ -1,3 +1,4 @@
+import { liveTemperaturePlot } from "./temperature-history";
 import "./chart.css";
 import { liveBatteryPlot } from "./battery-history";
 
@@ -188,7 +189,10 @@ customElements.define("k1-chart-plot", ChartPlot);
 export function chart(kind: Kind, demo: boolean): string {
   const { title, unit, high, low, series } = definitions[kind];
   const axis = Array.from({ length: 5 }, (_, i) => {
-    const value = high - ((high - low) * i) / 4;
+    const value =
+      kind === "temperature" && !demo
+        ? 128 - 32 * i
+        : high - ((high - low) * i) / 4;
     return "<span>" + value + (unit === "%" ? "%" : "°") + "</span>";
   }).join("");
   const plot = demo
@@ -213,7 +217,7 @@ export function chart(kind: Kind, demo: boolean): string {
       "</svg></k1-chart-plot>"
     : kind === "battery"
       ? liveBatteryPlot()
-      : '<div class="plot"><span class="no-series">Нет телеметрии</span></div>';
+      : liveTemperaturePlot();
   const legend =
     demo && kind === "temperature"
       ? '<div class="chart-legend" aria-label="Демонстрационные ряды температур">' +

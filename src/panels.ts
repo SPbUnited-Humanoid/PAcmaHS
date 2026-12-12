@@ -3,9 +3,10 @@ import { behaviorMapPanel } from "./behavior-map";
 import type { Panel } from "./layout";
 import { valueOf, type K1Snapshot } from "./k1-client";
 import { joystickMarkup } from "./joystick";
+import { isCrank } from "./motors/model";
 
 export type StatusTab = "Joints" | "Sensors" | "Services";
-const jointNames = [
+const offlineJoints = [
   "head_yaw_joint",
   "head_pitch_joint",
   ...["left", "right"].flatMap((side) =>
@@ -23,10 +24,64 @@ const jointNames = [
       "ankle_roll",
     ].map((part) => side + "_" + part + "_joint"),
   ),
-];
+].map((name, index) => ({
+  name,
+  index,
+  positionRad: null,
+  velocityRadS: null,
+}));
 
 const offline = (label: string) =>
   '<div class="offline"><i></i>' + label + "</div>";
+
+function reading(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  const formatted = value.toFixed(3);
+  return formatted === "-0.000" ? "0.000" : formatted;
+}
+
+export function sensorContent(snapshot: K1Snapshot | null): string {
+  const imu = valueOf(snapshot?.imu);
+  const odometry = valueOf(snapshot?.odometry);
+  let content = "";
+  if (imu) {
+    const rows = ["X · Roll", "Y · Pitch", "Z · Yaw"]
+      .map(
+        (axis, i) =>
+          `<tr><td>${axis}</td><td>${reading(imu.rpy[i])}</td><td>${reading(imu.gyro[i])}</td><td>${reading(imu.acc[i])}</td></tr>`,
+      )
+      .join("");
+    content += `<table aria-label="IMU"><thead><tr><th>IMU</th><th>Угол, рад</th><th>Гироскоп, рад/с</th><th>Ускорение, м/с²</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+  if (odometry) {
+    content += `<table aria-label="Одометрия"><thead><tr><th>Одометрия</th><th>X, м</th><th>Y, м</th><th>θ, рад</th></tr></thead><tbody><tr><td title="Локальная система координат, не координаты на поле">Локальная СК</td><td>${reading(odometry.x)}</td><td>${reading(odometry.y)}</td><td>${reading(odometry.theta)}</td></tr></tbody></table>`;
+  }
+  return content || offline("Состояние датчиков пока недоступно");
+}
+
+function jointContent(demo: boolean, snapshot: K1Snapshot | null): string {
+  const temperatures = new Map(
+    (valueOf(snapshot?.temperatures) ?? []).map((j) => [j.index, j.celsius]),
+  );
+  const joints = valueOf(snapshot?.joints) ?? offlineJoints;
+  const example = demo && !snapshot;
+  const check = example
+    ? '<span class="ok" title="Пример: норма">✓</span>'
+    : "—";
+  const rows = joints
+    .map(({ index, name, positionRad, velocityRadS }) => {
+      const label = name.replace(/[^a-zA-Z0-9_ -]/g, "");
+      // These rows are virtual ankle axes. Physical crank temperatures belong on the motor map.
+      const celsius = isCrank(index)
+        ? undefined
+        : example
+          ? 35 + ((index * 7) % 13)
+          : temperatures.get(index);
+      return `<tr><td>${label}</td><td>${reading(positionRad)}</td><td>${reading(velocityRadS)}</td><td>${check}</td><td>${celsius?.toFixed(0) ?? "—"}</td><td>${check}</td></tr>`;
+    })
+    .join("");
+  return `<table><thead><tr><th>Joint</th><th title="Положение сустава">q, рад</th><th title="Угловая скорость">dq, рад/с</th><th aria-label="Состояние CAN">CAN</th><th>°C</th><th>Limit</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
 
 export function panelContent(
   id: Panel,
@@ -36,13 +91,6 @@ export function panelContent(
 ): string {
   if (id === "behavior") return behaviorMapPanel(demo);
   if (id === "motors") return '<div class="mi"></div>';
-  const temp = new Map(
-    (valueOf(snapshot?.temperatures) ?? []).map((j) => [j.index, j.celsius]),
-  );
-  const joints =
-    valueOf(snapshot?.joints)?.map((j) =>
-      j.name.replace(/[^a-zA-Z0-9_ -]/g, ""),
-    ) ?? jointNames;
   if (id === "joints") {
     const tabs = (["Joints", "Sensors", "Services"] as const)
       .map(
@@ -56,37 +104,12 @@ export function panelContent(
           "</button>",
       )
       .join("");
-    const check = '<span class="ok" title="Пример: норма">✓</span>';
-    let content = "";
-    if (status === "Joints") {
-      content =
-        '<table><thead><tr><th>Joint</th><th aria-label="Состояние CAN">CAN</th><th>°C</th><th>Limit</th></tr></thead><tbody>' +
-        joints
-          .map(
-            (name, i) =>
-              "<tr><td>" +
-              name +
-              "</td><td>" +
-              (demo && !snapshot ? check : "—") +
-              "</td><td>" +
-              (snapshot
-                ? (temp.get(i)?.toFixed(0) ?? "—")
-                : demo
-                  ? 35 + ((i * 7) % 13)
-                  : "—") +
-              "</td><td>" +
-              (demo && !snapshot ? check : "—") +
-              "</td></tr>",
-          )
-          .join("") +
-        "</tbody></table>";
-    } else {
-      content = offline(
-        status === "Sensors"
-          ? "Состояние датчиков пока недоступно"
-          : "Состояние сервисов пока недоступно",
-      );
-    }
+    const content =
+      status === "Joints"
+        ? jointContent(demo, snapshot)
+        : status === "Sensors"
+          ? sensorContent(snapshot)
+          : offline("Состояние сервисов пока недоступно");
     return (
       '<div class="subtabs">' +
       tabs +
