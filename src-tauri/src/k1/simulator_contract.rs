@@ -11,12 +11,9 @@ struct Stand {
 }
 
 impl Stand {
-    fn start(camera: bool) -> Self {
+    fn start(args: &[&str]) -> Self {
         let mut command = Command::new("node");
-        command.arg("../sim/k1/run.mjs");
-        if camera {
-            command.arg("--camera");
-        }
+        command.arg("../sim/k1/run.mjs").args(args);
         let mut process = command.stdout(Stdio::piped()).spawn().unwrap();
         let mut line = String::new();
         BufReader::new(process.stdout.take().unwrap())
@@ -89,7 +86,7 @@ fn wait_for(core: &K1Core, predicate: impl Fn(&K1Snapshot) -> bool) -> K1Snapsho
 #[ignore = "make sim-test builds NUSim and requires Docker"]
 fn live_nusim_stream() {
     let core = K1Core::default();
-    let stand = Stand::start(true);
+    let stand = Stand::start(&["--camera"]);
     subscribe(&core);
     let live = wait_for(&core, |s| {
         matches!(s.camera, Readout::Available { .. })
@@ -144,10 +141,36 @@ fn live_nusim_stream() {
     assert!(matches!(stopped.camera, Readout::Unavailable { .. }));
     assert!(matches!(stopped.imu, Readout::Unavailable { .. }));
 
-    let _stand = Stand::start(false);
+    let _stand = Stand::start(&[]);
     subscribe(&core);
     let fresh = wait_for(&core, |s| matches!(s.odometry, Readout::Available { .. }));
     assert!(matches!(fresh.joints, Readout::Available { .. }));
     assert!(matches!(fresh.camera, Readout::Unavailable { .. }));
     core.disconnect();
+}
+
+#[test]
+#[ignore = "make sim-panels reads these snapshots through a private pipe"]
+fn panel_samples() {
+    let _stand = Stand::start(&["--camera", "--scenario"]);
+    let core = K1Core::default();
+    subscribe(&core);
+    let mut previous = 0;
+    for _ in 0..20 {
+        let mut frame = wait_for(
+            &core,
+            |s| matches!(&s.camera, Readout::Available { sample } if sample.received_at_ms > previous),
+        );
+        let Readout::Available { sample } = &frame.camera else {
+            unreachable!()
+        };
+        previous = sample.received_at_ms;
+        // Test the panel data contract without importing Studio's physical
+        // identity or simulating a desktop profile selection.
+        frame.connection.source = None;
+        frame.profile = None;
+        println!("K1-PANEL {}", serde_json::to_string(&frame).unwrap());
+    }
+    let off = core.disconnect();
+    println!("K1-PANEL {}", serde_json::to_string(&off).unwrap());
 }

@@ -26,6 +26,7 @@ help:
 	  '  sim           Запустить локальную телеметрию K1 без рендера' \
 	  '  sim-camera    Запустить локальную телеметрию и видео K1' \
 	  '  sim-test      Проверить WebSocket и штатный читатель с NUSim' \
+	  '  sim-panels    Проверить модули в Playwright на данных читателя' \
 	  '  sim-scenario  Повторять появление и потерю мяча с камерой' \
 	  '  sim-brain     Проверить решения RoboCup Demo и остановку игры' \
 	  '  sim-vision    Передать 40 кадров NUSim через vision в brain' \
@@ -66,7 +67,7 @@ test-ui:
 build:
 	@npm run build
 
-.PHONY: sim-build sim-smoke sim sim-camera sim-test sim-scenario sim-brain sim-vision
+.PHONY: sim-build sim-smoke sim sim-camera sim-test sim-panels sim-scenario sim-brain sim-vision
 sim-build:
 	docker build -t pacmahs-k1:sim sim/k1
 
@@ -81,6 +82,9 @@ sim-camera: sim-build
 
 sim-test: sim-build
 	npm run test:sim
+
+sim-panels: sim-build
+	node --test tests/k1-simulator.panels.mjs
 
 sim-scenario: sim-build
 	node sim/k1/run.mjs --camera --scenario

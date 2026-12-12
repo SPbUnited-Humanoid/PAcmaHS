@@ -10,7 +10,7 @@ jobs:
   check:
     name: Code · ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -43,6 +43,11 @@ jobs:
       - name: Check the real K1 simulator and desktop reader
         if: runner.os == 'Linux'
         run: make sim-smoke sim-test
+      - name: Check wide and compact panels with real simulator data
+        if: runner.os == 'Linux'
+        run: |
+          npm exec --no -- playwright install --with-deps webkit
+          make sim-panels PACMAHS_BROWSER=webkit
 
   layout:
     name: Layout · ${{ matrix.platform }}
