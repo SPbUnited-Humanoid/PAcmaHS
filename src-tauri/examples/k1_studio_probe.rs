@@ -1,4 +1,4 @@
-use pacmahs::k1::{ConnectionStatus, K1Core, RobotBindings};
+use pacmahs::k1::{ConnectionStatus, K1Core, Readout, RobotBindings};
 use std::{
     path::PathBuf,
     thread,
@@ -19,9 +19,15 @@ fn main() -> Result<(), String> {
     }
     core.connect_pinned(id, || Ok((profiles, PathBuf::new())))?;
     let until = Instant::now() + Duration::from_secs(8);
+    let mut stable = None;
     loop {
         let next = core.snapshot();
         if next.connection.status == ConnectionStatus::Connected {
+            let first = *stable.get_or_insert_with(Instant::now);
+            if first.elapsed() < Duration::from_secs(2) {
+                thread::sleep(Duration::from_millis(80));
+                continue;
+            }
             let joints = match next.joints {
                 pacmahs::k1::Readout::Available { sample } => sample.value,
                 _ => return Err("No fresh joint sample".into()),
@@ -36,12 +42,50 @@ fn main() -> Result<(), String> {
                 "Head feedback: {}",
                 matches!(next.head.feedback, pacmahs::k1::Readout::Available { .. })
             );
-            println!("Battery, IMU and temperatures: not supplied by this profile");
+            let raw: Vec<_> = joints
+                .iter()
+                .filter_map(|j| j.motor_temperature_raw)
+                .collect();
+            println!(
+                "Drive temperature fields: {} {:?}",
+                raw.len(),
+                raw.iter().min().zip(raw.iter().max())
+            );
+            if let Readout::Available { sample } = next.temperatures {
+                let t = &sample.value;
+                println!(
+                    "Live physical drive temperatures: {} ({:?} °C)",
+                    t.len(),
+                    t.iter()
+                        .map(|v| v.celsius)
+                        .min()
+                        .zip(t.iter().map(|v| v.celsius).max())
+                );
+            }
+            if let Readout::Available { sample } = next.imu {
+                println!("Live IMU: {:?}", sample.value);
+            }
+            if let Readout::Available { sample } = next.camera {
+                println!("Live JPEG: {} base64 bytes", sample.value.jpeg_base64.len());
+            }
+            if let Readout::Available { sample } = next.odometry {
+                println!("Live odometry: {:?}", sample.value);
+            }
+            println!(
+                "Live battery: {}",
+                matches!(next.battery, Readout::Available { .. })
+            );
+            let disconnected = core.disconnect();
+            assert!(matches!(disconnected.joints, Readout::Unavailable { .. }));
+            assert!(matches!(disconnected.imu, Readout::Unavailable { .. }));
+            assert!(matches!(disconnected.camera, Readout::Unavailable { .. }));
+            assert!(matches!(disconnected.odometry, Readout::Unavailable { .. }));
+            assert!(matches!(disconnected.battery, Readout::Unavailable { .. }));
             assert!(matches!(
-                core.disconnect().joints,
-                pacmahs::k1::Readout::Unavailable { .. }
+                disconnected.temperatures,
+                Readout::Unavailable { .. }
             ));
-            println!("Disconnect: joint readings cleared");
+            println!("Disconnect: all live readings cleared");
             return Ok(());
         }
         if next.connection.status != ConnectionStatus::Connecting || Instant::now() >= until {

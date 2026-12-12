@@ -264,6 +264,11 @@ fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Sna
         return snapshot_for(ConnectionStatus::Disconnected, Some(Reason::LowStateStale));
     }
     let mut snapshot = snapshot_for(ConnectionStatus::Connected, None);
+    let fresh_low = state
+        .telemetry
+        .bridge_low_state
+        .as_ref()
+        .filter(|value| now.duration_since(value.instant) < LOW_STATE_TTL);
     snapshot.joints = Readout::from_sample(
         Source::StockSdk,
         joints,
@@ -276,8 +281,13 @@ fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Sna
                 position_rad: joints.value.position[index],
                 velocity_rad_s: joints.value.velocity[index],
                 estimated_torque_nm: None,
-                motor_mode_raw: None,
-                motor_temperature_raw: None,
+                // JointState ankle pitch/roll rows are not physical actuator measurements.
+                motor_mode_raw: fresh_low
+                    .filter(|_| ![14, 15, 20, 21].contains(&index))
+                    .map(|low| low.value.motor_mode[index]),
+                motor_temperature_raw: fresh_low
+                    .filter(|_| ![14, 15, 20, 21].contains(&index))
+                    .map(|low| low.value.motor_temperature[index]),
             })
             .collect(),
     );
@@ -289,15 +299,54 @@ fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Sna
             pitch_rad: joints.value.position[1],
         },
     );
-    snapshot.imu = Readout::Unavailable {
-        reason: Reason::StudioJointsOnly,
-    };
-    snapshot.battery = Readout::Unavailable {
-        reason: Reason::NoBatterySample,
-    };
-    snapshot.temperatures = Readout::Unavailable {
-        reason: Reason::TemperatureMappingUnverified,
-    };
+    snapshot.imu = fresh_low.map_or(
+        Readout::Unavailable {
+            reason: Reason::NoImuSample,
+        },
+        |low| Readout::from_sample(Source::StockSdk, low, low.value.imu.clone()),
+    );
+    snapshot.battery = battery_readout(Source::StockSdk, &state.telemetry, Some(now));
+    snapshot.camera = state
+        .telemetry
+        .bridge_camera
+        .as_ref()
+        .filter(|frame| now.duration_since(frame.instant) < LOW_STATE_TTL)
+        .map_or_else(
+            || Readout::Unavailable {
+                reason: Reason::NoCameraFrame,
+            },
+            |frame| Readout::from_sample(Source::StockSdk, frame, frame.value.clone()),
+        );
+    snapshot.odometry = state
+        .telemetry
+        .bridge_odometry
+        .as_ref()
+        .filter(|odometry| now.duration_since(odometry.instant) < LOW_STATE_TTL)
+        .map_or(
+            Readout::Unavailable {
+                reason: Reason::NoOdometrySample,
+            },
+            |odometry| Readout::from_sample(Source::StockSdk, odometry, odometry.value),
+        );
+    snapshot.temperatures = fresh_low
+        .and_then(|low| {
+            let measured: Vec<_> = low
+                .value
+                .motor_temperature
+                .iter()
+                .copied()
+                .enumerate()
+                // Official joint temperature feedback uses degrees Celsius. On the observed
+                // K1, only the physical parallel array carries these readings. Do not assign
+                // units to zero (missing in serial) or above the signed 8-bit overlap.
+                .filter(|(_, celsius)| (1..=127).contains(celsius))
+                .map(|(index, celsius)| JointTemperature { index, celsius })
+                .collect();
+            (!measured.is_empty()).then(|| Readout::from_sample(Source::StockSdk, low, measured))
+        })
+        .unwrap_or(Readout::Unavailable {
+            reason: Reason::TemperatureMappingUnverified,
+        });
     snapshot
 }
 
@@ -371,7 +420,16 @@ fn readings(
         };
     }
 
-    snapshot.battery = match &telemetry.battery {
+    snapshot.battery = battery_readout(source, telemetry, live_now);
+    snapshot
+}
+
+fn battery_readout(
+    source: Source,
+    telemetry: &Telemetry,
+    live_now: Option<Instant>,
+) -> Readout<Battery> {
+    match &telemetry.battery {
         Some(received)
             if live_now.is_some_and(|now| now.duration_since(received.instant) >= BATTERY_TTL) =>
         {
@@ -383,9 +441,7 @@ fn readings(
         None => Readout::Unavailable {
             reason: Reason::NoBatterySample,
         },
-    };
-
-    snapshot
+    }
 }
 
 #[cfg(test)]
@@ -412,6 +468,66 @@ mod tests {
         assert_eq!(next.connection.status, ConnectionStatus::Disconnected);
         assert!(matches!(next.joints, Readout::Unavailable { .. }));
         assert!(next.profile.is_none());
+    }
+
+    #[test]
+    fn bridge_keeps_physical_temperatures_and_expires_optional_streams_independently() {
+        use telemetry::{BridgeJoints, BridgeLowState, Received};
+        let now = Instant::now();
+        let stale = now - LOW_STATE_TTL;
+        let mut state = ReaderState::default();
+        let joints = BridgeJoints {
+            position: [0.; 22],
+            velocity: [Some(0.); 22],
+        };
+        state.telemetry.bridge_joints = Some(Received::new(joints, now));
+        let mut raw = [35; 22];
+        raw[1] = 0;
+        raw[6] = 255;
+        raw[14] = 48;
+        let low = || BridgeLowState {
+            imu: ImuReading {
+                rpy: [0.; 3],
+                gyro: [0.; 3],
+                acc: [0., 0., 9.81],
+            },
+            motor_temperature: raw,
+            motor_mode: [0; 22],
+        };
+        state.telemetry.bridge_low_state = Some(Received::new(low(), now));
+        state.telemetry.bridge_camera = Some(Received::new(
+            CameraFrame {
+                jpeg_base64: "/9j/2Q==".into(),
+            },
+            stale,
+        ));
+        let snap = studio_snapshot(stale, &state, now);
+        let Readout::Available { sample } = snap.temperatures else {
+            panic!("no measured drives");
+        };
+        assert_eq!(sample.value.len(), 20);
+        assert!(
+            sample
+                .value
+                .iter()
+                .any(|t| t.index == 14 && t.celsius == 48)
+        );
+        let Readout::Available { sample } = snap.joints else {
+            panic!("no measured joints");
+        };
+        assert_eq!(sample.value[14].motor_temperature_raw, None);
+        assert!(matches!(snap.imu, Readout::Available { .. }));
+        assert!(matches!(
+            snap.camera,
+            Readout::Unavailable {
+                reason: Reason::NoCameraFrame
+            }
+        ));
+        state.telemetry.bridge_low_state = Some(Received::new(low(), stale));
+        let snap = studio_snapshot(stale, &state, now);
+        assert_eq!(snap.connection.status, ConnectionStatus::Connected);
+        assert!(matches!(snap.imu, Readout::Unavailable { .. }));
+        assert!(matches!(snap.temperatures, Readout::Unavailable { .. }));
     }
 
     #[test]

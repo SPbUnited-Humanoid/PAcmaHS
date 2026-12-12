@@ -60,7 +60,9 @@ pub enum Reason {
     LowStateTimeout,
     LowStateStale,
     NoBatterySample,
-    StudioJointsOnly,
+    NoImuSample,
+    NoOdometrySample,
+    NoCameraFrame,
     BatteryStale,
     TemperatureMappingUnverified,
     CameraTransportUnverified,
@@ -130,18 +132,32 @@ pub struct JointTemperature {
     pub celsius: u8,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraFrame {
+    pub jpeg_base64: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Odometry {
+    pub x: f32,
+    pub y: f32,
+    pub theta: f32,
+}
+
 #[derive(Debug, Serialize)]
 pub struct K1Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<super::RobotChoice>,
     pub connection: Connection,
     pub joints: Readout<Vec<JointReading>>,
-    pub camera: Unavailable,
+    pub camera: Readout<CameraFrame>,
     pub motion: Unavailable,
     pub head: HeadModule,
     pub battery: Readout<Battery>,
     pub temperatures: Readout<Vec<JointTemperature>>,
     pub imu: Readout<ImuReading>,
+    pub odometry: Readout<Odometry>,
 }
 
 impl K1Snapshot {
@@ -151,7 +167,7 @@ impl K1Snapshot {
             profile: None,
             connection,
             joints: Readout::Unavailable { reason },
-            camera: Unavailable::Unavailable {
+            camera: Readout::Unavailable {
                 reason: Reason::CameraTransportUnverified,
             },
             motion: Unavailable::Unavailable {
@@ -166,6 +182,7 @@ impl K1Snapshot {
             battery: Readout::Unavailable { reason },
             temperatures: Readout::Unavailable { reason },
             imu: Readout::Unavailable { reason },
+            odometry: Readout::Unavailable { reason },
         }
     }
 }
