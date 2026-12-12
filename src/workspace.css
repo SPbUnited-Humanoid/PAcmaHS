@@ -702,7 +702,7 @@ dialog form div {
 }
 @media (max-width: 940px) {
   .shell {
-    grid-template-columns: clamp(58px, calc(100vw - 422px), 116px) minmax(
+    grid-template-columns: clamp(46px, calc(100vw - 434px), 116px) minmax(
         0,
         1fr
       );
