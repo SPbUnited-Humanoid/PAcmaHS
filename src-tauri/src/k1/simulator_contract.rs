@@ -1,0 +1,153 @@
+//! End-to-end test of the existing Studio decoder. No saved robot profile,
+//! SDK participant, SSH, or application connection command is used here.
+use super::*;
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+
+struct Stand {
+    process: Child,
+    container: String,
+}
+
+impl Stand {
+    fn start(camera: bool) -> Self {
+        let mut command = Command::new("node");
+        command.arg("../sim/k1/run.mjs");
+        if camera {
+            command.arg("--camera");
+        }
+        let mut process = command.stdout(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(process.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let container = line
+            .trim()
+            .strip_prefix("K1-SIM ")
+            .expect("simulator failed to start");
+        assert!(container.starts_with("pacmahs-sim-"));
+        Self {
+            process,
+            container: container.into(),
+        }
+    }
+
+    fn docker(&self, action: &str) {
+        assert!(
+            Command::new("docker")
+                .args([action, &self.container])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+}
+
+impl Drop for Stand {
+    fn drop(&mut self) {
+        let _ = Command::new("docker")
+            .args(["stop", "-t", "1", &self.container])
+            .status();
+        let result = self.process.wait();
+        if !thread::panicking() {
+            assert!(result.unwrap().success(), "simulator bridge failed");
+        }
+    }
+}
+
+fn subscribe(core: &K1Core) {
+    // Exercise the session switch and TTL before the connection sidebar lands.
+    // The test-only identity never goes through the desktop profile store.
+    *core.session() = Session::Studio {
+        profile: RobotChoice {
+            id: "sim-test".into(),
+            label: "Симулятор".into(),
+        },
+        started: Instant::now(),
+        reader: studio::StudioReader::start(Ipv4Addr::LOCALHOST).unwrap(),
+    };
+}
+
+fn wait_for(core: &K1Core, predicate: impl Fn(&K1Snapshot) -> bool) -> K1Snapshot {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let snapshot = core.snapshot();
+        if predicate(&snapshot) {
+            return snapshot;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out: {:?}",
+            snapshot.connection
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+#[ignore = "make sim-test builds NUSim and requires Docker"]
+fn live_nusim_stream() {
+    let core = K1Core::default();
+    let stand = Stand::start(true);
+    subscribe(&core);
+    let live = wait_for(&core, |s| {
+        matches!(s.camera, Readout::Available { .. })
+            && matches!(s.imu, Readout::Available { .. })
+            && matches!(s.odometry, Readout::Available { .. })
+    });
+    let Readout::Available { sample: joints } = live.joints else {
+        panic!("no joints")
+    };
+    assert_eq!(joints.value.len(), 22);
+    assert_eq!(joints.value[21].name, "right_ankle_roll");
+    assert!(joints.value[3].position_rad < -1.0 && joints.value[7].position_rad > 1.0);
+    assert!(
+        joints
+            .value
+            .iter()
+            .all(|j| j.velocity_rad_s.is_some() && j.estimated_torque_nm.is_none())
+    );
+    let Readout::Available { sample: frame } = live.camera else {
+        unreachable!()
+    };
+    assert!(frame.value.jpeg_base64.starts_with("/9j/") && frame.value.jpeg_base64.len() > 1024);
+    assert!(matches!(live.temperatures, Readout::Unavailable { .. }));
+    assert!(matches!(live.battery, Readout::Unavailable { .. }));
+    wait_for(&core, |s| {
+        matches!(&s.camera, Readout::Available { sample } if sample.received_at_ms > frame.received_at_ms)
+            && matches!(&s.joints, Readout::Available { sample } if sample.received_at_ms > joints.received_at_ms)
+    });
+
+    stand.docker("pause");
+    let stale = wait_for(&core, |s| {
+        s.connection.status == ConnectionStatus::Disconnected
+    });
+    assert_eq!(stale.connection.reason, Some(Reason::LowStateStale));
+    assert!(matches!(stale.joints, Readout::Unavailable { .. }));
+    assert!(matches!(stale.camera, Readout::Unavailable { .. }));
+    stand.docker("unpause");
+    subscribe(&core);
+    wait_for(&core, |s| matches!(s.camera, Readout::Available { .. }));
+
+    let demo = core.connect_from_ui(ConnectRequest::Demo {});
+    assert!(matches!(demo.joints, Readout::Demo { .. }));
+    assert!(matches!(demo.camera, Readout::Unavailable { .. }));
+    subscribe(&core);
+    let live = wait_for(&core, |s| matches!(s.camera, Readout::Available { .. }));
+    assert!(matches!(live.battery, Readout::Unavailable { .. }));
+    drop(stand);
+    let stopped = wait_for(&core, |s| {
+        s.connection.status == ConnectionStatus::Disconnected
+    });
+    assert_eq!(stopped.connection.reason, Some(Reason::SdkReaderExited));
+    assert!(matches!(stopped.camera, Readout::Unavailable { .. }));
+    assert!(matches!(stopped.imu, Readout::Unavailable { .. }));
+
+    let _stand = Stand::start(false);
+    subscribe(&core);
+    let fresh = wait_for(&core, |s| matches!(s.odometry, Readout::Available { .. }));
+    assert!(matches!(fresh.joints, Readout::Available { .. }));
+    assert!(matches!(fresh.camera, Readout::Unavailable { .. }));
+    core.disconnect();
+}

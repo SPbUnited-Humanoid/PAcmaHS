@@ -40,6 +40,9 @@ jobs:
         run: npm run test:unit
       - name: Run Rust tests
         run: npm run test:rust
+      - name: Check the real K1 simulator and desktop reader
+        if: runner.os == 'Linux'
+        run: make sim-smoke sim-test
 
   layout:
     name: Layout · ${{ matrix.platform }}

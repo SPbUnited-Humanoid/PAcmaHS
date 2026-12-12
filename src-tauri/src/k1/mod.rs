@@ -1,6 +1,8 @@
 mod bindings;
 mod dto;
 mod sdk;
+#[cfg(test)]
+mod simulator_contract;
 mod studio;
 mod telemetry;
 

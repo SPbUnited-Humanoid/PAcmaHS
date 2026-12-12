@@ -23,6 +23,9 @@ help:
 	  '' 'Симулятор Booster K1 (Linux-контейнеры Docker)' \
 	  '  sim-build     Собрать изолированный NUSim с MuJoCo' \
 	  '  sim-smoke     Сравнить физику с камерой и без неё, проверить JPEG' \
+	  '  sim           Запустить локальную телеметрию K1 без рендера' \
+	  '  sim-camera    Запустить локальную телеметрию и видео K1' \
+	  '  sim-test      Проверить WebSocket и штатный читатель с NUSim' \
 	  '' 'Сборка и установка' \
 	  '  build         Собрать бинарник в src-tauri/target/release/' \
 	  '  run           Открыть окно из готового бинарника без Vite' \
@@ -60,12 +63,21 @@ test-ui:
 build:
 	@npm run build
 
-.PHONY: sim-build sim-smoke
+.PHONY: sim-build sim-smoke sim sim-camera sim-test
 sim-build:
 	docker build -t pacmahs-k1:sim sim/k1
 
 sim-smoke: sim-build
 	docker run --rm --network none --read-only --cap-drop ALL --entrypoint python pacmahs-k1:sim smoke.py
+
+sim: sim-build
+	node sim/k1/run.mjs
+
+sim-camera: sim-build
+	node sim/k1/run.mjs --camera
+
+sim-test: sim-build
+	npm run test:sim
 
 graph:
 	@graphify extract . --code-only --max-workers 4
