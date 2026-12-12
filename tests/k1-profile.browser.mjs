@@ -38,12 +38,21 @@ async function withK1(action, options = {}) {
             ),
           },
           joints: sample(
-            [{ name: selected.id + "_joint", index: 0 }],
+            window.control.joints ?? [
+              { name: selected.id + "_joint", index: 0 },
+            ],
             window.control.lowAge,
           ),
           battery: sample({ percent: 42 }, window.control.batteryAge),
-          imu: unavailable,
-          temperatures: unavailable,
+          imu: window.control.imu
+            ? sample(window.control.imu, window.control.imuAge)
+            : unavailable,
+          odometry: window.control.odometry
+            ? sample(window.control.odometry)
+            : unavailable,
+          temperatures: window.control.temperatures
+            ? sample(window.control.temperatures)
+            : unavailable,
         };
       };
       window.__TAURI_INTERNALS__ = {
@@ -133,6 +142,161 @@ test("only a selected local K1 profile connects; disconnect clears samples and b
     await waitStatus(page, "Нет подключения.");
     assert.equal(await page.getByText("field-two_joint").count(), 0);
   }));
+
+test("Joints shows all 22 live axes, refreshes values and clears them on disconnect", () =>
+  withK1(async (page) => {
+    const table = page.locator('[data-panel="joints"] table');
+    const rows = table.locator("tbody tr");
+    const names = await rows.locator("td:first-child").allTextContents();
+    assert.equal(names.length, 22);
+    const joints = names.map((name, index) => ({
+      name: name.replace(/_joint$/, ""),
+      index,
+      positionRad: (index - 10) / 10,
+      velocityRadS: index === 0 ? null : (1 - index) / 10,
+      motorTemperatureRaw: 210,
+      estimatedTorqueNm: 42,
+    }));
+    await page.evaluate((j) => (window.control.joints = j), joints);
+    await choose(page);
+    await waitStatus(page, "только чтение");
+    assert.deepEqual(await table.locator("th").allTextContents(), [
+      "Joint",
+      "q, рад",
+      "dq, рад/с",
+      "CAN",
+      "°C",
+      "Limit",
+    ]);
+    const cells = () =>
+      rows.evaluateAll((list) =>
+        list.map((row) => Array.from(row.cells, (cell) => cell.textContent)),
+      );
+    assert.deepEqual(
+      await cells(),
+      joints.map((j) => [
+        j.name,
+        j.positionRad.toFixed(3),
+        j.velocityRadS?.toFixed(3) ?? "—",
+        "—",
+        "—",
+        "—",
+      ]),
+    );
+    // Keep virtual ankle coordinates in the joint table, never as physical crank readings.
+    const ankle = rows.filter({ hasText: "left_ankle_pitch" });
+    await page.evaluate(() => {
+      const joint = window.control.joints[14];
+      joint.positionRad = -1.234;
+      joint.velocityRadS = null;
+      window.control.joints.reverse();
+      window.control.temperatures = [
+        { index: 13, celsius: 37 },
+        { index: 14, celsius: 40 },
+      ];
+    });
+    await ankle.getByText("-1.234", { exact: true }).waitFor();
+    assert.deepEqual(await ankle.locator("td").allTextContents(), [
+      "left_ankle_pitch",
+      "-1.234",
+      "—",
+      "—",
+      "—",
+      "—",
+    ]);
+    assert.equal(
+      await rows
+        .filter({ hasText: "left_knee_pitch" })
+        .locator("td")
+        .nth(4)
+        .textContent(),
+      "37",
+    );
+    await page.locator('[data-page="connection"]').click();
+    await page.locator("#k1-stop").click();
+    await waitStatus(page, "Нет подключения.");
+    assert.deepEqual(
+      await cells(),
+      names.map((name) => [name, "—", "—", "—", "—", "—"]),
+    );
+  }));
+
+test("Sensors updates IMU and odometry independently and clears them on disconnect", () =>
+  withK1(async (page) => {
+    const panel = page.locator('[data-panel="joints"]');
+    await panel.locator('[data-status="Sensors"]').click();
+    assert.equal(await panel.locator("table").count(), 0);
+    const imu = {
+      rpy: [0, -0.215, 0.348],
+      gyro: [-1.125, 0, 0.017],
+      acc: [0.062, -0.179, 9.812],
+    };
+    await page.evaluate((v) => (window.control.imu = v), imu);
+    await choose(page);
+    await waitStatus(page, "только чтение");
+    const cells = panel.locator('[aria-label="IMU"] tbody td');
+    const odometry = panel.locator('[aria-label="Одометрия"]');
+    assert.deepEqual(await cells.allTextContents(), [
+      "X · Roll",
+      "0.000",
+      "-1.125",
+      "0.062",
+      "Y · Pitch",
+      "-0.215",
+      "0.000",
+      "-0.179",
+      "Z · Yaw",
+      "0.348",
+      "0.017",
+      "9.812",
+    ]);
+    await page.evaluate(() => {
+      window.control.imu.acc[2] = 9.675;
+      window.control.odometry = { x: 0, y: -0.5, theta: 0.125 };
+    });
+    await panel.getByText("9.675", { exact: true }).waitFor();
+    assert.deepEqual(await odometry.locator("td").allTextContents(), [
+      "Локальная СК",
+      "0.000",
+      "-0.500",
+      "0.125",
+    ]);
+    await page.evaluate(() => (window.control.imu = null));
+    await cells.first().waitFor({ state: "detached" });
+    assert.equal(await cells.count(), 0);
+    assert.equal(await odometry.isVisible(), true);
+    await page.evaluate((v) => (window.control.imu = v), imu);
+    await panel.getByText("9.812", { exact: true }).waitFor();
+    await page.locator('[data-page="connection"]').click();
+    await page.locator("#k1-stop").click();
+    await waitStatus(page, "Нет подключения.");
+    assert.equal(await cells.count(), 0);
+    assert.equal(await odometry.count(), 0);
+    assert.equal(await panel.locator(".offline").count(), 1);
+  }));
+
+test("Sensors expires stale IMU during a stalled poll without hiding fresh odometry", () =>
+  withK1(
+    async (page) => {
+      const panel = page.locator('[data-panel="joints"]');
+      await choose(page);
+      await panel.locator('[data-status="Sensors"]').click();
+      const imu = panel.locator('[aria-label="IMU"]');
+      await imu.waitFor();
+      await page.waitForFunction(() => typeof window.finishPoll === "function");
+      await imu.waitFor({ state: "detached" });
+      assert.equal(
+        await panel.locator('[aria-label="Одометрия"]').isVisible(),
+        true,
+      );
+    },
+    {
+      pendingPoll: true,
+      imuAge: 1600,
+      imu: { rpy: [1, 2, 3], gyro: [4, 5, 6], acc: [7, 8, 9] },
+      odometry: { x: 0, y: 1, theta: 0.25 },
+    },
+  ));
 
 test("battery and joint freshness expire independently even with one unresolved IPC; late replies from a stopped session cannot reappear", () =>
   withK1(

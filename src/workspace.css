@@ -363,6 +363,7 @@ main {
 .table-scroll {
   flex: 1;
   min-height: 0;
+  container-type: inline-size;
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -393,6 +394,14 @@ td:first-child {
 th {
   font-weight: 500;
   color: var(--table-heading);
+}
+@container (max-width: 350px) {
+  .table-scroll :is(th, td) {
+    padding-inline: 2px;
+  }
+  .table-scroll th {
+    white-space: normal;
+  }
 }
 tbody tr:nth-child(even) {
   background: var(--row-even);

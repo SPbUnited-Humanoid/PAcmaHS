@@ -60,7 +60,7 @@ fn k1_list_profiles(app: tauri::AppHandle) -> Result<K1Choices, String> {
         .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
     Ok(K1Choices {
         profiles: profiles.choices(),
-        reader_available: packaged_k1_reader()?.is_file(),
+        reader_available: packaged_k1_reader()?.is_file() || profiles.has_studio_profiles(),
     })
 }
 

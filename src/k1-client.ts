@@ -11,10 +11,10 @@ export type JointReading = {
   index: number;
   name: string;
   positionRad: number;
-  velocityRadS: number;
-  estimatedTorqueNm: number;
-  motorModeRaw: number;
-  motorTemperatureRaw: number;
+  velocityRadS: number | null;
+  estimatedTorqueNm: number | null;
+  motorModeRaw: number | null;
+  motorTemperatureRaw: number | null;
 };
 
 export type K1Snapshot = {
@@ -25,6 +25,8 @@ export type K1Snapshot = {
   };
   profile?: { id: string; label: string };
   joints: Readout<JointReading[]>;
+  camera: Readout<{ jpegBase64: string }>;
+  odometry: Readout<{ x: number; y: number; theta: number }>;
   temperatures: Readout<{ index: number; celsius: number }[]>;
   battery: Readout<{ percent: number; voltageV: number; currentA: number }>;
   head: { feedback: Readout<{ pitchRad: number; yawRad: number }> };
