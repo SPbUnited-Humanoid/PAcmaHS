@@ -1,4 +1,9 @@
 import "./k1-control.css";
+import {
+  availableK1Profiles,
+  readK1Agents,
+  type K1AgentInventory,
+} from "./k1-client";
 
 const modes = [
   ["DAMP", "Расслаблен"],
@@ -33,6 +38,10 @@ export function k1ControlMarkup(): string {
     <section class="k1-control-group k1-control-agent" aria-labelledby="k1-agent-title">
       <h3 id="k1-agent-title">Агент</h3>
       <p class="k1-control-note" data-k1-agent-current></p>
+      <div class="k1-agent-select" data-k1-agent-reader hidden>
+        <select data-k1-agent-profile aria-label="Робот для чтения агентов"><option value="">Выбери K1</option></select>
+        <button type="button" data-k1-agent-refresh disabled>Прочитать</button>
+      </div>
       <div class="k1-agent-select">
         <select data-k1-agent aria-label="Агент робота"><option value="">Не определён</option></select>
         <button type="button" data-k1-apply>Выбрать</button>
@@ -79,6 +88,15 @@ export function bindK1Control(
   const agentCurrent = root.querySelector<HTMLElement>(
     "[data-k1-agent-current]",
   )!;
+  const reader = root.querySelector<HTMLElement>("[data-k1-agent-reader]")!;
+  const profile = root.querySelector<HTMLSelectElement>(
+    "[data-k1-agent-profile]",
+  )!;
+  const refresh = root.querySelector<HTMLButtonElement>(
+    "[data-k1-agent-refresh]",
+  )!;
+  let request = 0;
+  let inventory: K1AgentInventory | undefined;
   let mode: Mode = "DAMP";
   let activeAgent = "default";
   let lastConnected: boolean | undefined;
@@ -91,7 +109,12 @@ export function bindK1Control(
     current.textContent = demo ? `Режим: ${mode}` : "Режим: нет данных";
     agentCurrent.textContent = demo
       ? "Текущий: " + demoAgents.find(([id]) => id === activeAgent)![1]
-      : "Текущий: нет данных";
+      : inventory
+        ? "Текущий при чтении: " +
+          (inventory.agents.find(
+            (entry) => entry.id === inventory?.activeAgentId,
+          )?.name ?? "не определён")
+        : "Текущий: нет данных";
     apply.disabled = !demo || agent.value === activeAgent;
     for (const button of modeButtons) {
       button.disabled = !demo;
@@ -118,13 +141,70 @@ export function bindK1Control(
     help.textContent = demo
       ? "Режимы и действия меняются только здесь. Робот не получает команды."
       : connected
-        ? "Канал управления не подтверждён. Агент и режим робота пока не читаются."
-        : "Подключи K1 для телеметрии или включи демо, чтобы проверить панель.";
-    if (!demo) result.textContent = "";
+        ? "Команды отключены. Режим не подтверждён; список агентов можно прочитать отдельно."
+        : "Для агентов выбери профиль K1 или включи демо, чтобы проверить панель.";
     show();
   }
 
   agent.disabled = !demo;
+  if (!demo) {
+    void availableK1Profiles()
+      .then((value) => {
+        if (!value?.profiles.length) return;
+        profile.append(
+          ...value.profiles.map(({ id, label }) => new Option(label, id)),
+        );
+        if (value.profiles.length === 1) profile.selectedIndex = 1;
+        refresh.disabled = !profile.value;
+        reader.hidden = false;
+      })
+      .catch(() => undefined);
+    const clear = () => {
+      inventory = undefined;
+      agent.disabled = true;
+      agent.replaceChildren(new Option("Не определён", ""));
+      show();
+    };
+    profile.addEventListener("change", () => {
+      ++request;
+      clear();
+      result.textContent = "";
+      refresh.disabled = !profile.value;
+    });
+    refresh.addEventListener("click", async () => {
+      const id = profile.value;
+      if (!id || refresh.disabled) return;
+      const run = ++request;
+      refresh.disabled = true;
+      clear();
+      result.textContent = "Читаю список агентов…";
+      try {
+        const next = await readK1Agents(id);
+        if (run !== request || !root.isConnected) return;
+        inventory = next;
+        agent.replaceChildren(
+          new Option("Установленные агенты", ""),
+          ...next.agents.map(({ id, name }) => new Option(name, id)),
+        );
+        if (
+          next.activeAgentId &&
+          next.agents.some(({ id }) => id === next.activeAgentId)
+        ) {
+          agent.value = next.activeAgentId;
+        }
+        agent.disabled = next.agents.length === 0;
+        result.textContent = next.agents.length
+          ? `Прочитано: ${next.agents.length}. Выбор на роботе не меняется.`
+          : "Список агентов пуст.";
+        show();
+      } catch {
+        if (run === request && root.isConnected)
+          result.textContent = "Не удалось прочитать список агентов.";
+      } finally {
+        if (run === request) refresh.disabled = !profile.value;
+      }
+    });
+  }
   agent.addEventListener("change", show);
   apply.addEventListener("click", () => {
     const selection = demoAgents.find(([id]) => id === agent.value);

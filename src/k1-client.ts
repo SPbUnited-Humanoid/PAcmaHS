@@ -67,3 +67,11 @@ export const connectK1Profile = (robotId: string): Promise<K1Snapshot> =>
   invoke("k1_connect_pinned", { robotId });
 export const currentK1Snapshot = (): Promise<K1Snapshot> =>
   invoke("k1_get_snapshot");
+
+export type K1AgentInventory = {
+  agents: { id: string; name: string }[];
+  activeAgentId: string | null;
+};
+
+export const readK1Agents = (robotId: string): Promise<K1AgentInventory> =>
+  invoke("k1_read_agents", { robotId });

@@ -119,3 +119,7 @@
     grid-area: result;
   }
 }
+
+.k1-agent-select[hidden] {
+  display: none;
+}

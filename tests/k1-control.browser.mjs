@@ -109,6 +109,17 @@ test("read-only K1 profile offers no writes to the robot", async () => {
             return { readerAvailable: true, profiles: [profile] };
           if (method === "k1_connect_pinned" || method === "k1_get_snapshot")
             return snapshot;
+          if (method === "k1_read_agents") {
+            if (args.robotId !== profile.id)
+              throw new Error("Unpinned profile");
+            return {
+              agents: [
+                { id: "soccer", name: "Soccer Master" },
+                { id: "booster", name: "Booster" },
+              ],
+              activeAgentId: "booster",
+            };
+          }
           if (method === "k1_disconnect")
             return { connection: { status: "disconnected" } };
           return null;
@@ -136,6 +147,14 @@ test("read-only K1 profile offers no writes to the robot", async () => {
       await within(page, '[data-k1-action="stand"]').isDisabled(),
       true,
     );
+    await within(page, "[data-k1-agent-refresh]").click();
+    await page.waitForFunction(() =>
+      document
+        .querySelector("[data-k1-agent-current]")
+        ?.textContent?.includes("Booster"),
+    );
+    assert.equal(await within(page, "[data-k1-agent]").inputValue(), "booster");
+    assert.equal(await within(page, "[data-k1-apply]").isDisabled(), true);
     assert.deepEqual(
       await page.evaluate(() => [
         ...new Set(
@@ -147,6 +166,7 @@ test("read-only K1 profile offers no writes to the robot", async () => {
                 "k1_connect_pinned",
                 "k1_get_snapshot",
                 "k1_disconnect",
+                "k1_read_agents",
               ].includes(method),
           ),
         ),

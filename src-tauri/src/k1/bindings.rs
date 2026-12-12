@@ -174,6 +174,15 @@ impl RobotBindings {
             .any(|binding| matches!(binding.transport, Transport::Studio(_)))
     }
 
+    /// Reuse a locally pinned Studio endpoint for read-only native requests.
+    /// The caller cannot supply a URL or override the robot's address.
+    pub fn studio_bridge_ipv4(&self, id: &str) -> Option<Ipv4Addr> {
+        match &self.binding(id)?.transport {
+            Transport::Studio(ip) => Some(*ip),
+            Transport::Dds(..) => None,
+        }
+    }
+
     pub(super) fn binding(&self, id: &str) -> Option<&Binding> {
         self.0.get(id)
     }

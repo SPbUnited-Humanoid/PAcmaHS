@@ -85,6 +85,41 @@ fn k1_connect_pinned(
     })
 }
 
+#[tauri::command]
+async fn k1_read_agents(
+    app: tauri::AppHandle,
+    robot_id: String,
+) -> Result<pacmahs::k1_agent_mgr::AgentInventory, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static READING: AtomicBool = AtomicBool::new(false);
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            READING.store(false, Ordering::Release);
+        }
+    }
+
+    let path = k1_profile_path(&app)?;
+    let address = || {
+        RobotBindings::load(&path)
+            .ok()
+            .and_then(|bindings| bindings.studio_bridge_ipv4(&robot_id))
+            .ok_or_else(|| "Для чтения агентов нужен локальный профиль K1.".to_string())
+    };
+    let ip = address()?;
+    if READING.swap(true, Ordering::Acquire) {
+        return Err("Список агентов уже считывается.".into());
+    }
+    let _guard = Guard;
+    let inventory = pacmahs::k1_agent_mgr::read_agents(ip)
+        .await
+        .map_err(|error| error.to_string())?;
+    if address()? != ip {
+        return Err("Профиль K1 изменился во время чтения.".into());
+    }
+    Ok(inventory)
+}
+
 #[tauri::command(async)]
 fn k1_disconnect(core: State<'_, K1Core>) -> K1Snapshot {
     core.disconnect()
@@ -143,6 +178,7 @@ fn main() {
             k1_disconnect,
             k1_list_profiles,
             k1_connect_pinned,
+            k1_read_agents,
             export_layout_backup,
             layout_menu::sync_layout_menu,
             dualsense_snapshot,

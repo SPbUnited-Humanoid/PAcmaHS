@@ -1076,7 +1076,7 @@ function renderPanel(id: Panel): HTMLElement {
         addPanel(panel);
         panelElements
           .get(panel)
-          ?.querySelector<HTMLElement>("[data-joy]")
+          ?.querySelector<HTMLElement>("[data-joystick-pad]")
           ?.focus({ preventScroll: true });
       },
     );
