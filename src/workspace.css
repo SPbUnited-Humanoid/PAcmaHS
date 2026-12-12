@@ -517,6 +517,22 @@ tbody tr:nth-child(even) {
   gap: 6px;
   min-width: 0;
 }
+#k1-profile-form {
+  flex-wrap: wrap;
+}
+#k1-bridge-setup {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+#k1-bridge-setup summary {
+  cursor: pointer;
+}
+#k1-bridge-setup label {
+  margin-top: 6px;
+}
+#k1-bridge-password {
+  min-width: 0;
+}
 #k1-profile {
   min-width: 0;
   text-overflow: ellipsis;

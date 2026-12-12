@@ -34,6 +34,8 @@ impl Participant {
 pub struct RobotChoice {
     pub id: String,
     pub label: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_prepare_bridges: bool,
 }
 
 pub(super) struct Binding {
@@ -154,6 +156,7 @@ impl RobotBindings {
                     choice: RobotChoice {
                         id: profile.id,
                         label: profile.label.trim().into(),
+                        can_prepare_bridges: matches!(transport, Transport::Studio(_)),
                     },
                     transport,
                 },

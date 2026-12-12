@@ -63,14 +63,20 @@ export async function switchFixture(
 }
 
 export type K1Profiles = {
-  profiles: { id: string; label: string }[];
+  profiles: { id: string; label: string; canPrepareBridges?: boolean }[];
   readerAvailable: boolean;
 };
 
 export const availableK1Profiles = (): Promise<K1Profiles | null> =>
   isTauri() ? invoke("k1_list_profiles") : Promise.resolve(null);
-export const connectK1Profile = (robotId: string): Promise<K1Snapshot> =>
-  invoke("k1_connect_pinned", { robotId });
+export const connectK1Profile = (
+  robotId: string,
+  bridgePassword?: string,
+): Promise<K1Snapshot> =>
+  invoke(
+    "k1_connect_pinned",
+    bridgePassword ? { robotId, bridgePassword } : { robotId },
+  );
 export const currentK1Snapshot = (): Promise<K1Snapshot> =>
   invoke("k1_get_snapshot");
 

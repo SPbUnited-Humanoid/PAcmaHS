@@ -349,6 +349,18 @@ const profile = element<HTMLSelectElement>("k1-profile");
 const profileForm = element<HTMLFormElement>("k1-profile-form");
 const disconnect = element<HTMLButtonElement>("k1-stop");
 let listedLabels = new Map<string, string>();
+let bridgeProfiles = new Set<string>();
+const bridgeSetup = element<HTMLDetailsElement>("k1-bridge-setup");
+const bridgePassword = element<HTMLInputElement>("k1-bridge-password");
+function updateBridgeForm() {
+  bridgeSetup.hidden = !bridgeProfiles.has(profile.value);
+  if (bridgeSetup.hidden) bridgeSetup.open = false;
+  bridgePassword.value = "";
+}
+profile.addEventListener("change", updateBridgeForm);
+bridgeSetup.addEventListener("toggle", () => {
+  if (!bridgeSetup.open) bridgePassword.value = "";
+});
 
 async function loadK1Profiles(): Promise<void> {
   if (liveLabel) return;
@@ -374,6 +386,17 @@ async function loadK1Profiles(): Promise<void> {
     listedLabels = new Map(
       (list?.profiles ?? []).map(({ id, label }) => [id, label]),
     );
+    const previousBridge = bridgeProfiles.has(profile.value);
+    bridgeProfiles = new Set(
+      (list?.profiles ?? [])
+        .filter((p) => p.canPrepareBridges)
+        .map((p) => p.id),
+    );
+    if (
+      previously !== profile.value ||
+      previousBridge !== bridgeProfiles.has(profile.value)
+    )
+      updateBridgeForm();
     profileForm.hidden = !list?.readerAvailable || !list.profiles.length;
     if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
       return;
@@ -653,12 +676,19 @@ profileForm.addEventListener("submit", async (event) => {
   if (demoButton.disabled || !profile.value) return;
   const id = profile.value;
   const label = profile.selectedOptions[0].text;
+  const password =
+    bridgeProfiles.has(id) && bridgeSetup.open ? bridgePassword.value : "";
+  bridgePassword.value = "";
   leaveDisplayedSource();
   const epoch = liveEpoch;
-  sessionStatus("Ожидаем данные выбранного K1…");
+  sessionStatus(
+    password
+      ? "Проверяем мосты K1 через SSH…"
+      : "Ожидаем данные выбранного K1…",
+  );
   demoButton.disabled = true;
   try {
-    const next = await connectK1Profile(id);
+    const next = await connectK1Profile(id, password || undefined);
     if (epoch !== liveEpoch) return;
     if (publishLive(next, epoch, id, label)) {
       switchPage("dashboard");
@@ -681,6 +711,7 @@ disconnect.addEventListener("click", () => void setDemo(false));
 function switchPage(page: string): void {
   cancelDockDrag?.();
   if (page === "connection") void loadK1Profiles();
+  else bridgePassword.value = "";
   if (page === "behavior-map") bindBehaviorMap(element(page));
   for (const id of ["dashboard", "connection", "behavior-map"])
     element(id).hidden = id !== page;

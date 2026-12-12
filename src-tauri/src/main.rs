@@ -2,6 +2,7 @@
 
 mod app_update;
 mod dualsense;
+mod k1_bootstrap;
 mod layout_export;
 mod layout_menu;
 
@@ -64,13 +65,44 @@ fn k1_list_profiles(app: tauri::AppHandle) -> Result<K1Choices, String> {
     })
 }
 
-#[tauri::command(async)]
-fn k1_connect_pinned(
+#[tauri::command]
+async fn k1_connect_pinned(
     app: tauri::AppHandle,
     core: State<'_, K1Core>,
     updates: State<'_, app_update::Updates>,
     robot_id: String,
+    bridge_password: Option<String>,
 ) -> Result<K1Snapshot, String> {
+    let path = k1_profile_path(&app)?;
+    let bootstrap_ip = if let Some(password) = bridge_password {
+        use zeroize::Zeroizing;
+        let password = Zeroizing::new(password);
+        static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _preparing = PREPARING
+            .try_lock()
+            .map_err(|_| "Мосты K1 уже подготавливаются.")?;
+        if !updates
+            .installing
+            .lock()
+            .is_ok_and(|installing| !*installing)
+        {
+            return Err("Дождись завершения обновления приложения.".into());
+        }
+        let ip = RobotBindings::load(&path)
+            .ok()
+            .and_then(|profiles| profiles.studio_bridge_ipv4(&robot_id))
+            .ok_or("Запуск мостов доступен только для локального профиля K1.")?;
+        let known_hosts = app
+            .path()
+            .home_dir()
+            .map_err(|_| "Не удалось найти known_hosts.")?
+            .join(".ssh")
+            .join("known_hosts");
+        k1_bootstrap::start(ip, known_hosts, password).await?;
+        Some(ip)
+    } else {
+        None
+    };
     let gate = updates
         .installing
         .lock()
@@ -79,8 +111,11 @@ fn k1_connect_pinned(
         return Err("Дождись завершения обновления приложения.".into());
     }
     core.connect_pinned(&robot_id, || {
-        let profiles = RobotBindings::load(&k1_profile_path(&app)?)
+        let profiles = RobotBindings::load(&path)
             .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
+        if bootstrap_ip.is_some() && profiles.studio_bridge_ipv4(&robot_id) != bootstrap_ip {
+            return Err("Профиль K1 изменился во время подготовки.".into());
+        }
         Ok((profiles, packaged_k1_reader()?))
     })
 }

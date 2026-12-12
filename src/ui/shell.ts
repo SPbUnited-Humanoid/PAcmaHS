@@ -23,7 +23,7 @@ export const shellMarkup = `
         </header>
         <div class="canvas" id="canvas"><div id="dock"></div></div>
       </section>
-      <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Только чтение телеметрии. Приложение не отправляет команды на робота.</p><p id="k1-profile-message" role="status"></p><form id="k1-profile-form" hidden><label>Робот <select id="k1-profile" required></select></label> <button type="submit" class="primary">Подключиться</button></form><button id="k1-stop" type="button" hidden>Отключиться</button> <button id="preview">Открыть панели в демо-режиме</button></div></section>
+      <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Выбери K1 для телеметрии и управления. Подключение не переключает режим робота.</p><p id="k1-profile-message" role="status"></p><form id="k1-profile-form" hidden><label>Робот <select id="k1-profile" required></select></label> <button type="submit" class="primary">Подключиться</button><details id="k1-bridge-setup" hidden><summary>Подготовить мосты через SSH</summary><label>Пароль booster <input id="k1-bridge-password" type="password" maxlength="256" autocomplete="off" spellcheck="false"></label><p>На подключении запустятся только отсутствующие мосты. Пароль не сохраняется.</p></details></form><button id="k1-stop" type="button" hidden>Отключиться</button> <button id="preview">Открыть панели в демо-режиме</button></div></section>
       ${behaviorMapPage}
     </main>
   </div>
