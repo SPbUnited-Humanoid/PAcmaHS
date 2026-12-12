@@ -7,7 +7,8 @@ import {
 
 type Controller = "motion" | "head";
 type Channel = "xy" | "rotation";
-type Position = { x: number; y: number };
+export type JoystickPosition = { x: number; y: number };
+type Position = JoystickPosition;
 type State = { mode: "spring" | "fixed" } & Record<Channel, Position>;
 const zero = (): Position => ({ x: 0, y: 0 });
 const initial = (): State => ({ mode: "spring", xy: zero(), rotation: zero() });
@@ -52,7 +53,8 @@ export function joystickMarkup(
           `<div><dt>${axis}</dt><dd data-axis="${axis}">0.00</dd></div>`,
       )
       .join("")}</dl>
-    <div class="joystick-note">Ввод −1…1 · команды отключены
+    ${kind === "head" ? '<label class="joystick-arm" data-head-arm hidden><input type="checkbox"> Поворачивать голову K1</label>' : ""}
+    <div class="joystick-note"><span data-joystick-state>Ввод −1…1 · команды отключены</span>
       ${kind === "head" ? `<div data-head-feedback${feedback ? "" : " hidden"}>${feedback ? formatHeadFeedback(feedback) : ""}</div>` : ""}
     </div>
   </div>`;
@@ -71,7 +73,10 @@ export function finishJoystickGestures(container: HTMLElement): void {
 
 const clamp = (n: number) => Math.min(1, Math.max(-1, n));
 
-export function bindJoystick(panel: HTMLElement): void {
+export function bindJoystick(
+  panel: HTMLElement,
+  headInput?: (root: HTMLElement, position: JoystickPosition) => void,
+): void {
   const root = panel.querySelector<HTMLElement>("[data-controller]");
   if (!root) return;
   const kind = root.dataset.controller as Controller;
@@ -82,6 +87,9 @@ export function bindJoystick(panel: HTMLElement): void {
   const pads = [...root.querySelectorAll<HTMLElement>("[data-joystick-pad]")];
   mode.value = state.mode;
 
+  const sendHead = () => {
+    if (kind === "head") headInput?.(root, state.xy);
+  };
   let mirroring = false;
   const useManual = () => {
     if (!dualSenseMoving(dualSenseInput())) mirroring = false;
@@ -174,6 +182,7 @@ export function bindJoystick(panel: HTMLElement): void {
         y: channel === "xy" ? -unit(event.clientY - box.top, box.height) : 0,
       };
       paint();
+      sendHead();
     };
     pad.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || activePointer !== null) return;
@@ -190,7 +199,10 @@ export function bindJoystick(panel: HTMLElement): void {
     const finish = (event: PointerEvent) => {
       if (event.pointerId !== activePointer) return;
       activePointer = null;
-      if (state.mode === "spring") center(pad);
+      if (state.mode === "spring") {
+        center(pad);
+        if (event.type === "pointerup") sendHead();
+      }
     };
     pad.addEventListener("pointerup", (event) => {
       if (event.pointerId === activePointer && state.mode === "fixed")
@@ -225,6 +237,7 @@ export function bindJoystick(panel: HTMLElement): void {
         if (pointer !== null && pad.hasPointerCapture(pointer))
           pad.releasePointerCapture(pointer);
         center(pad);
+        sendHead();
       } else {
         const move = moves[event.key];
         if (!move) return;
@@ -236,6 +249,7 @@ export function bindJoystick(panel: HTMLElement): void {
           y: clamp(point.y + move.y),
         };
         paint();
+        sendHead();
       }
       event.preventDefault();
     });
@@ -244,8 +258,10 @@ export function bindJoystick(panel: HTMLElement): void {
         heldKeys.delete(event.key) &&
         !heldKeys.size &&
         state.mode === "spring"
-      )
+      ) {
         center(pad);
+        sendHead();
+      }
     });
     pad.addEventListener("blur", () => {
       heldKeys.clear();

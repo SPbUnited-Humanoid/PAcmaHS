@@ -14,6 +14,31 @@ impl MotionPipe {
         action: MotionAction,
         still_selected: impl FnOnce() -> bool,
     ) -> Result<(), &'static str> {
+        let payload = action_payload(action);
+        self.run_packet(payload, still_selected).await
+    }
+
+    pub async fn turn_head(
+        &self,
+        pitch: f64,
+        yaw: f64,
+        still_selected: impl FnOnce() -> bool,
+    ) -> Result<(), &'static str> {
+        if !(-0.3..=0.3).contains(&pitch) || !(-0.55..=0.55).contains(&yaw) {
+            return Err("Угол головы вне безопасного диапазона PAcmaHS.");
+        }
+        let payload = serde_json::to_vec(
+            &serde_json::json!({"cmd":"RotateHead","params":{"pitch":pitch,"yaw":yaw}}),
+        )
+        .map_err(|_| "Неверные углы головы.")?;
+        self.run_packet(&payload, still_selected).await
+    }
+
+    async fn run_packet(
+        &self,
+        payload: &[u8],
+        still_selected: impl FnOnce() -> bool,
+    ) -> Result<(), &'static str> {
         tokio::time::timeout(Duration::from_secs(3), async {
             let channel = self
                 .0
@@ -23,7 +48,7 @@ impl MotionPipe {
             if !still_selected() {
                 return Err("Подключение изменилось, команда не отправлена.");
             }
-            send_action(&mut channel.into_stream(), action).await
+            send_packet(&mut channel.into_stream(), payload).await
         })
         .await
         .map_err(|_| "Ответ на действие не получен. Перед повтором проверь положение K1.")?
@@ -37,14 +62,17 @@ pub enum MotionAction {
     Lie,
 }
 
-async fn send_action(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    action: MotionAction,
-) -> Result<(), &'static str> {
-    let payload: &[u8] = match action {
+fn action_payload(action: MotionAction) -> &'static [u8] {
+    match action {
         MotionAction::Stand => br#"{"cmd":"GetUp","params":{}}"#,
         MotionAction::Lie => br#"{"cmd":"LieDown","params":{}}"#,
-    };
+    }
+}
+
+async fn send_packet(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    payload: &[u8],
+) -> Result<(), &'static str> {
     let err = |_| "Мост движения не подтвердил действие. Проверь положение K1.";
     let mut packet = (payload.len() as u32).to_le_bytes().to_vec();
     packet.extend_from_slice(payload);
@@ -234,7 +262,12 @@ mod tests {
                 server.write_u32_le(reply.len() as u32).await.unwrap();
                 server.write_all(&reply).await.unwrap();
             });
-            assert_eq!(send_action(&mut client, action).await.is_ok(), code == 200);
+            assert_eq!(
+                send_packet(&mut client, action_payload(action))
+                    .await
+                    .is_ok(),
+                code == 200
+            );
             handled.await.unwrap();
         }
     }

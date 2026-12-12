@@ -98,3 +98,9 @@ export const runK1Action = (
   robotId: string,
   action: "stand" | "lie",
 ): Promise<void> => invoke("k1_robot_action", { robotId, action });
+
+export const turnK1Head = (
+  robotId: string,
+  pitch: number,
+  yaw: number,
+): Promise<void> => invoke("k1_turn_head", { robotId, pitch, yaw });

@@ -259,6 +259,50 @@ async fn k1_robot_action(
         .map_err(str::to_string)
 }
 
+#[tauri::command]
+async fn k1_turn_head(
+    core: State<'_, K1Core>,
+    motion: State<'_, K1Motion>,
+    updates: State<'_, app_update::Updates>,
+    robot_id: String,
+    pitch: f64,
+    yaw: f64,
+) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let _pending = K1_COMMAND
+        .try_lock()
+        .map_err(|_| "Другая команда K1 ещё выполняется.")?;
+    let pin = core.command_target(&robot_id).ok_or("K1 не подключён.")?;
+    let pipe = motion
+        .pipe(pin)
+        .ok_or("Переподключись через подготовку мостов по SSH.")?;
+    {
+        let mut last = LAST
+            .lock()
+            .map_err(|_| "Не удалось проверить частоту команд.")?;
+        let now = Instant::now();
+        if last.is_some_and(|then| now.duration_since(then) < Duration::from_millis(95)) {
+            return Err("Слишком частые команды поворота головы.".into());
+        }
+        *last = Some(now);
+    }
+    let still_selected = || {
+        updates
+            .installing
+            .lock()
+            .is_ok_and(|installing| !*installing)
+            && core.command_target(&robot_id) == Some(pin)
+            && motion.pipe(pin).is_some()
+    };
+    if !still_selected() {
+        return Err("Подключение изменилось или идёт обновление.".into());
+    }
+    pipe.turn_head(pitch, yaw, still_selected)
+        .await
+        .map_err(str::to_string)
+}
+
 #[tauri::command(async)]
 fn k1_disconnect(core: State<'_, K1Core>, motion: State<'_, K1Motion>) -> K1Snapshot {
     motion.clear();
@@ -327,6 +371,7 @@ fn main() {
             k1_read_agents,
             k1_set_mode,
             k1_robot_action,
+            k1_turn_head,
             export_layout_backup,
             layout_menu::sync_layout_menu,
             dualsense_snapshot,

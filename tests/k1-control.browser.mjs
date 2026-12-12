@@ -137,7 +137,11 @@ for (const [canSetRobotMode, canRunRobotActions] of [
                     activeAgentId: "booster",
                   };
                 }
-                if (method === "k1_set_mode" || method === "k1_robot_action") {
+                if (
+                  ["k1_set_mode", "k1_robot_action", "k1_turn_head"].includes(
+                    method,
+                  )
+                ) {
                   (window.writes ??= []).push(args);
                   return null;
                 }
@@ -220,6 +224,28 @@ for (const [canSetRobotMode, canRunRobotActions] of [
               await within(page, '[data-k1-action="dance"]').isDisabled(),
               true,
             );
+            const head = page.locator('[data-panel="head"]');
+            if (!(await head.count()))
+              await page.evaluate(() =>
+                window.onLayout({ payload: "add:head" }),
+              );
+            const stick = head.locator('[data-joystick-pad="xy"]');
+            const arm = head.locator("[data-head-arm] input");
+            await stick.focus();
+            await stick.press("ArrowRight");
+            assert.equal(await page.evaluate(() => window.writes.length), 2);
+            await arm.check();
+            await stick.focus();
+            await page.keyboard.down("ArrowRight");
+            await page.waitForFunction(() => window.writes.length === 3);
+            assert.deepEqual(
+              await page.evaluate(() => {
+                const { robotId, pitch, yaw } = window.writes[2];
+                return [robotId, Math.abs(pitch), Number(yaw.toFixed(3))];
+              }),
+              ["blue", 0, -0.055],
+            );
+            await page.keyboard.up("ArrowRight");
           }
           return;
         }

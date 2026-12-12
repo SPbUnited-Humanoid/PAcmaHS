@@ -26,6 +26,7 @@ import {
   bindJoystick,
   finishJoystickGestures,
   formatHeadFeedback,
+  type JoystickPosition,
 } from "./joystick";
 import { bindMotors } from "./motors/panel";
 import { createLayoutMenu } from "./layout-menu";
@@ -33,6 +34,7 @@ import {
   availableK1Profiles,
   connectK1Profile,
   currentK1Snapshot,
+  turnK1Head,
   switchFixture,
   valueOf,
   type K1Snapshot,
@@ -439,8 +441,83 @@ function cancelLivePoll(): void {
   disconnect.hidden = true;
 }
 
+let headDue: number | undefined;
+let headPending = false;
+let headInput:
+  { root: HTMLElement; point: JoystickPosition; robotId: string } | undefined;
+let headRobot: string | undefined;
+function updateHeadControl() {
+  const panel = panelElements.get("head");
+  const field = panel?.querySelector<HTMLElement>("[data-head-arm]");
+  const arm = field?.querySelector("input");
+  if (!field || !arm) return;
+  const robot =
+    snapshot?.connection.status === "connected" && snapshot.canRunRobotActions
+      ? snapshot.profile?.id
+      : undefined;
+  field.hidden = !robot;
+  if (robot !== headRobot || !robot) {
+    arm.checked = false;
+    headInput = undefined;
+    window.clearTimeout(headDue);
+    headDue = undefined;
+  }
+  headRobot = robot;
+}
+function driveHead(root: HTMLElement, point: JoystickPosition) {
+  if (
+    !headRobot ||
+    !root.querySelector<HTMLInputElement>("[data-head-arm] input")?.checked
+  )
+    return;
+  headInput = { root, point, robotId: headRobot };
+  planHeadCommand();
+}
+function planHeadCommand() {
+  if (headPending || headDue !== undefined || !headInput) return;
+  headDue = window.setTimeout(async () => {
+    headDue = undefined;
+    const input = headInput;
+    headInput = undefined;
+    const arm = input?.root.querySelector<HTMLInputElement>(
+      "[data-head-arm] input",
+    );
+    if (
+      !input?.root.isConnected ||
+      input.robotId !== headRobot ||
+      !arm?.checked ||
+      !document.hasFocus()
+    )
+      return;
+    headPending = true;
+    try {
+      await turnK1Head(
+        input.robotId,
+        -input.point.y * 0.3,
+        -input.point.x * 0.55,
+      );
+    } catch (error) {
+      arm.checked = false;
+      notice(
+        typeof error === "string" ? error : "K1 не подтвердил поворот головы.",
+      );
+    } finally {
+      headPending = false;
+      planHeadCommand();
+    }
+  }, 110);
+}
+function disableHeadInput() {
+  const arm = panelElements
+    .get("head")
+    ?.querySelector<HTMLInputElement>("[data-head-arm] input");
+  if (arm) arm.checked = false;
+  headInput = undefined;
+}
+window.addEventListener("blur", disableHeadInput);
 function applyLive(next: K1Snapshot | null): void {
   snapshot = next;
+  updateHeadControl();
   const control = panelElements.get("k1control");
   if (control) k1ControlViews.get(control)?.(next);
   const now = Date.now();
@@ -710,6 +787,7 @@ disconnect.addEventListener("click", () => void setDemo(false));
 
 function switchPage(page: string): void {
   cancelDockDrag?.();
+  if (page !== "dashboard") disableHeadInput();
   if (page === "connection") void loadK1Profiles();
   else bridgePassword.value = "";
   if (page === "behavior-map") bindBehaviorMap(element(page));
@@ -1117,7 +1195,8 @@ function renderPanel(id: Panel): HTMLElement {
       card,
       bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot),
     );
-  bindJoystick(card);
+  bindJoystick(card, driveHead);
+  if (id === "head") updateHeadControl();
   repaintHistory(id, card);
   handle.addEventListener("pointerdown", (event) =>
     beginDockDrag(event, id, card),
