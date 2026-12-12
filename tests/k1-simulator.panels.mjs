@@ -6,7 +6,7 @@ import { workspaceBrowser } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
 
-// Use the real Rust reader, without exposing a profile, API or test hook in a build.
+// Use the real Rust reader, replaying its snapshots only at the Tauri IPC boundary.
 async function readSamples() {
   const { stdout } = await promisify(execFile)(
     "cargo",
@@ -33,7 +33,10 @@ async function readSamples() {
   assert.equal(off.connection.status, "disconnected");
   assert.ok(
     samples.every(
-      (s) => !s.connection.source && s.connection.status === "connected",
+      (s) =>
+        s.connection.source === "simulator" &&
+        !s.profile &&
+        s.connection.status === "connected",
     ),
   );
   return { samples, off };
@@ -47,30 +50,73 @@ test("K1 panels display the simulator reader and clear on disconnect at both wid
   ]) {
     const page = await fixture.browser.newPage({ viewport });
     try {
-      // Only this test page can inject snapshots. Bypass the connection UI entirely.
-      await page.route("**/src/main.ts*", async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({
-          response,
-          body:
-            (await response.text()) +
-            `
-            document.querySelector("#robot").hidden = true;
-            sessionStatus("Симулятор · тест панелей");
-            window.renderTestSample = applyLive;
-          `,
-        });
-      });
+      // Replay model data through the real connection dialog and poll code.
+      // Rebase only the receive clock: captured snapshots are already older than the TTL.
+      await page.addInitScript(
+        ({ samples, off }) => {
+          window.isTauri = true;
+          const replay = (index) => {
+            const s = samples[index];
+            for (const reading of [
+              s.joints,
+              s.camera,
+              s.imu,
+              s.head.feedback,
+              s.odometry,
+            ])
+              if (reading.status === "available")
+                reading.sample.receivedAtMs = Date.now();
+            return s;
+          };
+          window.__TAURI_INTERNALS__ = {
+            transformCallback: () => 1,
+            invoke: async (method, args) => {
+              if (method === "k1_list_profiles")
+                return { profiles: [], readerAvailable: false };
+              if (
+                method === "k1_connect" &&
+                args.request.source === "simulator"
+              )
+                return replay(0);
+              if (method === "k1_get_snapshot")
+                return new Promise((resolve) => {
+                  window.nextFrame = (i) => {
+                    delete window.nextFrame;
+                    resolve(replay(i));
+                  };
+                });
+              if (method === "k1_disconnect") return off;
+              if (method.startsWith("k1_"))
+                throw new Error("unexpected K1 call: " + method);
+              return null;
+            },
+          };
+        },
+        { samples, off },
+      );
       await page.goto(fixture.url, { waitUntil: "networkidle" });
-      const show = (s) =>
-        page.evaluate((sample) => window.renderTestSample(sample), s);
+      const openConnection = async () => {
+        const tab = page.locator('[data-page="connection"]');
+        if (await tab.count()) await tab.click();
+      };
+      const show = async (index) => {
+        await page.waitForFunction(() => !!window.nextFrame);
+        await page.evaluate((i) => window.nextFrame(i), index);
+        await page.waitForFunction(
+          (expected) =>
+            document.querySelector(".live-camera")?.src.endsWith(expected),
+          samples[index].camera.sample.value.jpegBase64,
+        );
+      };
       const image = page.locator('[data-panel="camera"] .live-camera');
       const status = page.locator('[data-panel="joints"]');
       const rows = status.locator("tbody tr");
       assert.equal(await image.count(), 0);
       assert.equal(await rows.first().locator("td").nth(1).textContent(), "—");
 
-      await show(samples[0]);
+      await openConnection();
+      await page.locator("#k1-simulator").click();
+      await page.locator("#simulator-connect").click();
       await image.waitFor({ state: "visible" });
       assert.deepEqual(
         await image.evaluate((img) => [img.naturalWidth, img.naturalHeight]),
@@ -93,8 +139,8 @@ test("K1 panels display the simulator reader and clear on disconnect at both wid
       assert.equal(await sensors.count(), 3);
       assert.equal(await odom.count(), 1);
       let changed = false;
-      for (const sample of samples.slice(1)) {
-        await show(sample);
+      for (let index = 1; index < samples.length; index++) {
+        await show(index);
         if ((await image.getAttribute("src")) !== old) changed = true;
       }
       assert.ok(changed, "the camera must not freeze on the first frame");
@@ -115,7 +161,13 @@ test("K1 panels display the simulator reader and clear on disconnect at both wid
           .odometry.sample.value.x.toFixed(3)
           .replace(/^-0\.000$/, "0.000"),
       );
-      await show(off);
+      await openConnection();
+      await page.locator("#k1-stop").click();
+      await page
+        .locator("#state")
+        .filter({ hasText: "Нет подключения." })
+        .waitFor();
+      await page.locator('[data-page="dashboard"]').click();
       assert.equal(await image.count(), 0);
       assert.equal(await sensors.count(), 0);
       assert.equal(await odom.count(), 0);

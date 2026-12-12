@@ -29,13 +29,39 @@ pub(super) struct StudioReader {
 
 impl StudioReader {
     pub fn start(host: Ipv4Addr) -> io::Result<Self> {
+        if !host.is_private() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected private K1 address",
+            ));
+        }
+        Self::spawn(move |stop, state| read(host, stop, state))
+    }
+
+    pub fn simulator() -> io::Result<Self> {
+        // Do not call the robot entry point, even when the stand is offline:
+        // no DNS, other ports, profile lookup or hardware fallback.
+        Self::spawn(|stop, state| {
+            let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 8765));
+            let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+                .map_err(|_| Reason::SdkReaderStartFailed)?;
+            if tcp.peer_addr().ok() != Some(addr) {
+                return Err(Reason::TargetIdentityUnverified);
+            }
+            read_bridge(tcp, Ipv4Addr::LOCALHOST, stop, state)
+        })
+    }
+
+    fn spawn(
+        run: impl FnOnce(&AtomicBool, &Mutex<ReaderState>) -> Result<(), Reason> + Send + 'static,
+    ) -> io::Result<Self> {
         let state = Arc::new(Mutex::new(ReaderState::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (worker_state, worker_stop) = (state.clone(), stop.clone());
         let worker = thread::Builder::new()
             .name("k1-studio-reader".into())
             .spawn(move || {
-                let reason = read(host, &worker_stop, &worker_state)
+                let reason = run(&worker_stop, &worker_state)
                     .err()
                     .unwrap_or(Reason::SdkReaderExited);
                 worker_state.lock().unwrap().stopped = Some(reason);
@@ -108,7 +134,6 @@ struct Channel {
 }
 
 fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result<(), Reason> {
-    let fail = |_| Reason::SdkReaderStartFailed;
     let addr = SocketAddr::from((host, 8765));
     let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|error| {
         if cfg!(debug_assertions) {
@@ -116,6 +141,26 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
         }
         Reason::SdkReaderStartFailed
     })?;
+    read_bridge(tcp, host, stop, state)
+}
+
+fn source_matches(host: Ipv4Addr, headers: &tungstenite::http::HeaderMap) -> bool {
+    // A cross-wiring guard, not authentication of a local process.
+    let mut markers = headers.get_all("x-pacmahs-source").iter();
+    if host == Ipv4Addr::LOCALHOST {
+        markers.next().is_some_and(|v| v == "k1-simulator-v1") && markers.next().is_none()
+    } else {
+        host.is_private() && markers.next().is_none()
+    }
+}
+
+fn read_bridge(
+    tcp: TcpStream,
+    host: Ipv4Addr,
+    stop: &AtomicBool,
+    state: &Mutex<ReaderState>,
+) -> Result<(), Reason> {
+    let fail = |_| Reason::SdkReaderStartFailed;
     tcp.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(fail)?;
     tcp.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(fail)?;
     let mut request = format!("ws://{host}:8765/")
@@ -150,6 +195,9 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
         return Err(Reason::SdkReaderOutputInvalid);
     }
 
+    if !source_matches(host, response.headers()) {
+        return Err(Reason::TargetIdentityUnverified);
+    }
     socket.get_mut().handshake_deadline = None;
     let mut matched = [None; TOPICS.len()];
     let mut next = [Instant::now(); TOPICS.len()];
@@ -163,7 +211,9 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
                         .map_err(|_| Reason::SdkReaderOutputInvalid)?;
                     let mut subscriptions = Vec::new();
                     for c in channels {
-                        if c.encoding != "cdr" {
+                        if c.encoding != "cdr"
+                            || (host == Ipv4Addr::LOCALHOST && c.topic == "/battery_state")
+                        {
                             continue;
                         }
                         let Some(i) = TOPICS.iter().position(|(topic, schema, _)| {
@@ -480,6 +530,25 @@ fn decode_joint_state(bytes: &[u8]) -> Option<BridgeJoints> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_marked_loopback_peer_can_supply_simulator_data() {
+        let local = Ipv4Addr::LOCALHOST;
+        let robot = Ipv4Addr::new(192, 168, 1, 21);
+        assert!(StudioReader::start(local).is_err());
+        let mut headers = tungstenite::http::HeaderMap::new();
+        assert!(!source_matches(local, &headers));
+        assert!(source_matches(robot, &headers));
+        let key = "x-pacmahs-source";
+        headers.insert(key, "k1-simulator-v1".parse().unwrap());
+        assert!(source_matches(local, &headers));
+        assert!(!source_matches(robot, &headers));
+        assert!(!source_matches(Ipv4Addr::new(127, 0, 0, 2), &headers));
+        headers.append(key, "k1-simulator-v1".parse().unwrap());
+        assert!(!source_matches(local, &headers));
+        headers.insert(key, "k1-simulator-v2".parse().unwrap());
+        assert!(!source_matches(local, &headers));
+    }
+
     fn align(bytes: &mut Vec<u8>, n: usize) {
         bytes.resize(bytes.len().next_multiple_of(n), 0);
     }

@@ -32,6 +32,8 @@ import {
   availableK1Profiles,
   connectK1Profile,
   currentK1Snapshot,
+  canUseSimulator,
+  connectSimulator,
   switchFixture,
   valueOf,
   type K1Snapshot,
@@ -479,6 +481,21 @@ function uncertain(message: string): void {
 
 function showLiveStatus(next: K1Snapshot): void {
   const status = next.connection.status;
+  if (next.connection.source === "simulator") {
+    const reason = next.connection.reason;
+    sessionStatus(
+      status === "connected"
+        ? "Симулятор K1 · только чтение"
+        : status === "connecting"
+          ? "Ожидаем данные симулятора…"
+          : reason === "target_identity_unverified"
+            ? "Симулятор не подтверждён: проверь источник на порту 8765."
+            : reason === "sdk_reader_start_failed"
+              ? "Симулятор недоступен. Запусти make sim-camera и подключись снова."
+              : "Поток симулятора прерван. Подключись снова.",
+    );
+    return;
+  }
   const charge = valueOf(next.battery)?.percent;
   const reasons: Record<string, string> = {
     target_identity_unverified: "Источник K1 не подтверждён",
@@ -521,10 +538,12 @@ function remaining(received: number | undefined, ttl: number): number {
     : 0;
 }
 
+// A simulator has no hardware ID, including when a saved robot happens
+// to be named “Симулятор”. Never infer the source from a display label.
 function publishLive(
   next: K1Snapshot,
   epoch: number,
-  id: string,
+  id: string | null,
   label: string,
 ): boolean {
   clearTimeout(sampleExpiry);
@@ -538,15 +557,23 @@ function publishLive(
     }
     return false;
   }
-  if (next.connection.source !== "stock_sdk" || next.profile?.id !== id) {
-    uncertain("Источник K1 не подтверждён. Показания скрыты.");
-    return false;
+  if (id === null) {
+    if (next.connection.source !== "simulator" || next.profile !== undefined) {
+      uncertain("Источник симулятора не подтверждён. Показания скрыты.");
+      return false;
+    }
+    liveLabel = label;
+  } else {
+    if (next.connection.source !== "stock_sdk" || next.profile?.id !== id) {
+      uncertain("Источник K1 не подтверждён. Показания скрыты.");
+      return false;
+    }
+    // Prefer the authority actually used to start the reader, not an old profile list.
+    liveLabel =
+      next.profile.label === listedLabels.get(id)
+        ? label
+        : id + " · " + next.profile.label;
   }
-  // Prefer the authority actually used to start the reader, not an old profile list.
-  liveLabel =
-    next.profile.label === listedLabels.get(id)
-      ? label
-      : id + " · " + next.profile.label;
   disconnect.hidden = false;
   if (next.connection.status === "connecting") {
     applyLive(null);
@@ -622,7 +649,7 @@ function publishLive(
 
 async function pollLive(
   epoch: number,
-  id: string,
+  id: string | null,
   label: string,
 ): Promise<void> {
   if (epoch !== liveEpoch) return;
@@ -642,17 +669,19 @@ async function pollLive(
   }
 }
 
-profileForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (demoButton.disabled || !profile.value) return;
-  const id = profile.value;
-  const label = profile.selectedOptions[0].text;
+async function startLive(id: string | null, label: string) {
+  if (demoButton.disabled) return;
   leaveDisplayedSource();
   const epoch = liveEpoch;
-  sessionStatus("Ожидаем данные выбранного K1…");
+  sessionStatus(
+    id === null
+      ? "Ожидаем данные симулятора…"
+      : "Ожидаем данные выбранного K1…",
+  );
   demoButton.disabled = true;
   try {
-    const next = await connectK1Profile(id);
+    const next =
+      id === null ? await connectSimulator() : await connectK1Profile(id);
     if (epoch !== liveEpoch) return;
     if (publishLive(next, epoch, id, label)) {
       switchPage("dashboard");
@@ -663,11 +692,37 @@ profileForm.addEventListener("submit", async (event) => {
     }
   } catch (error) {
     if (epoch !== liveEpoch) return;
-    uncertain("Не удалось подтвердить подключение K1");
-    notice(typeof error === "string" ? error : "Не удалось подключиться к K1.");
+    uncertain(
+      id === null
+        ? "Не удалось подключиться к симулятору."
+        : "Не удалось подтвердить подключение K1",
+    );
+    if (id !== null)
+      notice(
+        typeof error === "string" ? error : "Не удалось подключиться к K1.",
+      );
   } finally {
     demoButton.disabled = false;
   }
+}
+
+profileForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (profile.value)
+    void startLive(profile.value, profile.selectedOptions[0].text);
+});
+
+const simulatorButton = element<HTMLButtonElement>("k1-simulator");
+const simulatorDialog = element<HTMLDialogElement>("simulator-dialog");
+simulatorButton.hidden = !canUseSimulator();
+simulatorButton.addEventListener("click", () => {
+  if (demoButton.disabled) return;
+  simulatorDialog.returnValue = "cancel";
+  simulatorDialog.showModal();
+});
+simulatorDialog.addEventListener("close", () => {
+  if (simulatorDialog.returnValue === "connect")
+    void startLive(null, "Симулятор K1");
 });
 
 disconnect.addEventListener("click", () => void setDemo(false));

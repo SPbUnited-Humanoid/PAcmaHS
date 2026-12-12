@@ -12,6 +12,7 @@ use super::telemetry::{Battery, ImuReading, JointReading, Received};
 )]
 pub enum ConnectRequest {
     Demo {},
+    Simulator {},
     StockSdk {
         host_ipv4: String,
         #[serde(default)]
@@ -30,6 +31,7 @@ pub struct SdkTarget {
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Demo,
+    Simulator,
     StockSdk,
 }
 
@@ -102,7 +104,7 @@ impl<T> Readout<T> {
         };
         match source {
             Source::Demo => Self::Demo { sample },
-            Source::StockSdk => Self::Available { sample },
+            Source::Simulator | Source::StockSdk => Self::Available { sample },
         }
     }
 }

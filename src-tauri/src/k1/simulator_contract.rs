@@ -1,5 +1,5 @@
-//! End-to-end test of the existing Studio decoder. No saved robot profile,
-//! SDK participant, SSH, or application connection command is used here.
+//! Exercise the same source selection and Studio reader as the native app.
+//! No saved robot profile, SDK participant, SSH, or device commands.
 use super::*;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -54,16 +54,9 @@ impl Drop for Stand {
 }
 
 fn subscribe(core: &K1Core) {
-    // Exercise the session switch and TTL before the connection sidebar lands.
-    // The test-only identity never goes through the desktop profile store.
-    *core.session() = Session::Studio {
-        profile: RobotChoice {
-            id: "sim-test".into(),
-            label: "Симулятор".into(),
-        },
-        started: Instant::now(),
-        reader: studio::StudioReader::start(Ipv4Addr::LOCALHOST).unwrap(),
-    };
+    let opening = core.connect_from_ui(ConnectRequest::Simulator {});
+    assert!(matches!(opening.connection.source, Some(Source::Simulator)));
+    assert!(opening.profile.is_none() && opening.connection.sdk_target.is_none());
 }
 
 fn wait_for(core: &K1Core, predicate: impl Fn(&K1Snapshot) -> bool) -> K1Snapshot {
@@ -99,12 +92,10 @@ fn live_nusim_stream() {
     assert_eq!(joints.value.len(), 22);
     assert_eq!(joints.value[21].name, "right_ankle_roll");
     assert!(joints.value[3].position_rad < -1.0 && joints.value[7].position_rad > 1.0);
-    assert!(
-        joints
-            .value
-            .iter()
-            .all(|j| j.velocity_rad_s.is_some() && j.estimated_torque_nm.is_none())
-    );
+    assert!(joints.value.iter().all(|j| j.velocity_rad_s.is_some()
+        && j.estimated_torque_nm.is_none()
+        && j.motor_temperature_raw.is_none()
+        && j.motor_mode_raw.is_none()));
     let Readout::Available { sample: frame } = live.camera else {
         unreachable!()
     };
@@ -146,7 +137,26 @@ fn live_nusim_stream() {
     let fresh = wait_for(&core, |s| matches!(s.odometry, Readout::Available { .. }));
     assert!(matches!(fresh.joints, Readout::Available { .. }));
     assert!(matches!(fresh.camera, Readout::Unavailable { .. }));
-    core.disconnect();
+    let off = core.disconnect();
+    assert!(off.connection.source.is_none());
+    assert!(matches!(off.joints, Readout::Unavailable { .. }));
+    assert!(matches!(off.odometry, Readout::Unavailable { .. }));
+    subscribe(&core);
+    wait_for(&core, |s| matches!(s.joints, Readout::Available { .. }));
+    // A failed hardware selection must discard the simulator too, without
+    // starting a hardware reader or resolving any real device.
+    let unavailable = core
+        .connect_pinned("absent", || Ok((RobotBindings::default(), PathBuf::new())))
+        .unwrap();
+    assert!(matches!(
+        unavailable.connection.source,
+        Some(Source::StockSdk)
+    ));
+    assert!(matches!(unavailable.joints, Readout::Unavailable { .. }));
+    assert!(matches!(
+        core.snapshot().odometry,
+        Readout::Unavailable { .. }
+    ));
 }
 
 #[test]
@@ -157,7 +167,7 @@ fn panel_samples() {
     subscribe(&core);
     let mut previous = 0;
     for _ in 0..20 {
-        let mut frame = wait_for(
+        let frame = wait_for(
             &core,
             |s| matches!(&s.camera, Readout::Available { sample } if sample.received_at_ms > previous),
         );
@@ -165,12 +175,30 @@ fn panel_samples() {
             unreachable!()
         };
         previous = sample.received_at_ms;
-        // Test the panel data contract without importing Studio's physical
-        // identity or simulating a desktop profile selection.
-        frame.connection.source = None;
-        frame.profile = None;
+        assert!(matches!(frame.connection.source, Some(Source::Simulator)));
+        assert!(frame.profile.is_none());
         println!("K1-PANEL {}", serde_json::to_string(&frame).unwrap());
     }
     let off = core.disconnect();
     println!("K1-PANEL {}", serde_json::to_string(&off).unwrap());
+}
+
+#[test]
+fn simulator_accepts_only_the_fixed_local_source_without_credentials() {
+    use serde_json::json;
+    let parse = |v| serde_json::from_value::<ConnectRequest>(v);
+    assert!(parse(json!({"source":"simulator"})).is_ok());
+    for (field, value) in [
+        ("hostIpv4", json!("192.0.2.1")),
+        ("domainId", json!(1)),
+        ("port", json!(51111)),
+        ("robotId", json!("blue")),
+        ("ssh", json!({})),
+        ("password", json!("unused")),
+    ] {
+        assert!(
+            parse(json!({"source":"simulator", (field):value})).is_err(),
+            "unexpected simulator argument: {field}"
+        );
+    }
 }

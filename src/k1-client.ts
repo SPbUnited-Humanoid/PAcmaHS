@@ -56,6 +56,10 @@ export async function switchFixture(
   return snapshot;
 }
 
+export const canUseSimulator = isTauri;
+export const connectSimulator = (): Promise<K1Snapshot> =>
+  invoke("k1_connect", { request: { source: "simulator" } });
+
 export type K1Profiles = {
   profiles: { id: string; label: string }[];
   readerAvailable: boolean;
