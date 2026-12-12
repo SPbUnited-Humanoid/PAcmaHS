@@ -5,11 +5,11 @@
   bottom: 42px;
   width: min(320px, calc(100vw - 32px));
   padding: 14px 16px;
-  border: 1px solid #485478;
+  border: 1px solid var(--update-line);
   border-radius: 12px;
-  background: #171d2d;
-  color: #f0f3ff;
-  box-shadow: 0 8px 26px #0008;
+  background: var(--update-bg);
+  color: var(--update-heading);
+  box-shadow: 0 8px 26px var(--update-shadow);
 }
 .app-update[hidden] {
   display: none;
@@ -33,11 +33,11 @@
 }
 .app-update-versions {
   margin: 4px 0 12px;
-  color: #bfc9e3;
+  color: var(--update-versions);
   font-variant-numeric: tabular-nums;
 }
 .app-update-link {
-  color: #b8caff;
+  color: var(--update-link);
   background: transparent;
   border-color: transparent;
   text-decoration: underline;
@@ -48,7 +48,7 @@
 .app-update-status,
 .app-update-speed {
   margin: 10px 0 0;
-  color: #c7d0e9;
+  color: var(--update-text);
 }
 
 .app-update-actions {
@@ -75,7 +75,7 @@
 .app-update-progress {
   width: 100%;
   height: 5px;
-  accent-color: #a898ff;
+  accent-color: var(--update-progress);
 }
 .app-update-progress[data-inactive] {
   visibility: hidden;

@@ -2,7 +2,7 @@
 :where(#dock, .dock-outer-layer) .dock-rail {
   --lane: 27px;
   --near: 0;
-  --ink: #c8b9ec;
+  --ink: var(--dock-ink);
   position: absolute;
   z-index: 8;
   display: flex;
@@ -66,7 +66,7 @@
 :where(#dock, .dock-outer-layer) .dock-rail::before {
   inset: 2px;
   border-radius: 4px;
-  background: #b8a4ed;
+  background: var(--dock-halo);
   opacity: calc(0.018 + 0.13 * var(--near));
 }
 :where(#dock, .dock-outer-layer) .dock-rail::after {
@@ -79,7 +79,7 @@
   opacity: 0.25;
 }
 :where(#dock, .dock-outer-layer) .dock-rail[data-under-pointer]::after {
-  color: #e0d1ff;
+  color: var(--dock-focus);
   opacity: 0.96;
 }
 :where(#dock, .dock-outer-layer) .dock-rail svg {
@@ -87,20 +87,20 @@
   z-index: 1;
 }
 :where(#dock, .dock-outer-layer) .dock-rail[data-under-pointer] svg {
-  color: #f0e5ff;
+  color: var(--dock-icon);
   opacity: 1;
 }
 #dock .panel[data-rail-source] {
   opacity: 0.6;
-  outline: 1px dashed #9f92b586;
+  outline: 1px dashed var(--dock-source);
   outline-offset: -2px;
 }
 #dock .panel-dock-slot {
   z-index: 14;
-  background: #2b2538;
-  border: 1px solid #9682bb;
-  color: #e4daef;
-  box-shadow: inset 0 0 0 1px #211d2b;
+  background: var(--dock-target);
+  border: 1px solid var(--dock-target-border);
+  color: var(--dock-target-text);
+  box-shadow: inset 0 0 0 1px var(--dock-inset);
 }
 #dock .panel-dock-slot strong {
   font-size: 13px;
@@ -109,17 +109,17 @@
 #dock .panel-dock-slot span {
   padding: 3px 6px;
   border-radius: 4px;
-  color: #ded3ec;
-  border-color: #554969;
-  background: #383045;
+  color: var(--dock-size-text);
+  border-color: var(--dock-size-border);
+  background: var(--dock-size-bg);
 }
 .panel-drag-preview {
-  box-shadow: 0 10px 24px #06021199;
-  border: 1px solid #ad9bd1;
+  box-shadow: 0 10px 24px var(--dock-shadow);
+  border: 1px solid var(--dock-preview-border);
   border-radius: 6px;
 }
 .panel-drag-preview .panel-header {
-  background: #40364e;
+  background: var(--dock-preview-header);
 }
 @media (prefers-reduced-motion: reduce) {
   :where(#dock, .dock-outer-layer) .dock-rail svg,
@@ -158,7 +158,7 @@
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
-  color: #eee3fa;
+  color: var(--dock-caption);
   pointer-events: none;
   opacity: 0;
 }

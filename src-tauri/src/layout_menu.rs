@@ -45,8 +45,10 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let appearance = action(app.handle(), "appearance", "Оформление…", true)?;
     let quit = MenuItem::with_id(app, "app-quit", "Выход", true, Some("CmdOrCtrl+Q"))?;
-    let product = Submenu::with_items(app, "PAcmaHS", true, &[&about, &update, &quit])?;
+    let product =
+        Submenu::with_items(app, "PAcmaHS", true, &[&about, &appearance, &update, &quit])?;
     let robot = Submenu::new(app, "Робот", true)?;
     robot.append(&action(app.handle(), "connection", "Подключение…", true)?)?;
     let demo = CheckMenuItem::with_id(
