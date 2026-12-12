@@ -399,6 +399,11 @@ test("Appearance remains usable in the smallest window when storage fails", asyn
       }
     }, preference);
     await page.goto(fixture.url);
+    // Reproduce the wider font metrics seen in Ubuntu WebKit.
+    await page.addStyleTag({
+      content:
+        ':root { font-family: "DejaVu Sans", sans-serif; } .tabs button { letter-spacing: 0.06em; }',
+    });
     const open = page.locator("#appearance-open");
     assert.ok(
       await open.evaluate((el) => {

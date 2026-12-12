@@ -113,7 +113,8 @@ footer {
 }
 main {
   display: grid;
-  grid-template-rows: 33px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(33px, max-content) minmax(0, 1fr);
   overflow: hidden;
 }
 .tabs {
