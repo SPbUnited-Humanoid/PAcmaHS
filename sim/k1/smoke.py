@@ -12,6 +12,9 @@ def run(camera=False):
     assert len(samples) == 50
     for i, sample in enumerate(samples, 1):
         assert sample["ns"] == 20_000_000 * i
+        assert len(sample["head_pos"]) == 3 and 0.75 < sample["head_pos"][2] < 1
+        assert len(sample["head_quat"]) == 4 and math.isclose(math.hypot(*sample["head_quat"]), 1)
+        assert "ball" not in sample and "ground_truth" not in sample
         for key in ("q", "dq", "rpy", "gyro", "acc", "odom"):
             values = sample[key]
             assert len(values) == (22 if key in ("q", "dq") else 3)

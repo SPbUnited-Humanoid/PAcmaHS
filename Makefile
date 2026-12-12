@@ -26,6 +26,9 @@ help:
 	  '  sim           Запустить локальную телеметрию K1 без рендера' \
 	  '  sim-camera    Запустить локальную телеметрию и видео K1' \
 	  '  sim-test      Проверить WebSocket и штатный читатель с NUSim' \
+	  '  sim-scenario  Повторять появление и потерю мяча с камерой' \
+	  '  sim-brain     Проверить решения RoboCup Demo и остановку игры' \
+	  '  sim-vision    Передать 40 кадров NUSim через vision в brain' \
 	  '' 'Сборка и установка' \
 	  '  build         Собрать бинарник в src-tauri/target/release/' \
 	  '  run           Открыть окно из готового бинарника без Vite' \
@@ -63,7 +66,7 @@ test-ui:
 build:
 	@npm run build
 
-.PHONY: sim-build sim-smoke sim sim-camera sim-test
+.PHONY: sim-build sim-smoke sim sim-camera sim-test sim-scenario sim-brain sim-vision
 sim-build:
 	docker build -t pacmahs-k1:sim sim/k1
 
@@ -78,6 +81,18 @@ sim-camera: sim-build
 
 sim-test: sim-build
 	npm run test:sim
+
+sim-scenario: sim-build
+	node sim/k1/run.mjs --camera --scenario
+
+sim-brain:
+	docker build --target fixtures -t pacmahs-k1:brain sim/k1/brain
+	MSYS_NO_PATHCONV=1 docker run --rm --init --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,size=64m pacmahs-k1:brain
+
+sim-vision: sim-build
+	docker build --target camera -t pacmahs-k1:vision sim/k1/brain
+	docker run --rm --network none --read-only --cap-drop ALL pacmahs-k1:sim --camera --scenario --smoke | \
+	  MSYS_NO_PATHCONV=1 docker run --rm --init -i --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,size=64m pacmahs-k1:vision --vision
 
 graph:
 	@graphify extract . --code-only --max-workers 4

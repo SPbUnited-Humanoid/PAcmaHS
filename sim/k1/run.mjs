@@ -5,8 +5,8 @@ import { createInterface } from "node:readline";
 import { bridge } from "./bridge.mjs";
 
 const args = process.argv.slice(2);
-if (args.length > 1 || (args.length === 1 && args[0] !== "--camera"))
-  throw new Error("Usage: node sim/k1/run.mjs [--camera]");
+if (args.some((arg) => !["--camera", "--scenario"].includes(arg)))
+  throw new Error("Usage: node sim/k1/run.mjs [--camera] [--scenario]");
 const camera = args.includes("--camera");
 const server = await bridge({ camera });
 const name = "pacmahs-sim-" + randomUUID();

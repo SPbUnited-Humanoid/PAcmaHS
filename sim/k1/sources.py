@@ -1,6 +1,7 @@
 """Fetch only at build time. Fail closed if upstream inputs or the K1 mapping change."""
 import hashlib
 from io import BytesIO
+import math
 from pathlib import Path
 import re
 import tarfile
@@ -76,9 +77,9 @@ def verify():
     assert camera.get("xyaxes").split() == "0 -1 0 0 0 1".split()
 
 
-def plain_ball():
-    # Keep the collision sphere, mass and contact pair. Drop the separately sourced
-    # NUpbr artwork and make the scene's existing orange material visible.
+def soccer_ball():
+    # Keep the collision sphere, mass and contact pair. Replace the separately
+    # sourced NUpbr artwork with twelve visual patches on an icosahedron.
     scene = MODEL / "k1_scene_robocup_middle.xml"
     root = xml(scene.read_bytes())
     for parent, key in (("asset", "mesh[@name='ball_visual']"),
@@ -89,11 +90,23 @@ def plain_ball():
         node.remove(node.find(key))
     ball = root.find(".//geom[@name='ball']")
     ball.set("group", "1")
-    del ball.attrib["rgba"]
+    ball.set("rgba", "0.95 0.95 0.95 1")
+    body = root.find(".//body[@name='ball']")
+    phi = (1 + math.sqrt(5)) / 2
+    for i in range(3):
+        for a in (-1, 1):
+            for b in (-phi, phi):
+                vertex = [0, a, b]
+                axis = vertex[i:] + vertex[:i]
+                center = [v * 0.0738 / math.hypot(*axis) for v in axis]
+                ET.SubElement(body, "geom", type="ellipsoid", size="0.025 0.025 0.0055",
+                              pos=" ".join(map(str, center)), zaxis=" ".join(map(str, axis)),
+                              rgba="0.02 0.02 0.02 1", group="1", mass="0",
+                              contype="0", conaffinity="0")
     ET.ElementTree(root).write(scene)
 
 
 if __name__ == "__main__":
     extract()
     verify()
-    plain_ball()
+    soccer_ball()
