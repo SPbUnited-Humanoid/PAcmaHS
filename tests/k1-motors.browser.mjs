@@ -7,7 +7,7 @@ async function withPanel(viewport, fn) {
   try {
     await page.goto(fixture.url);
     await page.locator("#layouts").selectOption({ label: "Карта моторов K1" });
-    await page.locator(".mi-head").waitFor();
+    await page.getByText("Параметры на карте", { exact: true }).waitFor();
     await fn(page);
   } finally {
     await page.close();
@@ -15,9 +15,17 @@ async function withPanel(viewport, fn) {
 }
 test("all 22 CAD drives are reachable independently by keyboard, offline means no readings", () =>
   withPanel({ width: 1240, height: 820 }, async (page) => {
+    assert.equal(
+      await page.locator(".mi-head, .mi-caption, .mi-origin").count(),
+      0,
+    );
+    assert.equal(await page.locator(".mi-alarms").isVisible(), false);
     const calls = page.locator(".mi-call");
     assert.equal(await calls.count(), 22);
-    assert.equal(await page.locator(".mi-zones path").count(), 22);
+    assert.equal(
+      await page.locator(".mi-map .mi-model-parts path").count(),
+      22,
+    );
     for (const call of await calls.all()) {
       await call.focus();
       await page.keyboard.press("Enter");
@@ -35,17 +43,62 @@ test("all 22 CAD drives are reachable independently by keyboard, offline means n
     );
     assert.equal(await page.locator(".mi-minitag").count(), 0);
     assert.equal(await page.locator("[data-parameter]").count(), 0);
-    await page.locator('.mi-zones path[data-mi-id="19"]').click();
+    await page.locator('.mi-map .mi-model-parts path[data-mi-id="19"]').click();
     assert.match(await page.locator(".mi-detail h3").innerText(), /19/);
   }));
-test("pin settings persist; temperature alerts survive velocity-only mode and both threshold boundaries", () =>
+test("the front SVG and 22 contours share one vector frame and all compact targets are keyboard-selectable", () =>
+  withPanel({ width: 510, height: 700 }, async (page) => {
+    const graphic = page.locator(".mi-mini");
+    const markup = await graphic.locator("image").evaluate(async (el) => {
+      const href = el.getAttribute("href");
+      return (await fetch(href)).text();
+    });
+    assert.match(markup, /viewBox="0 0 1482 2236"/);
+    assert.doesNotMatch(markup, /<image[\s>]/);
+    assert.equal(
+      await graphic.locator('[data-model-part="external"]').count(),
+      2,
+    );
+    assert.equal(
+      await graphic.locator('[data-model-part="estimated"]').count(),
+      16,
+    );
+    assert.equal(
+      await graphic.locator('[data-model-part="under-shell"]').count(),
+      4,
+    );
+    for (let id = 0; id < 22; id++) {
+      const shape = graphic.locator(
+        'path[data-model-part][data-mi-id="' + id + '"]',
+      );
+      await shape.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await shape.getAttribute("aria-pressed"), "true");
+      assert.equal(
+        await shape.evaluate((e) => e === document.activeElement),
+        true,
+      );
+    }
+    await graphic
+      .locator('[data-model-part="under-shell"][data-mi-id="14"]')
+      .click();
+    assert.match(
+      await page.locator(".mi-compact-detail h3").innerText(),
+      /#14/,
+    );
+  }));
+
+test("checkbox settings persist; temperature alerts survive when temperature is unchecked", () =>
   withPanel({ width: 1280, height: 800 }, async (page) => {
     await page.locator("#demo").click();
-    await page.locator("[data-mi-mode]").selectOption("velocity");
-    await page.getByText("Пороги температуры", { exact: true }).click();
+    await page.locator('[data-mi-pin="temperature"]').uncheck();
+    assert.equal(await page.locator(".mi-call rect").count(), 0);
+    await page.locator('[data-mi-pin="velocity"]').check();
     await page.locator('[name="warning"]').fill("42");
     await page.locator('[name="error"]').fill("45");
     await page.getByRole("button", { name: "Применить" }).click();
+    assert.equal(await page.locator("[data-mi-note]").textContent(), "");
+    assert.equal(await page.getByText(/Общие для 22 моторов/).count(), 0);
     const warn = page.locator('.mi-call[data-mi-id="3"]');
     const error = page.locator('.mi-call[data-mi-id="4"]');
     assert.equal(await warn.getAttribute("data-level"), "warning");
@@ -60,8 +113,9 @@ test("pin settings persist; temperature alerts survive velocity-only mode and bo
       /0.00/,
     );
     const fields = await page
-      .locator("[data-mi-mode] option")
-      .evaluateAll((es) => es.map((e) => e.value));
+      .locator("[data-mi-pin]")
+      .evaluateAll((es) => es.map((e) => e.dataset.miPin));
+    assert.equal(await page.locator(".mi select").count(), 0);
     assert.deepEqual(fields, [
       "temperature",
       "position",
@@ -77,9 +131,9 @@ test("pin settings persist; temperature alerts survive velocity-only mode and bo
       .first()
       .evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
     assert.ok(big > normal + 4);
+    assert.ok(await page.locator(".mi-alarms").isVisible());
     await page.locator('[data-alert="4"]').click();
     assert.match(await page.locator(".mi-detail h3").innerText(), /04/);
-    await page.getByText("Отображать всегда", { exact: true }).click();
     await page.locator('[data-mi-pin="position"]').check();
     assert.equal(
       await page.locator('.mi-call [data-parameter="position"]').count(),
@@ -94,20 +148,34 @@ test("pin settings persist; temperature alerts survive velocity-only mode and bo
     assert.equal(await error.getAttribute("data-level"), "error");
     await page.reload();
     await page.locator(".mi-call").first().waitFor();
-    assert.equal(await page.locator("[data-mi-mode]").inputValue(), "velocity");
+    assert.equal(
+      await page.locator('[data-mi-pin="velocity"]').isChecked(),
+      true,
+    );
+    assert.equal(
+      await page.locator('[data-mi-pin="temperature"]').isChecked(),
+      false,
+    );
     assert.equal(await page.locator('[name="error"]').inputValue(), "45");
     assert.equal(
       await page.locator('.mi-call [data-parameter="position"]').count(),
       0,
     );
     assert.equal(await page.locator("[data-alert]").count(), 0);
+    assert.equal(await page.locator(".mi-alarms").isVisible(), false);
   }));
 test("module can be added and closed without changing the preset; narrow rail does not overflow", () =>
   withPanel({ width: 490, height: 580 }, async (page) => {
     const graphic = page.locator(".mi-mini");
     await page.locator("#demo").click();
-    for (const item of await page.locator(".mi-options summary").all())
-      await item.click();
+    assert.equal(
+      await page.locator(".mi-options details, .mi-options summary").count(),
+      0,
+    );
+    for (const item of await page
+      .locator(".mi-options input, .mi-limits button")
+      .all())
+      assert.ok(await item.isVisible());
     const over = await page
       .locator(".mi")
       .evaluate((e) => e.scrollWidth - e.clientWidth);
@@ -120,9 +188,11 @@ test("module can be added and closed without changing the preset; narrow rail do
     const tag = page.locator('.mi-minitag[data-mi-id="0"]');
     for (const t of await page.locator(".mi-minitag:visible").all())
       assert.match(await t.textContent(), /^\d+ °C$/);
-    await page.locator("[data-mi-mode]").selectOption("velocity");
+    await page.locator('[data-mi-pin="temperature"]').uncheck();
+    await page.locator('[data-mi-pin="velocity"]').check();
     assert.match(await tag.textContent(), /^\d+ °C$/);
-    await page.locator("[data-mi-mode]").selectOption("temperature");
+    await page.locator('[data-mi-pin="velocity"]').uncheck();
+    await page.locator('[data-mi-pin="temperature"]').check();
     await tag.focus();
     await page.keyboard.press("Enter");
     assert.equal(await tag.evaluate((e) => e === document.activeElement), true);
@@ -175,7 +245,7 @@ test("docking next to Camera keeps readable temperatures and restores the panel 
     await page.mouse.move(header.x + header.width / 2, header.y + 12);
     await page.mouse.down();
     await page.mouse.move(
-      target.x + target.width - 4,
+      target.x + target.width - 18,
       target.y + target.height / 2,
       { steps: 12 },
     );
@@ -185,6 +255,10 @@ test("docking next to Camera keeps readable temperatures and restores the panel 
         "right",
     );
     await page.mouse.up();
+    // Geometry assertions should observe the settled dock, not a FLIP frame.
+    await page.waitForFunction(
+      () => !document.querySelector("#dock [data-dock-animating]"),
+    );
     const sameRow = async () => {
       const a = await inspector.boundingBox(),
         b = await camera.boundingBox();
@@ -259,6 +333,69 @@ test("docking next to Camera keeps readable temperatures and restores the panel 
   }
 });
 
+test("live raw readings never trigger Celsius thresholds and inactive limits are explained", () =>
+  withPanel({ width: 480, height: 520 }, async (page) => {
+    await page.evaluate(async () => {
+      const { bindMotors } = await import("/src/motors/panel.ts");
+      const old = document.querySelector(".mi");
+      const root = old.cloneNode(false);
+      old.replaceWith(root);
+      const update = bindMotors(root, false, null);
+      window.sendMotor = (raw, celsius) =>
+        update({
+          connection: { status: "connected" },
+          joints: {
+            status: "available",
+            sample: { value: [{ index: 0, motorTemperatureRaw: raw }] },
+          },
+          temperatures:
+            celsius === undefined
+              ? {
+                  status: "unavailable",
+                  reason: "temperature_mapping_unverified",
+                }
+              : {
+                  status: "available",
+                  sample: { value: [{ index: 0, celsius }] },
+                },
+        });
+      window.disconnectMotor = () => update(null);
+    });
+    const note = page.locator(".mi-temperature-note");
+    assert.equal(await note.isVisible(), false);
+    // Connection changed, even though no measurement has changed yet.
+    await page.evaluate(() => window.sendMotor());
+    assert.equal(await note.isVisible(), true);
+    assert.match(await note.innerText(), /°C.*Пороги не действуют/s);
+    await page.evaluate(() => window.sendMotor(99));
+    assert.equal(await page.locator("[data-alert], .mi-minitag").count(), 0);
+    await page.locator('[data-mi-pin="rawTemperature"]').check();
+    const reading = page.locator(
+      '.mi-rowbtn [data-parameter="rawTemperature"]',
+    );
+    assert.equal(await reading.textContent(), "raw T 99");
+    assert.equal(await note.isVisible(), true);
+    assert.ok(await note.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+    await page.locator('[data-panel="motors"]').evaluate((card) => {
+      card.style.width = "338px";
+      card.style.height = "328px";
+    });
+    const mini = await page.locator(".mi-mini").boundingBox();
+    const scroll = await page.locator(".mi-scroll").boundingBox();
+    assert.ok(
+      mini.y + mini.height <= scroll.y + scroll.height + 1,
+      "the notice must not clip the map",
+    );
+    await page.evaluate(() => window.sendMotor(99, 82));
+    assert.equal(await note.isVisible(), false);
+    assert.equal(await page.locator("[data-alert]").count(), 1);
+    await page.evaluate(() => window.sendMotor(99));
+    assert.equal(await note.isVisible(), true);
+    assert.equal(await page.locator("[data-alert]").count(), 0);
+    await page.evaluate(() => window.disconnectMotor());
+    assert.equal(await note.isVisible(), false);
+  }));
+
 test("only measured detail fields render, and a valid zero is large in a single-value card", () =>
   withPanel({ width: 1200, height: 820 }, async (page) => {
     await page.evaluate(async () => {
@@ -276,7 +413,6 @@ test("only measured detail fields render, and a valid zero is large in a single-
       old.replaceWith(root);
       bindMotors(root, false, source);
     });
-    assert.equal(await page.locator(".mi-source").textContent(), "ТЕЛЕМЕТРИЯ");
     assert.equal(await page.locator(".mi-call rect").count(), 1);
     assert.equal(await page.locator(".mi-call [data-parameter]").count(), 1);
     assert.match(
@@ -296,9 +432,13 @@ test("only measured detail fields render, and a valid zero is large in a single-
     assert.deepEqual(await page.locator(".mi-minitag").allTextContents(), [
       "0 °C",
     ]);
-    await page.locator("[data-mi-mode]").selectOption("velocity");
+    await page.locator('[data-mi-pin="temperature"]').uncheck();
+    await page.locator('[data-mi-pin="velocity"]').check();
     assert.equal(await page.locator(".mi-call rect, .mi-rowbtn").count(), 0);
-    assert.equal(await page.locator(".mi-zones path").count(), 22);
+    assert.equal(
+      await page.locator(".mi-map .mi-model-parts path").count(),
+      22,
+    );
   }));
 
 test("retired mode and pins are migrated in storage without losing thresholds or other pins", () =>
@@ -316,21 +456,52 @@ test("retired mode and pins are migrated in storage without losing thresholds or
       ),
     );
     await page.reload();
-    await page.locator("[data-mi-mode]").waitFor();
-    assert.equal(
-      await page.locator("[data-mi-mode]").inputValue(),
-      "temperature",
-    );
+    await page.getByText("Параметры на карте", { exact: true }).waitFor();
+    assert.ok(await page.locator('[data-mi-pin="temperature"]').isChecked());
     assert.deepEqual(
       await page.evaluate(() =>
         JSON.parse(localStorage.getItem("pacmahs.motor-inspector.v1")),
       ),
       {
-        version: 1,
-        mode: "temperature",
-        pins: ["position"],
+        version: 2,
+        pins: ["temperature", "position"],
         warning: 56,
         error: 71,
       },
     );
+  }));
+
+test("shoulder covers retain the orange SVG fill and use one outline for selection and heat", () =>
+  withPanel({ width: 1240, height: 820 }, async (page) => {
+    await page.locator("#demo").click();
+    const map = page.locator(".mi-map");
+    const attrs = await map.locator("image").evaluate(async (el) => {
+      const text = await (await fetch(el.getAttribute("href"))).text();
+      return ["Left", "Right"].map((side) => {
+        const path = new DOMParser()
+          .parseFromString(text, "image/svg+xml")
+          .getElementById("part-" + side + "_Arm_2_accent");
+        return [path.getAttribute("fill"), path.getAttribute("stroke")];
+      });
+    });
+    assert.deepEqual(attrs, [
+      ["#f46c20", "none"],
+      ["#f46c20", "none"],
+    ]);
+    const shoulder = map.locator(
+      '[data-model-part="external"][data-mi-id="3"]',
+    );
+    const paint = () =>
+      shoulder.evaluate((el) => {
+        const { fillOpacity, stroke } = getComputedStyle(el);
+        return [fillOpacity, stroke];
+      });
+    assert.deepEqual(await paint(), ["0", "rgb(27, 34, 48)"]);
+    await shoulder.click();
+    assert.match(await page.locator(".mi-detail h3").innerText(), /#03/);
+    assert.deepEqual(await paint(), ["0", "rgb(255, 255, 255)"]);
+    await page.locator('[name="warning"]').fill("42");
+    await page.locator('[name="error"]').fill("45");
+    await page.getByRole("button", { name: "Применить" }).click();
+    assert.deepEqual(await paint(), ["0", "rgb(255, 208, 119)"]);
   }));

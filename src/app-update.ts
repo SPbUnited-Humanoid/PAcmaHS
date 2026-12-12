@@ -71,7 +71,7 @@ export function startAppUpdates(report: (message: string) => void): void {
   let release: Version | null = null;
   let dismissed: string | null = null;
   let phase: Phase = "available";
-  let checking = false;
+  let checking: "startup" | "manual" | null = null;
 
   function message(value: string, rate = "") {
     status.textContent = value;
@@ -119,20 +119,29 @@ export function startAppUpdates(report: (message: string) => void): void {
     card.hidden = false;
   }
   async function check(manual: boolean) {
-    if (checking) return;
     if (phase !== "available" && release) {
       if (manual) card.hidden = false;
       return;
     }
-    checking = true;
+    if (manual && checking !== "manual") report("Проверяем обновления…");
+    if (checking) {
+      // A menu click during startup needs the result, not a second request.
+      if (manual) checking = "manual";
+      return;
+    }
+    checking = manual ? "manual" : "startup";
     try {
       const next = await call<Version | null>("check_app_update");
-      if (next && (manual || dismissed !== next.version)) show(next);
-      else if (!next && manual) report("Новых обновлений нет.");
+      if (next && (checking === "manual" || dismissed !== next.version)) {
+        show(next);
+        if (checking === "manual") report("");
+      } else if (!next && checking === "manual")
+        report("Новых обновлений нет.");
     } catch (error) {
-      if (manual) report(errorText(error, "Не удалось проверить обновления."));
+      if (checking === "manual")
+        report(errorText(error, "Не удалось проверить обновления."));
     } finally {
-      checking = false;
+      checking = null;
     }
   }
   function errorText(error: unknown, fallback: string) {

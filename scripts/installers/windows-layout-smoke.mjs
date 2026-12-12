@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
 
 const [port, mode] = process.argv.slice(2);
-assert.ok(mode === "seed" || mode === "verify");
+assert.ok(["seed", "verify", "ready"].includes(mode));
 const endpoint = `http://127.0.0.1:${port}`;
 const key = "pacmahs.workspace.layouts";
 const head = { kind: "panel", id: "head" };
@@ -43,15 +43,23 @@ try {
     );
     await page.reload({ timeout: 10000 });
   }
-  await page
-    .locator('#dashboard [data-panel="head"]')
-    .waitFor({ timeout: 10000 });
-  assert.deepEqual(
-    await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), key),
-    workspace,
-  );
-  assert.equal(await page.locator("#dashboard [data-panel]").count(), 1);
-  console.log(`Packaged PAcmaHS opened its saved layout (${mode}).`);
+  if (mode === "ready") {
+    await page
+      .locator("#dashboard [data-panel]")
+      .first()
+      .waitFor({ state: "visible", timeout: 10000 });
+    console.log("Installed PAcmaHS rendered a dashboard panel in WebView2.");
+  } else {
+    await page
+      .locator('#dashboard [data-panel="head"]')
+      .waitFor({ timeout: 10000 });
+    assert.deepEqual(
+      await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), key),
+      workspace,
+    );
+    assert.equal(await page.locator("#dashboard [data-panel]").count(), 1);
+    console.log(`Packaged PAcmaHS opened its saved layout (${mode}).`);
+  }
 } finally {
   await browser.close();
 }

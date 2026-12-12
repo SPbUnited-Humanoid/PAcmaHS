@@ -1,16 +1,37 @@
 import "./workspace.css";
+import "./dock-rails.css";
+import { attachRails, landingSize, type SlotPlan } from "./dock-rails";
+import { behaviorMapPage, bindBehaviorMap } from "./behavior-map";
+import { BatteryHistory, renderLiveBattery } from "./battery-history";
 import { startAppUpdates } from "./app-update";
 import { dualSenseIndicator, watchDualSense } from "./dualsense";
+import {
+  animateDockPanel,
+  asDockTransform,
+  dockDuration,
+  dockEasing,
+  reduceDockMotion,
+} from "./dock-preview";
 import { exportLayout } from "./layout-export";
-import { bindJoystick, finishJoystickGestures } from "./joystick";
+import {
+  bindJoystick,
+  finishJoystickGestures,
+  formatHeadFeedback,
+} from "./joystick";
 import { bindMotors } from "./motors/panel";
 import { createLayoutMenu } from "./layout-menu";
-import { switchFixture, valueOf, type K1Snapshot } from "./k1-client";
+import {
+  availableK1Profiles,
+  connectK1Profile,
+  currentK1Snapshot,
+  switchFixture,
+  valueOf,
+  type K1Snapshot,
+} from "./k1-client";
 import {
   compactLayout,
   compactRatios,
   contains,
-  dock,
   gap,
   isPanel,
   minimum,
@@ -20,19 +41,16 @@ import {
   remove,
   resizePosition,
   split,
-  type Edge,
   type Layout,
   type Panel,
   type Split,
 } from "./layout";
 import {
-  loadWorkspace,
+  createWorkspacePersistence,
   recoveryCopies,
   recoveryLabel,
   rawCopy,
-  replaceUnreadable,
   parseWorkspace,
-  saveWorkspace,
   serialize,
   type Workspace,
 } from "./layout-storage";
@@ -40,29 +58,32 @@ import { panelContent, type StatusTab } from "./panels";
 
 document.body.innerHTML = `
   <div class="shell">
-    <aside class="sidebar"><span class="side-label">ROBOTS</span><button class="robot" id="robot">◈ <span>Booster K1<small>Штатный робот</small></span></button><span class="side-label">РАБОЧАЯ ОБЛАСТЬ</span><p>Перетащи заголовок панели к краю другой панели, чтобы изменить сетку.</p></aside>
+    <aside class="sidebar"><span class="side-label">ROBOTS</span><button class="robot" id="robot">◈ <span>Booster K1<small>Штатный робот</small></span></button><span class="side-label">РАБОЧАЯ ОБЛАСТЬ</span></aside>
     <main>
-      <nav class="tabs" aria-label="Рабочая область"><button data-page="dashboard">Booster K1</button><button data-page="connection">Подключение</button></nav>
+      <nav class="tabs" aria-label="Рабочая область"><button data-page="dashboard">Booster K1</button><button data-page="connection">Подключение</button><button data-page="behavior-map">Карта поведения</button></nav>
       <section id="dashboard">
         <header class="toolbar">
           <label data-web-layout-menu>Раскладка <select id="layouts" aria-label="Выбрать раскладку"></select></label>
           <button id="repair-storage" hidden>Восстановить сохранение…</button>
+          <button id="reload-workspace" hidden>Открыть сохранённое…</button>
           <button data-web-layout-menu id="save">Сохранить как…</button>
           <button data-web-layout-menu id="update" hidden>Обновить</button>
           <button data-web-layout-menu id="delete" hidden>Удалить раскладку</button>
-          <select id="add" aria-label="Добавить панель"></select>
+          <select data-web-layout-menu id="add" aria-label="Добавить панель"></select>
           <span class="space"></span>
-          <button id="demo" aria-pressed="false">Демо</button>
-          <details class="backup"><summary>Резервная копия</summary><div><button id="export">Экспорт JSON</button><button id="import">Импорт JSON</button><select id="raw-copies" aria-label="Исходный файл раскладок" hidden></select><button id="export-raw" hidden>Скачать исходник</button></div></details>
+          <button data-web-layout-menu id="demo" aria-pressed="false">Демо</button>
+          <details class="backup" id="backup"><summary>Резервная копия</summary><div><button data-web-layout-menu id="export">Экспорт JSON</button><button data-web-layout-menu id="import">Импорт JSON</button><select id="raw-copies" aria-label="Исходный файл раскладок" hidden></select><button id="export-raw" hidden>Скачать исходник</button></div></details>
           <input type="file" id="file" accept=".json,application/json" hidden />
         </header>
         <div class="canvas" id="canvas"><div id="dock"></div></div>
       </section>
-      <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Штатный K1 без изменений кода на роботе. Рабочий транспорт ещё не подключён к интерфейсу. Эта сборка не подключается к устройству и не отправляет команды.</p><button id="preview">Открыть панели в демо-режиме</button></div></section>
+      <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Только чтение телеметрии. Приложение не отправляет команды на робота.</p><p id="k1-profile-message" role="status"></p><form id="k1-profile-form" hidden><label>Робот <select id="k1-profile" required></select></label> <button type="submit" class="primary">Подключиться</button></form><button id="k1-stop" type="button" hidden>Отключиться</button> <button id="preview">Открыть панели в демо-режиме</button></div></section>
+      ${behaviorMapPage}
     </main>
   </div>
   <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span>${dualSenseIndicator}</footer>
   <dialog id="confirm-dialog" aria-labelledby="confirm-label"><form method="dialog"><p id="confirm-label"></p><div><button value="cancel" autofocus>Отмена</button><button value="accept" class="primary">Подтвердить</button></div></form></dialog>
+  <dialog id="import-dialog" aria-labelledby="import-title"><form method="dialog"><h2 id="import-title">Импорт раскладок</h2><p>Выбери ранее сохранённый JSON.</p><div><button value="cancel">Отмена</button><button type="button" class="primary" id="choose-import">Выбрать файл…</button></div></form></dialog>
   <dialog id="save-dialog"><form><h2>Сохранить раскладку</h2><label>Название<input id="name" maxlength="60" required autocomplete="off"></label><p id="save-error" role="status"></p><div><button type="button" id="cancel">Отмена</button><button class="primary">Сохранить</button></div></form></dialog>
 `;
 
@@ -74,13 +95,25 @@ const viewport = element("canvas");
 const picker = element<HTMLSelectElement>("layouts");
 const adder = element<HTMLSelectElement>("add");
 const demoButton = element<HTMLButtonElement>("demo");
-let workspace: Workspace = {
+const freshWorkspace = (): Workspace => ({
   active: structuredClone(presets[0].tree),
   saved: [],
-};
+});
+const workspacePersistence = createWorkspacePersistence();
+let workspace = freshWorkspace();
 let selection = "";
 let demo = false;
 let snapshot: K1Snapshot | null = null;
+const liveBatteryHistory = new BatteryHistory();
+let liveLabel: string | null = null;
+let liveEpoch = 0;
+let liveTimer: number | undefined;
+let sampleExpiry: number | undefined;
+let sessionMessage = "";
+const motorsView = new WeakMap<
+  HTMLElement,
+  (snapshot: K1Snapshot | null) => void
+>();
 let statusTab: StatusTab = "Joints";
 let compactSource: Layout | null = null;
 let compactTree: Layout | null = null;
@@ -93,8 +126,17 @@ const notice = (message: string) => {
   element("notice").textContent = message;
 };
 let storageBlocked = false;
+let storageConflict = false;
+const showStorageConflict = () => {
+  storageConflict = true;
+  syncRecovery();
+  notice(
+    "Другое окно изменило раскладки. Эти правки не записаны. Их можно экспортировать перед загрузкой сохранённого.",
+  );
+};
 function syncRecovery(): void {
-  element("repair-storage").hidden = !storageBlocked;
+  element("repair-storage").hidden = !storageBlocked || storageConflict;
+  element("reload-workspace").hidden = !storageConflict;
   const copies = element<HTMLSelectElement>("raw-copies");
   const ids = storageBlocked ? ["current"] : [];
   try {
@@ -104,9 +146,10 @@ function syncRecovery(): void {
   }
   copies.replaceChildren(...ids.map((id) => new Option(recoveryLabel(id), id)));
   copies.hidden = element("export-raw").hidden = !ids.length;
+  element("backup").toggleAttribute("data-has-recovery", ids.length > 0);
 }
 try {
-  workspace = loadWorkspace() ?? workspace;
+  workspace = workspacePersistence.load() ?? workspace;
   restoreSelection();
 } catch {
   storageBlocked = true;
@@ -124,7 +167,10 @@ element("repair-storage").addEventListener("click", async () => {
   )
     return;
   try {
-    replaceUnreadable(workspace);
+    if (!workspacePersistence.save(workspace, true)) {
+      showStorageConflict();
+      return;
+    }
     storageBlocked = false;
     syncRecovery();
     notice(
@@ -146,7 +192,33 @@ element("export-raw").addEventListener("click", () => {
   }
 });
 
+element("reload-workspace").addEventListener("click", async () => {
+  if (
+    !storageConflict ||
+    !(await confirmChange(
+      "Открыть последнюю сохранённую раскладку? Несохранённые изменения этого окна будут потеряны.",
+    ))
+  )
+    return;
+  try {
+    workspace = workspacePersistence.load() ?? freshWorkspace();
+    storageConflict = storageBlocked = false;
+    restoreSelection();
+    syncRecovery();
+    draw();
+    notice("Открыта последняя сохранённая раскладка.");
+  } catch {
+    notice(
+      "Сохранённое не читается. Рабочая раскладка этого окна сохранена в памяти.",
+    );
+  }
+});
+
 function persist(message?: string): void {
+  if (storageConflict) {
+    showStorageConflict();
+    return;
+  }
   if (storageBlocked) {
     notice(
       "Изменения только в этом окне: исходные данные защищены. Выбери «Восстановить сохранение…».",
@@ -154,7 +226,10 @@ function persist(message?: string): void {
     return;
   }
   try {
-    saveWorkspace(workspace);
+    if (!workspacePersistence.save(workspace)) {
+      showStorageConflict();
+      return;
+    }
     if (message) notice(message);
   } catch {
     notice("Не удалось сохранить раскладку. Экспортируй резервную копию.");
@@ -188,15 +263,43 @@ function restoreSelection(): void {
   selection = pos < 0 ? "" : "s:" + pos;
 }
 const nativeLayouts = createLayoutMenu((action) => {
-  if (confirmationPending || document.querySelector("dialog[open]")) return;
-  if (action === "save" || action === "update" || action === "delete") {
+  if (action === "link-error") {
+    notice("Не удалось открыть ссылку GitHub.");
+    return;
+  }
+  if (confirmationPending || document.querySelector("dialog[open]")) {
+    syncControls(true);
+    return;
+  }
+  if (action === "connection") {
+    switchPage("connection");
+  } else if (action === "demo") {
+    switchPage("dashboard");
+    void setDemo(!demo).finally(() => syncControls(true));
+  } else if (action.startsWith("add:")) {
+    const id = action.slice(4);
+    if (!isPanel(id)) return;
+    switchPage("dashboard");
+    addPanel(id);
+  } else if (action === "import") {
+    switchPage("dashboard");
+    element<HTMLDialogElement>("import-dialog").showModal();
+  } else if (
+    action === "export" ||
+    action === "save" ||
+    action === "update" ||
+    action === "delete"
+  ) {
+    if (action !== "export") switchPage("dashboard");
     element(action).click();
   } else if (action === "select:current") {
     switchPage("dashboard");
     selectLayout("");
+    syncControls(true);
   } else if (/^select:p:\d+$/.test(action)) {
     switchPage("dashboard");
     selectLayout(action.slice(7));
+    syncControls(true);
   } else if (action.startsWith("select:s:")) {
     const index = workspace.saved.findIndex(
       (entry) => entry.name === action.slice(9),
@@ -204,37 +307,47 @@ const nativeLayouts = createLayoutMenu((action) => {
     if (index >= 0) {
       switchPage("dashboard");
       selectLayout("s:" + index);
+      syncControls(true);
     }
   }
 });
 
-function syncControls(): void {
+function syncControls(forceMenu = false): void {
   picker.replaceChildren(
     new Option("Текущая", ""),
     ...presets.map((p, i) => new Option(p.label, "p:" + i)),
     ...workspace.saved.map((p, i) => new Option(p.name, "s:" + i)),
   );
   picker.value = selection;
-  nativeLayouts.sync({
-    entries: [
-      {
-        choice: "select:current",
-        label: "Текущая",
-        selected: selection === "",
-      },
-      ...presets.map((preset, i) => ({
-        choice: "select:p:" + i,
-        label: preset.label,
-        selected: selection === "p:" + i,
+  nativeLayouts.sync(
+    {
+      entries: [
+        {
+          choice: "select:current",
+          label: "Текущая",
+          selected: selection === "",
+        },
+        ...presets.map((preset, i) => ({
+          choice: "select:p:" + i,
+          label: preset.label,
+          selected: selection === "p:" + i,
+        })),
+        ...workspace.saved.map((entry, i) => ({
+          choice: "select:s:" + entry.name,
+          label: entry.name,
+          selected: selection === "s:" + i,
+        })),
+      ],
+      hasSavedSelection: selection.startsWith("s:"),
+      panels: (Object.keys(panels) as Panel[]).map((id) => ({
+        id,
+        label: panels[id].title,
+        opened: contains(workspace.active, id),
       })),
-      ...workspace.saved.map((entry, i) => ({
-        choice: "select:s:" + entry.name,
-        label: entry.name,
-        selected: selection === "s:" + i,
-      })),
-    ],
-    hasSavedSelection: selection.startsWith("s:"),
-  });
+      demo,
+    },
+    forceMenu,
+  );
   for (const id of ["update", "delete"])
     element(id).hidden = !selection.startsWith("s:");
   const missing = (Object.keys(panels) as Panel[]).filter(
@@ -247,9 +360,314 @@ function syncControls(): void {
   for (const id of missing) adder.add(new Option(panels[id].title, id));
 }
 
+const profile = element<HTMLSelectElement>("k1-profile");
+const profileForm = element<HTMLFormElement>("k1-profile-form");
+const disconnect = element<HTMLButtonElement>("k1-stop");
+let listedLabels = new Map<string, string>();
+
+async function loadK1Profiles(): Promise<void> {
+  if (liveLabel) return;
+  const hint = element("k1-profile-message");
+  const previously = profile.value;
+  const epoch = liveEpoch;
+  try {
+    const list = await availableK1Profiles();
+    if (epoch !== liveEpoch) return;
+    profile.replaceChildren(
+      ...(list?.profiles ?? []).map(({ id, label }, _, profiles) => {
+        const duplicate = profiles.some(
+          (p) => p.id !== id && p.label === label,
+        );
+        // Keep the unique part visible even when the name is truncated.
+        const option = new Option(duplicate ? `${id} · ${label}` : label, id);
+        option.title = option.text;
+        return option;
+      }),
+    );
+    if (Array.from(profile.options).some((o) => o.value === previously))
+      profile.value = previously;
+    listedLabels = new Map(
+      (list?.profiles ?? []).map(({ id, label }) => [id, label]),
+    );
+    profileForm.hidden = !list?.readerAvailable || !list.profiles.length;
+    if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
+      return;
+    hint.textContent = !list
+      ? "Подключение доступно только в настольном приложении."
+      : !list.readerAvailable
+        ? "В этой сборке нет подписчика K1."
+        : !list.profiles.length
+          ? "Нет локальных профилей с подтверждённым источником K1."
+          : "Выбери K1 из локальных профилей. Автоподключения нет.";
+  } catch (error) {
+    if (epoch !== liveEpoch) return;
+    profileForm.hidden = true;
+    if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
+      return;
+    hint.textContent =
+      typeof error === "string" ? error : "Не удалось прочитать профили K1.";
+  }
+}
+
+function repaintBattery(): void {
+  const plot = panelElements
+    .get("battery")
+    ?.querySelector<HTMLElement>("[data-live-battery]");
+  if (plot) renderLiveBattery(plot, liveBatteryHistory.view());
+}
+
+function resetBatteryHistory(): void {
+  liveBatteryHistory.reset();
+  repaintBattery();
+}
+
+function cancelLivePoll(): void {
+  resetBatteryHistory();
+  liveEpoch++;
+  clearTimeout(liveTimer);
+  clearTimeout(sampleExpiry);
+  liveLabel = null;
+  disconnect.hidden = true;
+}
+
+function applyLive(next: K1Snapshot | null): void {
+  snapshot = next;
+  liveBatteryHistory.update(next, Date.now());
+  repaintBattery();
+  const joints = panelElements.get("joints")?.querySelector("tbody");
+  if (joints && statusTab === "Joints") {
+    const updated = document.createElement("template");
+    updated.innerHTML = panelContent("joints", false, statusTab, next);
+    const rows = updated.content.querySelector("tbody");
+    if (rows && joints.innerHTML !== rows.innerHTML)
+      joints.replaceChildren(...rows.childNodes);
+  }
+  const motors = panelElements.get("motors");
+  if (motors) motorsView.get(motors)?.(next);
+  const head = panelElements
+    .get("head")
+    ?.querySelector<HTMLElement>("[data-head-feedback]");
+  const feedback = valueOf(next?.head.feedback);
+  if (head) {
+    head.hidden = !feedback;
+    head.textContent = feedback ? formatHeadFeedback(feedback) : "";
+  }
+}
+
+function sessionStatus(message: string): void {
+  sessionMessage = message;
+  element("state").textContent = message;
+  element("k1-profile-message").textContent = message;
+}
+
+function leaveDisplayedSource(): void {
+  cancelLivePoll();
+  const wasDemo = demo;
+  demo = false;
+  demoButton.setAttribute("aria-pressed", "false");
+  if (wasDemo) {
+    panelElements.clear();
+    snapshot = null;
+    draw();
+  } else applyLive(null);
+}
+
+function uncertain(message: string): void {
+  clearTimeout(sampleExpiry);
+  applyLive(null);
+  sessionStatus(message);
+  disconnect.hidden = false; // The operation may have failed before the reader was stopped.
+}
+
+function showLiveStatus(next: K1Snapshot): void {
+  const status = next.connection.status;
+  const charge = valueOf(next.battery)?.percent;
+  const reasons: Record<string, string> = {
+    target_identity_unverified: "Источник K1 не подтверждён",
+    sdk_reader_not_configured: "В сборке нет подписчика K1",
+    sdk_reader_start_failed: "Не удалось запустить подписчик K1",
+    sdk_reader_exited: "Подписчик K1 завершился",
+    sdk_reader_output_invalid: "Подписчик вернул неверные данные",
+    low_state_timeout: "Выбранный K1 не прислал данные",
+    low_state_stale: "Данные выбранного K1 перестали поступать",
+  };
+  const msg =
+    status === "connected"
+      ? (liveLabel ?? "Booster K1") +
+        " · только чтение" +
+        (charge === undefined ? "" : ` · заряд ${charge}%`)
+      : status === "connecting"
+        ? "Ожидаем данные выбранного K1…"
+        : (next.connection.reason && reasons[next.connection.reason]) ||
+          "Нет подключения";
+  sessionStatus(msg);
+}
+
+const lowTtlMs = 3_000; // Match the native LowState / battery TTLs.
+const batteryTtlMs = 10_000;
+const pollIntervalMs = 500;
+
+// Host and WebView use the same wall clock for receivedAtMs. Use it once to
+// determine the remaining lifetime, then let a monotonic timer expire the view
+// even when a pending IPC promise never settles.
+function remaining(received: number | undefined, ttl: number): number {
+  return received !== undefined && Number.isFinite(received)
+    ? Math.max(0, Math.min(ttl, received + ttl - Date.now()))
+    : 0;
+}
+
+function publishLive(
+  next: K1Snapshot,
+  epoch: number,
+  id: string,
+  label: string,
+): boolean {
+  clearTimeout(sampleExpiry);
+  if (!["connecting", "connected"].includes(next.connection.status)) {
+    if (next.connection.status === "demo") {
+      uncertain("Получен другой источник. Показания скрыты.");
+    } else {
+      applyLive(null);
+      showLiveStatus(next);
+      cancelLivePoll();
+    }
+    return false;
+  }
+  if (next.connection.source !== "stock_sdk" || next.profile?.id !== id) {
+    uncertain("Источник K1 не подтверждён. Показания скрыты.");
+    return false;
+  }
+  // Prefer the authority actually used to start the reader, not an old profile list.
+  liveLabel =
+    next.profile.label === listedLabels.get(id)
+      ? label
+      : id + " · " + next.profile.label;
+  disconnect.hidden = false;
+  if (next.connection.status === "connecting") {
+    applyLive(null);
+    showLiveStatus(next);
+    sampleExpiry = window.setTimeout(() => {
+      if (epoch === liveEpoch)
+        uncertain("Не удалось получить свежие данные K1.");
+    }, 5_000);
+    return true;
+  }
+  // Never label a demo sample as a measurement from a physical robot.
+  const readings = [
+    next.joints,
+    next.head.feedback,
+    next.temperatures,
+    next.imu,
+    next.battery,
+  ];
+  if (readings.some((r) => r?.status === "demo")) {
+    uncertain("Получен другой источник. Показания скрыты.");
+    return false;
+  }
+  const now = performance.now();
+  const lowEnd =
+    now +
+    remaining(
+      next.joints?.status === "available"
+        ? next.joints.sample.receivedAtMs
+        : undefined,
+      lowTtlMs,
+    );
+  const batteryEnd =
+    now +
+    remaining(
+      next.battery?.status === "available"
+        ? next.battery.sample.receivedAtMs
+        : undefined,
+      batteryTtlMs,
+    );
+  function paint() {
+    if (epoch !== liveEpoch) return;
+    const time = performance.now();
+    if (time >= lowEnd) {
+      uncertain("Нет свежих данных K1");
+      return;
+    }
+    const showBattery =
+      next.battery?.status === "available" && time < batteryEnd;
+    const current: K1Snapshot =
+      showBattery || next.battery?.status !== "available"
+        ? next
+        : {
+            ...next,
+            battery: { status: "unavailable", reason: "battery_stale" },
+          };
+    applyLive(current);
+    showLiveStatus(current);
+    sampleExpiry = window.setTimeout(
+      paint,
+      Math.max(
+        1,
+        Math.ceil((showBattery ? Math.min(lowEnd, batteryEnd) : lowEnd) - time),
+      ),
+    );
+  }
+  paint();
+  return true;
+}
+
+async function pollLive(
+  epoch: number,
+  id: string,
+  label: string,
+): Promise<void> {
+  if (epoch !== liveEpoch) return;
+  try {
+    const next = await currentK1Snapshot();
+    if (epoch !== liveEpoch) return;
+    if (publishLive(next, epoch, id, label)) {
+      liveTimer = window.setTimeout(
+        () => void pollLive(epoch, id, label),
+        pollIntervalMs,
+      );
+    }
+  } catch {
+    if (epoch !== liveEpoch) return;
+    uncertain("Нет свежих данных K1");
+    notice("Не удалось получить состояние K1. Отключись перед новой попыткой.");
+  }
+}
+
+profileForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (demoButton.disabled || !profile.value) return;
+  const id = profile.value;
+  const label = profile.selectedOptions[0].text;
+  leaveDisplayedSource();
+  const epoch = liveEpoch;
+  sessionStatus("Ожидаем данные выбранного K1…");
+  demoButton.disabled = true;
+  try {
+    const next = await connectK1Profile(id);
+    if (epoch !== liveEpoch) return;
+    if (publishLive(next, epoch, id, label)) {
+      switchPage("dashboard");
+      liveTimer = window.setTimeout(
+        () => void pollLive(epoch, id, label),
+        pollIntervalMs,
+      );
+    }
+  } catch (error) {
+    if (epoch !== liveEpoch) return;
+    uncertain("Не удалось подтвердить подключение K1");
+    notice(typeof error === "string" ? error : "Не удалось подключиться к K1.");
+  } finally {
+    demoButton.disabled = false;
+  }
+});
+
+disconnect.addEventListener("click", () => void setDemo(false));
+
 function switchPage(page: string): void {
   cancelDockDrag?.();
-  for (const id of ["dashboard", "connection"])
+  if (page === "connection") void loadK1Profiles();
+  if (page === "behavior-map") bindBehaviorMap(element(page));
+  for (const id of ["dashboard", "connection", "behavior-map"])
     element(id).hidden = id !== page;
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "[data-page]",
@@ -264,46 +682,36 @@ function switchPage(page: string): void {
 async function setDemo(on: boolean): Promise<void> {
   if (demoButton.disabled) return;
   demoButton.disabled = true;
+  leaveDisplayedSource();
+  sessionStatus(on ? "Открываем демо…" : "Отключаемся…");
   try {
-    snapshot = await switchFixture(on);
+    const next = await switchFixture(on);
+    cancelDockDrag?.();
+    snapshot = on ? next : null;
     demo = on;
-    panelElements.clear(); // A source change invalidates every data-bearing panel.
+    panelElements.clear();
     demoButton.setAttribute("aria-pressed", String(on));
     const charge = valueOf(snapshot?.battery)?.percent;
-    element("state").textContent = on
-      ? snapshot
-        ? "Демо Rust · " +
-          (charge === undefined
-            ? "нет данных заряда"
-            : "заряд " + charge + "%") +
-          " · команды отключены"
-        : "Веб-превью · команды отключены"
-      : "Нет подключения";
+    sessionStatus(
+      on
+        ? snapshot
+          ? "Демо Rust · " +
+            (charge === undefined
+              ? "нет данных заряда"
+              : "заряд " + charge + "%") +
+            " · команды отключены"
+          : "Веб-превью · команды отключены"
+        : "Нет подключения.",
+    );
     draw();
   } catch {
-    notice("Не удалось переключить демо K1.");
+    uncertain(
+      on ? "Не удалось включить демо K1." : "Отключение K1 не подтверждено.",
+    );
+    notice("Показания скрыты. Попробуй отключиться ещё раз.");
   } finally {
     demoButton.disabled = false;
   }
-}
-
-function nearestEdge(event: PointerEvent, card: HTMLElement): Edge {
-  const box = card.getBoundingClientRect();
-  const x = (event.clientX - box.left) / box.width;
-  const y = (event.clientY - box.top) / box.height;
-  if (canvas.dataset.compact === "true") return y < 0.5 ? "top" : "bottom";
-  const edges: [number, Edge][] = [
-    [x, "left"],
-    [1 - x, "right"],
-    [y, "top"],
-    [1 - y, "bottom"],
-  ];
-  return edges.sort((a, b) => a[0] - b[0])[0][1];
-}
-
-function clearDrop(): void {
-  for (const card of canvas.querySelectorAll<HTMLElement>("[data-dock]"))
-    delete card.dataset.dock;
 }
 
 function createPanelDragPreview(
@@ -351,6 +759,290 @@ function createPanelDragPreview(
 const panelElements = new Map<Panel, HTMLElement>();
 let cancelDockDrag: (() => void) | undefined;
 
+function beginDockDrag(
+  start: PointerEvent,
+  id: Panel,
+  card: HTMLElement,
+): void {
+  if (
+    !start.isPrimary ||
+    start.button !== 0 ||
+    (start.target as Element).closest("button") ||
+    !workspace.active
+  )
+    return;
+
+  start.preventDefault();
+  cancelDockDrag?.();
+  document.querySelectorAll(".panel-dock-landing").forEach((el) => el.remove());
+  const base = workspace.active;
+  const compact = canvas.dataset.compact === "true";
+  const original = compact && compactTree ? compactTree : base;
+  const pointer = start.pointerId;
+  const bounds = card.getBoundingClientRect();
+  const area = viewport.getBoundingClientRect();
+  const view = new DOMRect(
+    area.left,
+    area.top,
+    viewport.clientWidth,
+    viewport.clientHeight,
+  );
+  const maxWidth = canvas.clientWidth;
+  const maxHeight = canvas.clientHeight;
+  const sourceScroll = snapshotDockScroll(card);
+  const restoreSourceScroll = () => restoreDockScroll(sourceScroll);
+
+  const initialGeometry = compact
+    ? JSON.stringify(compactLayout(base))
+    : JSON.stringify(base);
+  const animations = new Map<HTMLElement, Animation>();
+  const scale = Math.min(0.5, 164 / bounds.width, 116 / bounds.height);
+  const offsetX = -14;
+  const offsetY = -16;
+  const slot = document.createElement("div");
+  slot.className = "panel-dock-slot";
+  slot.id = "slot";
+  let rails: ReturnType<typeof attachRails> | undefined;
+  slot.dataset.dockSlot = id;
+  slot.setAttribute("aria-hidden", "true");
+  const caption = document.createElement("strong");
+  caption.textContent = panels[id].title;
+  const size = document.createElement("span");
+  slot.append(caption, size);
+  let hoverKey = "";
+  let ghost: HTMLElement | undefined;
+  let projected: { tree: Layout; visible: Layout } | undefined;
+
+  const outside = (x: number, y: number) =>
+    x < view.left || x >= view.right || y < view.top || y >= view.bottom;
+  // Read each side of a layout change once. The initial reserve and its
+  // release move the existing panes without reparenting or resizing per frame.
+  const transition = (change: () => void) => {
+    if (reduceDockMotion()) {
+      change();
+      return;
+    }
+    const before = new Map(
+      [...panelElements.values()]
+        .filter((pane) => pane.isConnected)
+        .map((pane) => [pane, pane.getBoundingClientRect()] as const),
+    );
+    if (slot.isConnected) before.set(card, slot.getBoundingClientRect());
+    for (const [pane, animation] of animations) {
+      animation.cancel();
+      delete pane.dataset.dockAnimating;
+    }
+    animations.clear();
+    change();
+    const after = [...before]
+      .filter(([pane]) => pane.isConnected)
+      .map(
+        ([pane, rect]) => [pane, rect, pane.getBoundingClientRect()] as const,
+      );
+    rails?.reveal([...before.values()]);
+    for (const [pane, from, to] of after) {
+      const animation = animateDockPanel(pane, from, to);
+      if (!animation) continue;
+      animations.set(pane, animation);
+      pane.dataset.dockAnimating = "true";
+      const clear = () => {
+        if (animations.get(pane) === animation) {
+          animations.delete(pane);
+          delete pane.dataset.dockAnimating;
+        }
+      };
+      animation.onfinish = animation.oncancel = clear;
+    }
+  };
+  const flip = (tree: Layout, target?: SlotPlan["target"]) => {
+    transition(() => {
+      rails?.frame(tree, target);
+      if (target) {
+        const height = Math.max(
+          view.height - 8,
+          minimum(tree)[1] + (compact ? 180 : 0),
+        );
+        size.textContent = landingSize(tree, id, maxWidth, height);
+      }
+      mountDockLayout(tree, compact, target ? [id, slot] : undefined);
+      restoreSourceScroll();
+    });
+  };
+  const shift = (plan?: SlotPlan) => {
+    const key = plan?.key ?? "";
+    if (key === hoverKey) return;
+    hoverKey = key;
+    clearIndicator();
+    if (plan && key !== initialGeometry) {
+      projected = plan;
+      slot.dataset.target = plan.target.id;
+      slot.dataset.edge = plan.target.edge;
+      flip(plan.visible, plan.target);
+      if (isPanel(plan.target.id))
+        panelElements.get(plan.target.id)!.dataset.dock = plan.target.edge;
+    } else {
+      if (projected) {
+        projected = undefined;
+        flip(original);
+      }
+    }
+  };
+  const clearIndicator = () => {
+    for (const pane of panelElements.values()) delete pane.dataset.dock;
+  };
+  const startGhost = () => {
+    finishJoystickGestures(canvas);
+    document.body.classList.add("docking-panel");
+    canvas.dataset.dragging = "true";
+    ghost = createPanelDragPreview(card, bounds);
+    transition(() => {
+      rails = attachRails(
+        canvas,
+        viewport,
+        panelElements,
+        base,
+        id,
+        compact,
+        maxWidth,
+        maxHeight,
+        view,
+        () => animations.size > 0,
+      );
+      rails.frame(original);
+    });
+  };
+  const positionGhost = (x: number, y: number) => {
+    if (!ghost) return;
+    // Keep the whole thumbnail readable near the edge of the app.
+    ghost.style.transform = asDockTransform(
+      Math.min(
+        window.innerWidth - bounds.width * scale - 4,
+        Math.max(4, x - offsetX),
+      ),
+      Math.min(
+        window.innerHeight - bounds.height * scale - 4,
+        Math.max(4, y - offsetY),
+      ),
+      scale,
+    );
+  };
+  const cleanup = () => {
+    if (cancelDockDrag === abort) cancelDockDrag = undefined;
+    document.removeEventListener("keydown", keydown, true);
+    window.removeEventListener("blur", abort);
+    window.removeEventListener("resize", abort);
+    canvas.removeEventListener("pointermove", move);
+    canvas.removeEventListener("pointerup", finish);
+    canvas.removeEventListener("pointercancel", cancel);
+    canvas.removeEventListener("lostpointercapture", cancel);
+    if (canvas.hasPointerCapture(pointer))
+      canvas.releasePointerCapture(pointer);
+    rails?.dispose();
+    clearIndicator();
+    document.body.classList.remove("docking-panel");
+    delete canvas.dataset.dragging;
+  };
+  const abort = () => {
+    if (!ghost) return cleanup();
+    ghost.remove();
+    transition(() => {
+      cleanup();
+      if (projected) {
+        mountDockLayout(original, compact);
+        restoreSourceScroll();
+      }
+    });
+  };
+  const keydown = (key: KeyboardEvent) => {
+    if (key.key === "Escape") {
+      key.preventDefault();
+      abort();
+    }
+  };
+  let lastX = start.clientX;
+  let lastY = start.clientY;
+  const move = (event: PointerEvent) => {
+    if (event.pointerId !== pointer) return;
+    const x = event.clientX;
+    const y = event.clientY;
+    if (!ghost) {
+      if (Math.hypot(x - start.clientX, y - start.clientY) < 5) return;
+      startGhost();
+    }
+    positionGhost(x, y);
+    if (outside(x, y)) shift();
+    else {
+      const plan = rails?.crossed(lastX, lastY, x, y);
+      if (plan) shift(plan);
+    }
+    rails?.focus(x, y);
+    lastX = x;
+    lastY = y;
+  };
+  const cancel = (event: PointerEvent) => {
+    if (event.pointerId === pointer) abort();
+  };
+  const finish = (event: PointerEvent) => {
+    if (event.pointerId !== pointer) return;
+    if (!ghost || !projected || outside(event.clientX, event.clientY)) {
+      abort();
+      return;
+    }
+    const landing = ghost.getBoundingClientRect();
+    // The projected grid is already mounted. Replace only the reserved
+    // slot and return the guide space to the grid in the same frame.
+    transition(() => {
+      cleanup();
+      slot.replaceWith(card);
+      restoreSourceScroll();
+    });
+    workspace.active = projected.tree;
+    delete workspace.compact;
+    compactSource = compact ? workspace.active : null;
+    compactTree = compact ? projected.visible : null;
+    syncControls();
+    persist("Панель перемещена");
+
+    if (reduceDockMotion()) {
+      ghost.remove();
+      return;
+    }
+    const to = card.getBoundingClientRect();
+    ghost.classList.replace("panel-drag-preview", "panel-dock-landing");
+    const fly = ghost.animate(
+      [
+        {
+          transform: asDockTransform(landing.x, landing.y, scale),
+          opacity: 0.9,
+        },
+        {
+          transform: asDockTransform(
+            to.x,
+            to.y,
+            to.width / bounds.width,
+            to.height / bounds.height,
+          ),
+          opacity: 0,
+        },
+      ],
+      { duration: dockDuration, easing: dockEasing },
+    );
+    fly.onfinish = fly.oncancel = () => ghost?.remove();
+    card.animate([{ opacity: 0.35 }, { opacity: 1 }], {
+      duration: dockDuration,
+    });
+  };
+  canvas.setPointerCapture(pointer);
+  cancelDockDrag = abort;
+  document.addEventListener("keydown", keydown, true);
+  window.addEventListener("blur", abort);
+  window.addEventListener("resize", abort);
+  canvas.addEventListener("pointermove", move);
+  canvas.addEventListener("pointerup", finish);
+  canvas.addEventListener("pointercancel", cancel);
+  canvas.addEventListener("lostpointercapture", cancel);
+}
+
 function renderPanel(id: Panel): HTMLElement {
   const existing = panelElements.get(id);
   if (existing) return existing;
@@ -367,101 +1059,18 @@ function renderPanel(id: Panel): HTMLElement {
     panelContent(id, demo, statusTab, snapshot) +
     "</div>";
   if (id === "motors")
-    bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot);
+    motorsView.set(
+      card,
+      bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot),
+    );
   bindJoystick(card);
+  const battery = card.querySelector<HTMLElement>("[data-live-battery]");
+  if (battery) renderLiveBattery(battery, liveBatteryHistory.view());
   const handle = card.querySelector("header")!;
   handle.title = "Перетащить панель к краю другой панели";
-  handle.addEventListener("pointerdown", (start) => {
-    if (
-      !start.isPrimary ||
-      start.button !== 0 ||
-      (start.target as Element).closest("button")
-    )
-      return;
-
-    start.preventDefault();
-    cancelDockDrag?.();
-    const pointer = start.pointerId;
-    const bounds = card.getBoundingClientRect();
-    let preview: HTMLElement | undefined;
-    const targetAt = (event: PointerEvent) => {
-      const target = document
-        .elementFromPoint(event.clientX, event.clientY)
-        ?.closest<HTMLElement>(".panel");
-      return target && target !== card && canvas.contains(target)
-        ? target
-        : null;
-    };
-    const keydown = (key: KeyboardEvent) => {
-      if (key.key === "Escape") {
-        key.preventDefault();
-        cleanup();
-      }
-    };
-    const cleanup = () => {
-      if (cancelDockDrag === cleanup) cancelDockDrag = undefined;
-      document.removeEventListener("keydown", keydown, true);
-      window.removeEventListener("blur", cleanup);
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", finish);
-      handle.removeEventListener("pointercancel", cancel);
-      handle.removeEventListener("lostpointercapture", cancel);
-      clearDrop();
-      preview?.remove();
-      document.body.classList.remove("docking-panel");
-      delete canvas.dataset.dragging;
-      if (handle.hasPointerCapture(pointer))
-        handle.releasePointerCapture(pointer);
-    };
-    const move = (event: PointerEvent) => {
-      if (event.pointerId !== pointer) return;
-      if (!preview) {
-        if (
-          Math.hypot(
-            event.clientX - start.clientX,
-            event.clientY - start.clientY,
-          ) < 5
-        )
-          return;
-        document.body.classList.add("docking-panel");
-        canvas.dataset.dragging = "true";
-        preview = createPanelDragPreview(card, bounds);
-      }
-      const x = bounds.left + event.clientX - start.clientX;
-      const y = bounds.top + event.clientY - start.clientY;
-      preview.style.transform = "translate3d(" + x + "px, " + y + "px, 0)";
-      const target = targetAt(event);
-      clearDrop();
-      if (target) target.dataset.dock = nearestEdge(event, target);
-    };
-    const cancel = (event: PointerEvent) => {
-      if (event.pointerId === pointer) cleanup();
-    };
-    const finish = (event: PointerEvent) => {
-      if (event.pointerId !== pointer) return;
-      const target = preview ? targetAt(event) : null;
-      const targetId = target?.dataset.panel;
-      cleanup();
-      if (!target || !isPanel(targetId) || !workspace.active) return;
-      delete workspace.compact;
-      workspace.active = dock(
-        workspace.active,
-        id,
-        targetId,
-        nearestEdge(event, target),
-      );
-      draw();
-      persist("Панель перемещена");
-    };
-    handle.setPointerCapture(pointer);
-    cancelDockDrag = cleanup;
-    document.addEventListener("keydown", keydown, true);
-    window.addEventListener("blur", cleanup);
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", finish);
-    handle.addEventListener("pointercancel", cancel);
-    handle.addEventListener("lostpointercapture", cancel);
-  });
+  handle.addEventListener("pointerdown", (event) =>
+    beginDockDrag(event, id, card),
+  );
   card.querySelector("button.close")!.addEventListener("click", () => {
     if (!workspace.active) return;
     delete workspace.compact;
@@ -487,14 +1096,16 @@ function renderPanel(id: Panel): HTMLElement {
   return card;
 }
 
-function renderSplit(node: Split): HTMLElement {
+type DockSlot = readonly [Panel, HTMLElement];
+
+function renderSplit(node: Split, slot?: DockSlot): HTMLElement {
   const root = document.createElement("div");
   const horizontal = node.axis === "row";
   root.className = "split " + node.axis;
   const dim = horizontal ? 0 : 1;
   const [aMin, bMin] = [minimum(node.a)[dim], minimum(node.b)[dim]];
-  const first = render(node.a);
-  const second = render(node.b);
+  const first = render(node.a, slot);
+  const second = render(node.b, slot);
   const gutter = document.createElement("div");
   gutter.className = "gutter";
   gutter.tabIndex = 0;
@@ -516,7 +1127,7 @@ function renderSplit(node: Split): HTMLElement {
   };
   const measure = () => {
     const box = root.getBoundingClientRect();
-    const child = first.getBoundingClientRect();
+    const child = root.firstElementChild!.getBoundingClientRect();
     return {
       available: (horizontal ? box.width : box.height) - gap,
       a: horizontal ? child.width : child.height,
@@ -563,8 +1174,9 @@ function renderSplit(node: Split): HTMLElement {
   return root;
 }
 
-function render(node: Layout): HTMLElement {
-  return node.kind === "panel" ? renderPanel(node.id) : renderSplit(node);
+function render(node: Layout, slot?: DockSlot): HTMLElement {
+  if (node.kind === "split") return renderSplit(node, slot);
+  return slot?.[0] === node.id ? slot[1] : renderPanel(node.id);
 }
 function draw(): void {
   cancelDockDrag?.();
@@ -587,26 +1199,41 @@ function draw(): void {
     compactTree = compactLayout(workspace.active, workspace.compact);
   }
   const visible = compact && compactTree ? compactTree : workspace.active;
+  mountDockLayout(visible, compact);
+  for (const [id, card] of panelElements)
+    if (!canvas.contains(card)) panelElements.delete(id);
+}
+
+function mountDockLayout(
+  visible: Layout,
+  compact: boolean,
+  slot?: DockSlot,
+): void {
   const [width, height] = minimum(visible);
   canvas.style.minWidth = width + "px";
   canvas.style.minHeight = height + (compact ? 180 : 0) + "px";
   const focused = document.activeElement;
   // Reparent only the panel shells. Preserve transient DOM state across the
   // detach/attach step (WebKit may reset both focus and inner scroll offsets).
-  const scrollers = [
-    ...canvas.querySelectorAll<HTMLElement>(".table-scroll"),
-  ].map((el) => [el, el.scrollTop, el.scrollLeft] as const);
-  canvas.replaceChildren(render(visible));
-  for (const [id, card] of panelElements)
-    if (!canvas.contains(card)) panelElements.delete(id);
-  for (const [el, top, left] of scrollers)
-    if (el.isConnected) el.scrollTo(left, top);
+  const scrollers = snapshotDockScroll(canvas);
+  canvas.replaceChildren(render(visible, slot));
+  restoreDockScroll(scrollers);
   if (
     focused instanceof HTMLElement &&
     canvas.contains(focused) &&
     focused !== document.activeElement
   )
     focused.focus({ preventScroll: true });
+}
+
+function snapshotDockScroll(root: HTMLElement) {
+  return [...root.querySelectorAll<HTMLElement>(".table-scroll")].map(
+    (el) => [el, el.scrollTop, el.scrollLeft] as const,
+  );
+}
+function restoreDockScroll(scrollers: ReturnType<typeof snapshotDockScroll>) {
+  for (const [el, top, left] of scrollers)
+    if (el.isConnected) el.scrollTo(left, top);
 }
 
 function selectLayout(value: string): void {
@@ -634,15 +1261,18 @@ function selectLayout(value: string): void {
   }
 }
 picker.addEventListener("change", () => selectLayout(picker.value));
-adder.addEventListener("change", () => {
-  if (!isPanel(adder.value) || contains(workspace.active, adder.value)) return;
-  const next = panel(adder.value);
+function addPanel(id: Panel): void {
+  if (contains(workspace.active, id)) return;
+  const next = panel(id);
   delete workspace.compact;
   workspace.active = workspace.active
     ? split("column", 0.7, workspace.active, next)
     : next;
   draw();
   persist("Панель добавлена");
+}
+adder.addEventListener("change", () => {
+  if (isPanel(adder.value)) addPanel(adder.value);
 });
 
 const dialog = element<HTMLDialogElement>("save-dialog");
@@ -712,6 +1342,10 @@ element("export").addEventListener("click", () =>
 );
 const input = element<HTMLInputElement>("file");
 element("import").addEventListener("click", () => input.click());
+element("choose-import").addEventListener("click", () => {
+  element<HTMLDialogElement>("import-dialog").close();
+  input.click();
+});
 input.addEventListener("change", async () => {
   const entry = input.files?.[0];
   input.value = "";
@@ -727,15 +1361,16 @@ input.addEventListener("change", async () => {
       ))
     )
       return;
-    if (storageBlocked) {
-      replaceUnreadable(imported);
-      storageBlocked = false;
-      syncRecovery();
+    if (!workspacePersistence.save(imported, storageBlocked)) {
+      showStorageConflict();
+      return;
     }
+    storageBlocked = storageConflict = false;
+    syncRecovery();
     workspace = imported;
     restoreSelection();
     draw();
-    persist("Раскладки импортированы");
+    notice("Раскладки импортированы");
   } catch {
     notice("Не удалось прочитать файл раскладок.");
   }

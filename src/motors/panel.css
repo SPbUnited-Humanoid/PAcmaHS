@@ -14,43 +14,19 @@
 .mi * {
   box-sizing: border-box;
 }
-.mi-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px 8px;
-  gap: 8px;
-  background: #18202b;
-  border-bottom: 1px solid #303846;
-}
-.mi-head div {
-  display: grid;
-  gap: 1px;
-}
-.mi-head small,
-.mi-field,
-.mi-detail > small:first-child,
-.mi-caption {
+.mi-detail > small:first-child {
   color: #a4b5c4;
   font-size: 10px;
   letter-spacing: 0.09em;
   font-weight: 650;
 }
-.mi-head b {
-  font-size: 18px;
-  line-height: 1.2;
-  font-weight: 650;
-}
-.mi-source {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  color: #a9c5dc;
-  background: #263442;
-  padding: 3px 6px;
-  border: 1px solid #394857;
-  border-radius: 4px;
+.mi-temperature-note {
+  flex: none;
+  padding: 2px 8px;
+  border-bottom: 1px solid #2d3641;
+  background: #1b2530;
+  color: #bdc9d3;
+  font-size: 11px;
 }
 .mi-alarms {
   display: flex;
@@ -64,6 +40,9 @@
   border-bottom: 1px solid #2d3641;
   font-size: 11px;
   color: #a7b6c8;
+}
+.mi-alarms[hidden] {
+  display: none;
 }
 .mi-alarms b {
   font-size: 9px;
@@ -116,22 +95,15 @@
   max-height: none;
   overflow: hidden;
 }
-.mi-caption {
-  text-align: center;
-  margin: 3px 0 2px;
-  font-size: 9px;
-}
 .mi-rail {
   min-width: 0;
   padding: 10px;
   border-left: 1px solid #2c3641;
 }
-.mi-field,
 .mi-controls {
   display: grid;
   gap: 5px;
 }
-.mi select,
 .mi input[type="number"] {
   max-width: 100%;
   min-width: 0;
@@ -142,18 +114,20 @@
   border-radius: 4px;
   padding: 5px;
 }
-.mi-options,
-.mi-origin {
+.mi-options {
   border-top: 1px solid #303b47;
   padding: 7px 0;
   color: #bdc9d3;
 }
-.mi summary {
-  font-size: 12px;
-  cursor: pointer;
+.mi-options h3 {
+  margin: 0 0 5px;
   color: #dfe6ed;
+  font-size: 12px;
+  font-weight: 650;
   line-height: 1.35;
-  min-height: 22px;
+}
+.mi-limits [data-mi-note]:empty {
+  display: none;
 }
 .mi-options label {
   display: flex;
@@ -213,30 +187,10 @@
     monospace;
 }
 .mi-detail > small:last-child,
-.mi-limits small,
-.mi-origin {
+.mi-limits small {
   color: #9eafbe;
 }
-.mi-origin {
-  padding: 8px 12px;
-}
-.mi-origin pre {
-  white-space: pre-wrap;
-  font-size: 10px;
-}
-.mi-zones path {
-  fill: var(--alarm, #57a4c6);
-  fill-opacity: 0.38;
-  stroke: var(--alarm, #75bad8);
-  stroke-width: 1.3;
-  cursor: pointer;
-}
-.mi-zones path:hover,
-.mi-zones path[data-active="true"] {
-  fill-opacity: 0.84;
-  stroke: white;
-  stroke-width: 2;
-}
+
 .mi-wire {
   fill: none;
   stroke: #7f9cae;
@@ -297,11 +251,24 @@
     align-items: start;
     gap: 3px 8px;
   }
-  .mi-field {
-    grid-row: span 2;
-  }
   .mi-options {
     padding: 4px 0;
+  }
+  .mi-limits {
+    gap: 5px;
+  }
+  .mi-limits label {
+    grid-template-columns: minmax(0, 1fr) 48px;
+    align-items: center;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  .mi-limits input[type="number"] {
+    padding: 3px 4px;
+  }
+  .mi-limits button {
+    min-height: 24px;
+    padding: 2px 6px;
   }
   .mi-figure,
   .mi-detail {
@@ -331,19 +298,7 @@
   display: block;
   max-height: 560px;
 }
-.mi-mini-zones path {
-  fill: var(--alarm, #57a4c6);
-  fill-opacity: 0.44;
-  stroke: var(--alarm, #75bad8);
-  stroke-width: 1.5;
-  cursor: pointer;
-}
-.mi-mini-zones path[data-active="true"],
-.mi-mini-zones path:hover {
-  fill-opacity: 0.85;
-  stroke: white;
-  stroke-width: 2.5;
-}
+
 .mi-mini-frame {
   /* Keep the whole standing robot in view; the list below, not the feet,
      can overflow the panel. HTML labels keep their unscaled pixel size. */
@@ -509,9 +464,6 @@
   display: none;
 }
 @container mi-shell (max-width:400px) and (max-height:340px) {
-  .mi-head {
-    padding: 4px 8px;
-  }
   .mi-controls {
     padding: 3px 8px;
     gap: 1px 6px;
@@ -519,4 +471,57 @@
   .mi-options {
     padding: 1px 0;
   }
+}
+
+.mi-model-parts path {
+  fill: var(--alarm, #69b8d8);
+  fill-opacity: 0.21;
+  fill-rule: evenodd;
+  stroke: var(--alarm, #8ed3ec);
+  stroke-width: 1;
+  cursor: pointer;
+}
+.mi-model-parts path[data-model-part="under-shell"] {
+  stroke-dasharray: 3 2;
+  fill-opacity: 0.09;
+}
+.mi-model-parts path:is(:hover, [data-active="true"]) {
+  fill-opacity: 0.45;
+  stroke: white;
+}
+
+.mi-model-parts path[data-model-part="estimated"] {
+  stroke-dasharray: 1 1.8;
+  stroke-linecap: round;
+  fill-opacity: 0.13;
+}
+.mi-model-parts path:focus-visible {
+  outline: none;
+  stroke: white;
+  stroke-width: 2;
+}
+
+/* The orange cap already has a fill in the robot SVG. Use the same path
+   only as the hit area and as its single outline; leave its original color. */
+.mi-model-parts path[data-model-part="external"] {
+  fill-opacity: 0;
+  pointer-events: all;
+  stroke: var(--alarm, #1b2230);
+  stroke-linejoin: round;
+}
+.mi-model-parts
+  path[data-model-part="external"]:is(
+    :hover,
+    :focus-visible,
+    [data-active="true"]
+  ) {
+  stroke: var(--alarm, #fff);
+  stroke-width: 1.6;
+}
+.mi-model-parts
+  path[data-model-part="external"]:is(
+    [data-level="warning"],
+    [data-level="error"]
+  ) {
+  stroke-width: 2;
 }

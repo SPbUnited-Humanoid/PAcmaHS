@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import {
+  constants,
   copyFileSync,
   mkdirSync,
   readdirSync,
@@ -6,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repo = "SPbUnited-Humanoid/PAcmaHS";
 const releases = `https://github.com/${repo}/releases`;
@@ -34,6 +36,19 @@ export function updaterConfig(pubkey) {
   };
 }
 
+export function updatePolicy(mode, pubkey) {
+  mode = mode?.trim() || "manual";
+  if (mode !== "manual" && mode !== "signed")
+    throw new Error("PACMAHS_UPDATE_MODE must be manual or signed");
+  if (mode === "manual" && pubkey?.trim())
+    throw new Error(
+      "Set PACMAHS_UPDATE_MODE=signed when configuring an updater public key",
+    );
+  if (mode === "signed" && !pubkey?.trim())
+    throw new Error("Signed updates require PACMAHS_UPDATER_PUBLIC_KEY");
+  return { mode, config: updaterConfig(pubkey?.trim()) };
+}
+
 function candidate(dir, filter) {
   const names = readdirSync(dir).filter((file) => filter.test(file));
   if (names.length !== 1)
@@ -52,17 +67,67 @@ export function stage(platform, bundleRoot, output) {
     copyFileSync(file + suffix, join(target, basename(file) + suffix));
 }
 
-export function manifest(root, out, version, notes) {
+function verifySignatures(packages, version, pubkey) {
+  if (!pubkey?.trim()) throw new Error("Missing updater public key");
+  const verifier = fileURLToPath(
+    new URL("./verify-updater/Cargo.toml", import.meta.url),
+  );
+  const result = spawnSync(
+    "cargo",
+    [
+      "run",
+      "--quiet",
+      "--locked",
+      "--release",
+      "--manifest-path",
+      verifier,
+      "--",
+      version,
+      ...packages.flatMap(({ file, signature }) => [file, signature]),
+    ],
+    {
+      env: { ...process.env, PACMAHS_UPDATER_PUBLIC_KEY: pubkey.trim() },
+      encoding: "utf8",
+    },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0)
+    throw new Error("Updater verification failed: " + result.stderr.trim());
+}
+
+export function manifest(
+  root,
+  out,
+  version,
+  notes,
+  pubkey,
+  verifyOnly = false,
+) {
   if (!/^\d+\.\d+\.\d+$/.test(version))
     throw new Error("Invalid release version");
-  const platforms = Object.fromEntries(
-    Object.entries(inputs).map(([platform, [, filter]]) => {
+  const packages = Object.entries(inputs).map(
+    ([platform, [folder, filter]]) => {
       const file = candidate(join(root, `Updater-${platform}`), filter);
       const signature = readFileSync(file + ".sig", "utf8").trim();
-      if (!/^[\w+/]+={0,2}$/.test(signature))
-        throw new Error(`Invalid or missing updater signature for ${platform}`);
       const name = basename(file);
-      copyFileSync(file, join(out, name));
+      if (folder !== "macos") {
+        // The update and installer share one release asset. Never replace a smoke-tested file.
+        const installer = candidate(out, filter);
+        if (
+          basename(installer) !== name ||
+          !readFileSync(installer).equals(readFileSync(file))
+        )
+          throw new Error(`${name} differs from the verified installer`);
+      }
+      return { platform, file, name, signature, folder };
+    },
+  );
+  verifySignatures(packages, version, pubkey);
+  if (verifyOnly) return;
+  const platforms = Object.fromEntries(
+    packages.map(({ platform, file, name, signature, folder }) => {
+      if (folder === "macos")
+        copyFileSync(file, join(out, name), constants.COPYFILE_EXCL);
       return [
         platform,
         {
@@ -83,14 +148,20 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   const [, , action, a, b, c, d] = process.argv;
-  if (action === "configure")
-    writeFileSync(
+  if (action === "mode" || action === "configure") {
+    const key = process.env.PACMAHS_UPDATER_PUBLIC_KEY?.trim();
+    const { mode, config } = updatePolicy(process.env.PACMAHS_UPDATE_MODE, key);
+    if (action === "mode") console.log(mode);
+    else writeFileSync(a, JSON.stringify(config));
+  } else if (action === "stage") stage(a, b, c);
+  else if (action === "manifest")
+    manifest(
       a,
-      JSON.stringify(
-        updaterConfig(process.env.PACMAHS_UPDATER_PUBLIC_KEY?.trim()),
-      ),
+      b,
+      c,
+      readFileSync(d, "utf8"),
+      process.env.PACMAHS_UPDATER_PUBLIC_KEY,
+      process.env.PRERELEASE === "true",
     );
-  else if (action === "stage") stage(a, b, c);
-  else if (action === "manifest") manifest(a, b, c, readFileSync(d, "utf8"));
   else throw new Error("Unknown updater packaging action");
 }

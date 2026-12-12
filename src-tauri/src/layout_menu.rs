@@ -1,13 +1,18 @@
 use serde::Deserialize;
 use tauri::{
     App, AppHandle, Emitter, Manager, State, Wry,
-    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
+    menu::{AboutMetadata, CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
 };
 
 const PREFIX: &str = "workspace-layout:";
 const EVENT: &str = "workspace-layout-action";
 
-pub struct LayoutMenu(Submenu<Wry>);
+pub struct LayoutMenu {
+    layouts: Submenu<Wry>,
+    demo: CheckMenuItem<Wry>,
+}
+const DOCS: &str = "https://github.com/SPbUnited-Humanoid/PAcmaHS/tree/main/docs";
+const ISSUES: &str = "https://github.com/SPbUnited-Humanoid/PAcmaHS/issues";
 
 #[derive(Deserialize)]
 pub struct Entry {
@@ -16,8 +21,43 @@ pub struct Entry {
     selected: bool,
 }
 
+#[derive(Deserialize)]
+pub struct PanelEntry {
+    id: String,
+    label: String,
+    opened: bool,
+}
+
 pub fn install(app: &mut App) -> tauri::Result<()> {
-    let menu = Menu::default(app.handle())?;
+    let about = PredefinedMenuItem::about(
+        app,
+        Some("О PAcmaHS"),
+        Some(AboutMetadata {
+            name: Some("PAcmaHS".into()),
+            version: Some(app.package_info().version.to_string()),
+            ..Default::default()
+        }),
+    )?;
+    let update = MenuItem::with_id(
+        app,
+        crate::app_update::CHECK_MENU,
+        "Проверить обновления…",
+        true,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(app, "app-quit", "Выход", true, Some("CmdOrCtrl+Q"))?;
+    let product = Submenu::with_items(app, "PAcmaHS", true, &[&about, &update, &quit])?;
+    let robot = Submenu::new(app, "Робот", true)?;
+    robot.append(&action(app.handle(), "connection", "Подключение…", true)?)?;
+    let demo = CheckMenuItem::with_id(
+        app,
+        format!("{PREFIX}demo"),
+        "Демо-режим",
+        true,
+        false,
+        None::<&str>,
+    )?;
+    robot.append(&demo)?;
     let layouts = Submenu::with_id(app, "workspace-layouts", "Раскладки", true)?;
     layouts.append(&MenuItem::new(
         app,
@@ -25,16 +65,41 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
         false,
         None::<&str>,
     )?)?;
-    menu.insert(&layouts, usize::from(cfg!(target_os = "macos")))?;
-    app.set_menu(menu)?;
-    app.manage(LayoutMenu(layouts));
+    let docs = MenuItem::with_id(app, "help-docs", "Документация", true, None::<&str>)?;
+    let issues = MenuItem::with_id(
+        app,
+        "help-issues",
+        "Сообщить о проблеме",
+        true,
+        None::<&str>,
+    )?;
+    let help = Submenu::with_items(app, "Справка", true, &[&docs, &issues])?;
+    app.set_menu(Menu::with_items(app, &[&product, &robot, &layouts, &help])?)?;
+    app.manage(LayoutMenu { layouts, demo });
     Ok(())
 }
 
 pub fn dispatch(app: &AppHandle, id: &str) {
     if let Some(action) = id.strip_prefix(PREFIX) {
         let _ = app.emit_to("main", EVENT, action);
+        return;
     }
+    let url = match id {
+        "app-quit" => {
+            app.exit(0);
+            return;
+        }
+        "help-docs" => DOCS,
+        "help-issues" => ISSUES,
+        _ => return,
+    };
+    if tauri_plugin_opener::open_url(url, None::<&str>).is_err() {
+        let _ = app.emit_to("main", EVENT, "link-error");
+    }
+}
+
+fn action(app: &AppHandle, id: &str, title: &str, enabled: bool) -> tauri::Result<MenuItem<Wry>> {
+    MenuItem::with_id(app, format!("{PREFIX}{id}"), title, enabled, None::<&str>)
 }
 
 fn display_label(label: &str) -> String {
@@ -55,66 +120,91 @@ pub fn sync_layout_menu(
     menu: State<'_, LayoutMenu>,
     entries: Vec<Entry>,
     has_saved_selection: bool,
+    panels: Vec<PanelEntry>,
+    demo: bool,
 ) -> Result<(), String> {
     if entries.len() > 80
+        || panels.len() > 8
         || entries.iter().any(|e| {
-            e.label.len() > 360 || e.choice.len() > 380 || !e.choice.starts_with("select:")
+            e.label.len() > 360
+                || e.choice.len() > 380
+                || !(e.choice == "select:current"
+                    || e.choice.starts_with("select:p:")
+                    || e.choice.starts_with("select:s:"))
+        })
+        || panels.iter().any(|p| {
+            p.label.len() > 120
+                || !matches!(
+                    p.id.as_str(),
+                    "motors"
+                        | "joints"
+                        | "camera"
+                        | "motion"
+                        | "head"
+                        | "battery"
+                        | "temperatures"
+                        | "behavior"
+                )
         })
     {
         return Err("Invalid workspace layout menu model".to_owned());
     }
-    let menu = &menu.0;
     let build = || -> tauri::Result<()> {
-        // Prepare new items before touching the visible menu.
-        let items: Vec<_> = entries
-            .iter()
-            .map(|entry| {
-                let label = format!(
-                    "{}{}",
-                    if entry.selected { "✓ " } else { "" },
-                    display_label(&entry.label),
-                );
-                MenuItem::with_id(
-                    &app,
-                    format!("{PREFIX}{}", entry.choice),
-                    label,
-                    true,
-                    None::<&str>,
-                )
-            })
-            .collect::<tauri::Result<_>>()?;
-        let separator = PredefinedMenuItem::separator(&app)?;
-        let save = MenuItem::with_id(
+        let ready = Submenu::new(&app, "Готовые", true)?;
+        let saved = Submenu::new(
             &app,
-            format!("{PREFIX}save"),
-            "Сохранить как…",
-            true,
-            None::<&str>,
+            "Мои",
+            entries.iter().any(|e| e.choice.starts_with("select:s:")),
         )?;
-        let update = MenuItem::with_id(
-            &app,
-            format!("{PREFIX}update"),
-            "Обновить раскладку",
-            has_saved_selection,
-            None::<&str>,
-        )?;
-        let delete = MenuItem::with_id(
-            &app,
-            format!("{PREFIX}delete"),
-            "Удалить раскладку…",
-            has_saved_selection,
-            None::<&str>,
-        )?;
-
-        for old in menu.items()? {
-            menu.remove(&old)?;
+        let add = Submenu::new(&app, "Добавить панель", !panels.is_empty())?;
+        let backup = Submenu::new(&app, "Импорт и экспорт", true)?;
+        let mut current = None;
+        for entry in &entries {
+            let item = CheckMenuItem::with_id(
+                &app,
+                format!("{PREFIX}{}", entry.choice),
+                display_label(&entry.label),
+                true,
+                entry.selected,
+                None::<&str>,
+            )?;
+            if entry.choice == "select:current" {
+                current = Some(item);
+            } else if entry.choice.starts_with("select:p:") {
+                ready.append(&item)?;
+            } else {
+                saved.append(&item)?;
+            }
         }
-        let choices: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = items
-            .iter()
-            .map(|item| item as &dyn tauri::menu::IsMenuItem<Wry>)
-            .collect();
-        menu.append_items(&choices)?;
-        menu.append_items(&[&separator, &save, &update, &delete])?;
+        for panel in &panels {
+            add.append(&CheckMenuItem::with_id(
+                &app,
+                format!("{PREFIX}add:{}", panel.id),
+                display_label(&panel.label),
+                !panel.opened,
+                panel.opened,
+                None::<&str>,
+            )?)?;
+        }
+        backup.append_items(&[
+            &action(&app, "import", "Импортировать JSON…", true)?,
+            &action(&app, "export", "Экспортировать JSON…", true)?,
+        ])?;
+        let separator = PredefinedMenuItem::separator(&app)?;
+        let save = action(&app, "save", "Сохранить как…", true)?;
+        let update = action(&app, "update", "Обновить текущую", has_saved_selection)?;
+        let delete = action(&app, "delete", "Удалить сохранённую…", has_saved_selection)?;
+        let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![
+            &ready, &saved, &add, &separator, &save, &update, &delete, &backup,
+        ];
+        if let Some(current) = current.as_ref() {
+            items.insert(0, current);
+        }
+        for old in menu.layouts.items()? {
+            menu.layouts.remove(&old)?;
+        }
+        menu.layouts.append_items(&items)?;
+        menu.demo.set_checked(demo)?;
         Ok(())
     };
     build().map_err(|e| e.to_string())

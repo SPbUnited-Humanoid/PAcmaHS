@@ -16,16 +16,14 @@ export type Metric = keyof typeof metrics;
 export type Severity = "normal" | "unknown" | "warning" | "error";
 export type Values = Partial<Record<Metric, number>>;
 export type Settings = {
-  version: 1;
-  mode: Metric;
+  version: 2;
   pins: Metric[];
   warning: number;
   error: number;
 };
 export const defaults: Settings = {
-  version: 1,
-  mode: "temperature",
-  pins: [],
+  version: 2,
+  pins: ["temperature"],
   warning: 65,
   error: 80,
 };
@@ -39,42 +37,46 @@ export function validLimits(w: number, e: number): boolean {
 }
 export function decodeSettings(raw: unknown): Settings {
   if (raw && typeof raw === "object") {
-    const s = raw as Partial<Settings>;
+    const s = raw as Partial<Omit<Settings, "version">> & {
+      version?: unknown;
+      mode?: unknown;
+    };
     if (
-      s.version === 1 &&
+      (s.version === 1 || s.version === 2) &&
       Array.isArray(s.pins) &&
       typeof s.warning === "number" &&
       typeof s.error === "number" &&
       validLimits(s.warning, s.error)
     )
       return {
-        version: 1,
-        mode: isMetric(s.mode) ? s.mode : defaults.mode,
-        pins: [...new Set(s.pins.filter(isMetric))],
+        version: 2,
+        pins: [
+          ...new Set([
+            ...(s.version === 1
+              ? [isMetric(s.mode) ? s.mode : ("temperature" as const)]
+              : []),
+            ...s.pins.filter(isMetric),
+          ]),
+        ],
         warning: s.warning,
         error: s.error,
       };
   }
-  return { ...defaults, pins: [] };
+  return { ...defaults, pins: [...defaults.pins] };
 }
 export function severity(t: number | undefined, s: Settings): Severity {
   if (typeof t !== "number" || !Number.isFinite(t)) return "unknown";
   return t >= s.error ? "error" : t >= s.warning ? "warning" : "normal";
 }
-export function metricsFor(
-  mode: Metric,
-  pins: Metric[],
-  s: Severity,
-): Metric[] {
+export function metricsFor(pins: Metric[], s: Severity): Metric[] {
   return [
     ...new Set<Metric>([
-      mode,
       ...pins,
       ...(s === "warning" || s === "error" ? ["temperature" as const] : []),
     ]),
   ];
 }
-/** Filter after selecting mode and pins; numeric zero is a real reading. */
+/** Filter after selecting parameters; numeric zero is a real reading. */
 export function measured(keys: readonly Metric[], values: Values): Metric[] {
   return keys.filter((k) => Number.isFinite(values[k]));
 }

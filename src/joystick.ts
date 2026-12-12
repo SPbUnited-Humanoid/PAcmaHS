@@ -20,6 +20,13 @@ onDualSenseInput(() => {
     .forEach((root) => repaint.get(root)?.());
 });
 
+export function formatHeadFeedback(feedback: {
+  pitchRad: number;
+  yawRad: number;
+}): string {
+  return `Факт: PITCH ${feedback.pitchRad.toFixed(2)} · YAW ${feedback.yawRad.toFixed(2)} rad`;
+}
+
 export function joystickMarkup(
   kind: Controller,
   feedback?: { pitchRad: number; yawRad: number },
@@ -46,7 +53,7 @@ export function joystickMarkup(
       )
       .join("")}</dl>
     <div class="joystick-note">Ввод −1…1 · команды отключены
-      ${kind === "head" && feedback ? `<br>Факт: PITCH ${feedback.pitchRad.toFixed(2)} · YAW ${feedback.yawRad.toFixed(2)} rad` : ""}
+      ${kind === "head" ? `<div data-head-feedback${feedback ? "" : " hidden"}>${feedback ? formatHeadFeedback(feedback) : ""}</div>` : ""}
     </div>
   </div>`;
 }

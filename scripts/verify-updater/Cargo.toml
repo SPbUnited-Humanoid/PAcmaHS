@@ -1,0 +1,10 @@
+[package]
+name = "verify-updater"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Match the verifier in the locked tauri-plugin-updater, without building a GUI.
+[dependencies]
+base64 = "=0.23.1"
+minisign-verify = "=0.3.2"

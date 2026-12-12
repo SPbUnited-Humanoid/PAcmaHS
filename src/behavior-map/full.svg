@@ -1,0 +1,1263 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1830" height="4015" viewBox="0 0 1830 4015">
+<rect x="0" y="0" width="1830" height="4015" rx="6" fill="#181818" stroke="#181818"/>
+<text x="22" y="29" fill="#c6baff" font-size="12" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">BOOSTER / BRAIN / DEVELOPMENT</text>
+<text x="22" y="60" fill="#eeedf1" font-size="28" font-weight="700" font-family="system-ui,sans-serif">Карта игровых состояний</text>
+<text x="22" y="85" fill="#b4b1bf" font-size="13" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">9 деревьев · 164 узлов в XML · слева направо, сверху вниз · без телеметрии</text>
+<text x="22" y="2005" fill="#b4b1bf" font-size="17" font-weight="700" font-family="system-ui,sans-serif">Поддеревья · названия совпадают с карточками вызова</text>
+<g data-tree="MainTree">
+<metadata>
+<node data-node="Sequence">name=&quot;root&quot;</node>
+<node data-node="RunOnce"></node>
+<node data-node="Script">code=&quot;control_state=3&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;control_state==1 || assist_kick || go_manual || assist_chase&quot;</node>
+<node data-node="SimpleChase">_while=&quot;assist_chase&quot; vx_limit=&quot;1.5&quot; vy_limit=&quot;0.1&quot; stop_dist=&quot;0.0&quot; stop_angle=&quot;0.3&quot;</node>
+<node data-node="Sequence">_while=&quot;assist_kick&quot;</node>
+<node data-node="Kick">speed_limit=&quot;0.9&quot; min_msec_kick=&quot;1000&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;control_state==2&quot; name=&quot;if you need to pickup, go to the field entrance position, then press LT + A, recalibrate and locate, wait for a few seconds, then press LT + B to continue&quot;</node>
+<node data-node="RunOnce"></node>
+<node data-node="RobocupWalk"></node>
+<node data-node="CamScanField">_while=&quot;!odom_calibrated&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot; _while=&quot;odom_calibrated&quot;</node>
+<node data-node="SelfLocateEnterField"></node>
+<node data-node="ReactiveSequence">_while=&quot;control_state==3 &amp;&amp; (!go_manual)&quot; name=&quot;wrap a layer for control strategy switch, 3 is the state of LT+B on the controller, 2 is LT+A, 1 is LT+X&quot;</node>
+<node data-node="SubTree">ID=&quot;AutoGetUpAndLocate&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;gc_is_under_penalty&quot; name=&quot;currently under penalty or substitute state&quot;</node>
+<node data-node="SetVelocity"></node>
+<node data-node="CamScanField">_while=&quot;!odom_calibrated&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot; _while=&quot;odom_calibrated&quot;</node>
+<node data-node="SelfLocateEnterField"></node>
+<node data-node="ReactiveSequence">_while=&quot;!gc_is_under_penalty&quot; name=&quot;no penalty, normal play&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;gc_game_sub_state_type==&#x27;TIMEOUT&#x27;&quot; name=&quot;game paused. during pause, game state must be INITIAL&quot;</node>
+<node data-node="SetVelocity"></node>
+<node data-node="CamScanField">_while=&quot;!odom_calibrated&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot; _while=&quot;odom_calibrated&quot;</node>
+<node data-node="SelfLocateEnterField"></node>
+<node data-node="ReactiveSequence">_while=&quot;gc_game_state==&#x27;PLAY&#x27; &amp;&amp; (gc_game_sub_state_type==&#x27;NONE&#x27; || (gc_game_sub_state_type==&#x27;FREE_KICK&#x27; &amp;&amp; local_freekick_use_custom &amp;&amp; gc_is_sub_state_kickoff_side &amp;&amp; local_freekick_phase==&#x27;EXECUTE&#x27;))&quot; name=&quot;PlayUnified&quot;</node>
+<node data-node="SubTree">ID=&quot;StrikerPlay&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;striker&#x27;&quot;</node>
+<node data-node="SubTree">ID=&quot;GoalKeeperPlay&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;goal_keeper&#x27;&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;gc_game_sub_state_type==&#x27;NONE&#x27; &amp;&amp; gc_game_state!=&#x27;PLAY&#x27;&quot; name=&quot;normal play&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;gc_game_state==&#x27;INITIAL&#x27;&quot; name=&quot;stand at the field entrance position&quot;</node>
+<node data-node="CamScanField">_while=&quot;!odom_calibrated&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot; _while=&quot;odom_calibrated&quot;</node>
+<node data-node="SelfLocateEnterField"></node>
+<node data-node="ReactiveSequence">_while=&quot;gc_game_state==&#x27;READY&#x27;&quot; name=&quot;move to own starting position inside the field&quot;</node>
+<node data-node="MoveHead">pitch=&quot;0.35&quot; yaw=&quot;0.0&quot;</node>
+<node data-node="GoToReadyPosition">vx_limit=&quot;0.7&quot;</node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;gc_game_state==&#x27;SET&#x27;&quot; name=&quot;stand ready and wait for the game to start&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="SetVelocity"></node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;gc_game_state==&#x27;END&#x27;&quot; name=&quot;game end&quot;</node>
+<node data-node="SetVelocity"></node>
+<node data-node="ReactiveSequence">_while=&quot;gc_game_sub_state_type==&#x27;FREE_KICK&#x27; &amp;&amp; gc_game_state==&#x27;PLAY&#x27;&quot; name=&quot;free kick&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;local_freekick_use_custom &amp;&amp; local_freekick_phase!=&#x27;EXECUTE&#x27;&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;local_freekick_phase==&#x27;WAIT_RESUME&#x27;&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</node>
+<node data-node="SetVelocity"></node>
+<node data-node="ReactiveSequence">_while=&quot;local_freekick_phase==&#x27;PLACEMENT&#x27;&quot;</node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</node>
+<node data-node="SubTree">ID=&quot;StrikerFreekick&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;striker&#x27;&quot;</node>
+<node data-node="SubTree">ID=&quot;GoalKeeperFreekick&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;goal_keeper&#x27;&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;local_freekick_phase==&#x27;UNPLACEMENT&#x27;&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</node>
+<node data-node="SetVelocity"></node>
+<node data-node="ReactiveSequence">_while=&quot;!local_freekick_use_custom&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;gc_game_sub_state==&#x27;STOP&#x27;&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</node>
+<node data-node="SetVelocity"></node>
+<node data-node="ReactiveSequence">_while=&quot;gc_game_sub_state==&#x27;GET_READY&#x27;&quot;</node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</node>
+<node data-node="SubTree">ID=&quot;StrikerFreekick&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;striker&#x27;&quot;</node>
+<node data-node="SubTree">ID=&quot;GoalKeeperFreekick&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;goal_keeper&#x27;&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;gc_game_sub_state==&#x27;SET&#x27;&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</node>
+<node data-node="SetVelocity"></node>
+</metadata>
+<g class="scope">
+<rect x="22" y="108" width="1786" height="1870" rx="6" fill="#222222" stroke="#4c435b"/>
+<text x="34" y="140" fill="#eeedf1" font-size="20" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">MainTree</text>
+<g class="scope">
+<title>RunOnce</title>
+<rect x="34" y="156" width="435" height="114" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="46" y="185" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">RunOnce</text>
+<g class="action">
+<title>Script code=&quot;control_state=3&quot;</title>
+<rect x="46" y="201" width="411" height="57" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="58" y="227" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Script</text>
+<text x="58" y="242" fill="#b4b1bf" font-size="11" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">code=control_state=3</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;control_state==1 || assist_kick || go_manual || assist_chase&quot;</title>
+<rect x="480" y="156" width="435" height="285" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="492" y="185" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Ручное управление / помощь</text>
+<text x="492" y="199" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="492" y="215" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">control_state == 1 || assist_kick || go_manual ||</text>
+<text x="492" y="231" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">assist_chase</text>
+<g class="action">
+<title>SimpleChase _while=&quot;assist_chase&quot; vx_limit=&quot;1.5&quot; vy_limit=&quot;0.1&quot; stop_dist=&quot;0.0&quot; stop_angle=&quot;0.3&quot;</title>
+<rect x="492" y="247" width="411" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="504" y="273" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SimpleChase</text>
+<text x="504" y="289" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">assist_chase</text>
+</g>
+<g class="scope">
+<title>Sequence _while=&quot;assist_kick&quot;</title>
+<rect x="492" y="316" width="411" height="113" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="504" y="345" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">assist_kick</text>
+<text x="504" y="359" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Sequence</text>
+<g class="action">
+<title>Kick speed_limit=&quot;0.9&quot; min_msec_kick=&quot;1000&quot;</title>
+<rect x="504" y="375" width="387" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="516" y="401" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Kick</text>
+</g>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;control_state==2&quot; name=&quot;if you need to pickup, go to the field entrance position, then press LT + A, recalibrate and locate, wait for a few seconds, then press LT + B to continue&quot;</title>
+<rect x="926" y="156" width="870" height="239" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="938" y="185" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Выход на поле</text>
+<text x="938" y="199" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="938" y="215" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">control_state == 2</text>
+<g class="scope">
+<title>RunOnce</title>
+<rect x="938" y="231" width="274" height="99" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="950" y="260" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">RunOnce</text>
+<g class="action">
+<title>RobocupWalk</title>
+<rect x="950" y="276" width="250" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="962" y="302" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">RobocupWalk</text>
+</g>
+</g>
+<g class="action">
+<title>CamScanField _while=&quot;!odom_calibrated&quot;</title>
+<rect x="1223" y="231" width="274" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1235" y="257" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamScanField</text>
+<text x="1235" y="273" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!odom_calibrated</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot; _while=&quot;odom_calibrated&quot;</title>
+<rect x="1508" y="231" width="276" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1520" y="257" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="1520" y="271" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="1520" y="287" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">odom_calibrated</text>
+</g>
+<g class="action">
+<title>SelfLocateEnterField</title>
+<rect x="938" y="341" width="846" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="950" y="367" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocateEnterField</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;control_state==3 &amp;&amp; (!go_manual)&quot; name=&quot;wrap a layer for control strategy switch, 3 is the state of LT+B on the controller, 2 is LT+A, 1 is LT+X&quot;</title>
+<rect x="34" y="452" width="1762" height="1514" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="46" y="481" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Автономный матч</text>
+<text x="46" y="495" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="46" y="511" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">control_state == 3 &amp;&amp; (!go_manual)</text>
+<g class="action">
+<title>SubTree ID=&quot;AutoGetUpAndLocate&quot; _autoremap=&quot;true&quot;</title>
+<rect x="46" y="527" width="863" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="58" y="553" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">AutoGetUpAndLocate</text>
+<text x="58" y="567" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_is_under_penalty&quot; name=&quot;currently under penalty or substitute state&quot;</title>
+<rect x="920" y="527" width="864" height="212" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="932" y="556" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Штраф / замена</text>
+<text x="932" y="570" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="932" y="586" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_is_under_penalty</text>
+<g class="action">
+<title>SetVelocity</title>
+<rect x="932" y="602" width="272" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="944" y="628" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SetVelocity</text>
+</g>
+<g class="action">
+<title>CamScanField _while=&quot;!odom_calibrated&quot;</title>
+<rect x="1215" y="602" width="272" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1227" y="628" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamScanField</text>
+<text x="1227" y="644" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!odom_calibrated</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot; _while=&quot;odom_calibrated&quot;</title>
+<rect x="1498" y="602" width="274" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1510" y="628" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="1510" y="642" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="1510" y="658" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">odom_calibrated</text>
+</g>
+<g class="action">
+<title>SelfLocateEnterField</title>
+<rect x="932" y="685" width="840" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="944" y="711" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocateEnterField</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;!gc_is_under_penalty&quot; name=&quot;no penalty, normal play&quot;</title>
+<rect x="46" y="750" width="1738" height="1204" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="58" y="779" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Матч без штрафа</text>
+<text x="58" y="793" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="58" y="809" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!gc_is_under_penalty</text>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_game_sub_state_type==&#x27;TIMEOUT&#x27;&quot; name=&quot;game paused. during pause, game state must be INITIAL&quot;</title>
+<rect x="58" y="825" width="851" height="212" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="70" y="854" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">TIMEOUT</text>
+<text x="70" y="868" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="70" y="884" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_game_sub_state_type == &#x27;TIMEOUT&#x27;</text>
+<g class="action">
+<title>SetVelocity</title>
+<rect x="70" y="900" width="268" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="82" y="926" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SetVelocity</text>
+</g>
+<g class="action">
+<title>CamScanField _while=&quot;!odom_calibrated&quot;</title>
+<rect x="349" y="900" width="268" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="361" y="926" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamScanField</text>
+<text x="361" y="942" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!odom_calibrated</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot; _while=&quot;odom_calibrated&quot;</title>
+<rect x="628" y="900" width="269" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="640" y="926" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="640" y="940" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="640" y="956" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">odom_calibrated</text>
+</g>
+<g class="action">
+<title>SelfLocateEnterField</title>
+<rect x="70" y="983" width="827" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="82" y="1009" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocateEnterField</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_game_state==&#x27;PLAY&#x27; &amp;&amp; (gc_game_sub_state_type==&#x27;NONE&#x27; || (gc_game_sub_state_type==&#x27;FREE_KICK&#x27; &amp;&amp; local_freekick_use_custom &amp;&amp; gc_is_sub_state_kickoff_side &amp;&amp; local_freekick_phase==&#x27;EXECUTE&#x27;))&quot; name=&quot;PlayUnified&quot;</title>
+<rect x="920" y="825" width="852" height="175" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="932" y="854" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">PLAY · PlayUnified</text>
+<text x="932" y="868" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="932" y="884" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_game_state == &#x27;PLAY&#x27; &amp;&amp; (gc_game_sub_state_type == &#x27;NONE&#x27; || (gc_game_sub_state_type == &#x27;FREE_KICK&#x27; &amp;&amp;</text>
+<text x="932" y="900" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">local_freekick_use_custom &amp;&amp; gc_is_sub_state_kickoff_side &amp;&amp; local_freekick_phase == &#x27;EXECUTE&#x27;))</text>
+<g class="action">
+<title>SubTree ID=&quot;StrikerPlay&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;striker&#x27;&quot;</title>
+<rect x="932" y="916" width="408" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="944" y="942" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">StrikerPlay</text>
+<text x="944" y="956" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="944" y="972" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">player_role == &#x27;striker&#x27;</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;GoalKeeperPlay&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;goal_keeper&#x27;&quot;</title>
+<rect x="1351" y="916" width="409" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1363" y="942" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoalKeeperPlay</text>
+<text x="1363" y="956" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="1363" y="972" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">player_role == &#x27;goal_keeper&#x27;</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_game_sub_state_type==&#x27;NONE&#x27; &amp;&amp; gc_game_state!=&#x27;PLAY&#x27;&quot; name=&quot;normal play&quot;</title>
+<rect x="58" y="1048" width="1714" height="368" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="70" y="1077" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Остальные фазы матча</text>
+<text x="70" y="1091" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="70" y="1107" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_game_sub_state_type == &#x27;NONE&#x27; &amp;&amp; gc_game_state != &#x27;PLAY&#x27;</text>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_game_state==&#x27;INITIAL&#x27;&quot; name=&quot;stand at the field entrance position&quot;</title>
+<rect x="70" y="1123" width="414" height="281" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="82" y="1152" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">INITIAL</text>
+<text x="82" y="1166" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="82" y="1182" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_game_state == &#x27;INITIAL&#x27;</text>
+<g class="action">
+<title>CamScanField _while=&quot;!odom_calibrated&quot;</title>
+<rect x="82" y="1198" width="390" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="94" y="1224" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamScanField</text>
+<text x="94" y="1240" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!odom_calibrated</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot; _while=&quot;odom_calibrated&quot;</title>
+<rect x="82" y="1267" width="390" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="94" y="1293" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="94" y="1307" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="94" y="1323" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">odom_calibrated</text>
+</g>
+<g class="action">
+<title>SelfLocateEnterField</title>
+<rect x="82" y="1350" width="390" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="94" y="1376" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocateEnterField</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_game_state==&#x27;READY&#x27;&quot; name=&quot;move to own starting position inside the field&quot;</title>
+<rect x="495" y="1123" width="414" height="249" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="507" y="1152" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">READY</text>
+<text x="507" y="1166" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="507" y="1182" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_game_state == &#x27;READY&#x27;</text>
+<g class="action">
+<title>MoveHead pitch=&quot;0.35&quot; yaw=&quot;0.0&quot;</title>
+<rect x="507" y="1198" width="390" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="519" y="1224" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">MoveHead</text>
+</g>
+<g class="action">
+<title>GoToReadyPosition vx_limit=&quot;0.7&quot;</title>
+<rect x="507" y="1251" width="390" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="519" y="1277" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoToReadyPosition</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot;</title>
+<rect x="507" y="1304" width="390" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="519" y="1330" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="519" y="1344" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_game_state==&#x27;SET&#x27;&quot; name=&quot;stand ready and wait for the game to start&quot;</title>
+<rect x="920" y="1123" width="414" height="263" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="932" y="1152" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SET</text>
+<text x="932" y="1166" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="932" y="1182" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_game_state == &#x27;SET&#x27;</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="932" y="1198" width="390" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="944" y="1224" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="944" y="1238" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>SetVelocity</title>
+<rect x="932" y="1265" width="390" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="944" y="1291" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SetVelocity</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot;</title>
+<rect x="932" y="1318" width="390" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="944" y="1344" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="944" y="1358" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_game_state==&#x27;END&#x27;&quot; name=&quot;game end&quot;</title>
+<rect x="1345" y="1123" width="415" height="129" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="1357" y="1152" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">END</text>
+<text x="1357" y="1166" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="1357" y="1182" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_game_state == &#x27;END&#x27;</text>
+<g class="action">
+<title>SetVelocity</title>
+<rect x="1357" y="1198" width="391" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1369" y="1224" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SetVelocity</text>
+</g>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_game_sub_state_type==&#x27;FREE_KICK&#x27; &amp;&amp; gc_game_state==&#x27;PLAY&#x27;&quot; name=&quot;free kick&quot;</title>
+<rect x="58" y="1427" width="1714" height="515" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="70" y="1456" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">FREE_KICK</text>
+<text x="70" y="1470" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="70" y="1486" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_game_sub_state_type == &#x27;FREE_KICK&#x27; &amp;&amp; gc_game_state == &#x27;PLAY&#x27;</text>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;local_freekick_use_custom &amp;&amp; local_freekick_phase!=&#x27;EXECUTE&#x27;&quot;</title>
+<rect x="70" y="1502" width="839" height="428" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="82" y="1531" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Локальные фазы стандарта</text>
+<text x="82" y="1545" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="82" y="1561" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">local_freekick_use_custom &amp;&amp; local_freekick_phase != &#x27;EXECUTE&#x27;</text>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;local_freekick_phase==&#x27;WAIT_RESUME&#x27;&quot;</title>
+<rect x="82" y="1577" width="264" height="295" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="94" y="1606" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">WAIT_RESUME</text>
+<text x="94" y="1620" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="94" y="1636" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">local_freekick_phase ==</text>
+<text x="94" y="1652" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">&#x27;WAIT_RESUME&#x27;</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="94" y="1668" width="240" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="106" y="1694" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="106" y="1708" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</title>
+<rect x="94" y="1735" width="240" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="106" y="1761" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="106" y="1775" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="106" y="1791" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_location_known</text>
+</g>
+<g class="action">
+<title>SetVelocity</title>
+<rect x="94" y="1818" width="240" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="106" y="1844" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SetVelocity</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;local_freekick_phase==&#x27;PLACEMENT&#x27;&quot;</title>
+<rect x="357" y="1577" width="264" height="341" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="369" y="1606" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">PLACEMENT</text>
+<text x="369" y="1620" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="369" y="1636" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">local_freekick_phase ==</text>
+<text x="369" y="1652" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">&#x27;PLACEMENT&#x27;</text>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</title>
+<rect x="369" y="1668" width="240" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="381" y="1694" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="381" y="1708" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="381" y="1724" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_location_known</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;StrikerFreekick&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;striker&#x27;&quot;</title>
+<rect x="369" y="1751" width="240" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="381" y="1777" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">StrikerFreekick</text>
+<text x="381" y="1791" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="381" y="1807" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">player_role == &#x27;striker&#x27;</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;GoalKeeperFreekick&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;goal_keeper&#x27;&quot;</title>
+<rect x="369" y="1834" width="240" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="381" y="1860" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoalKeeperFreekick</text>
+<text x="381" y="1874" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="381" y="1890" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">player_role == &#x27;goal_keeper&#x27;</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;local_freekick_phase==&#x27;UNPLACEMENT&#x27;&quot;</title>
+<rect x="632" y="1577" width="265" height="295" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="644" y="1606" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">UNPLACEMENT</text>
+<text x="644" y="1620" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="644" y="1636" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">local_freekick_phase ==</text>
+<text x="644" y="1652" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">&#x27;UNPLACEMENT&#x27;</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="644" y="1668" width="241" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="656" y="1694" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="656" y="1708" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</title>
+<rect x="644" y="1735" width="241" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="656" y="1761" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="656" y="1775" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="656" y="1791" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_location_known</text>
+</g>
+<g class="action">
+<title>SetVelocity</title>
+<rect x="644" y="1818" width="241" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="656" y="1844" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SetVelocity</text>
+</g>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;!local_freekick_use_custom&quot;</title>
+<rect x="920" y="1502" width="840" height="428" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="932" y="1531" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Фазы от GameController</text>
+<text x="932" y="1545" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="932" y="1561" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!local_freekick_use_custom</text>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_game_sub_state==&#x27;STOP&#x27;&quot;</title>
+<rect x="932" y="1577" width="264" height="279" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="944" y="1606" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">STOP</text>
+<text x="944" y="1620" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="944" y="1636" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_game_sub_state == &#x27;STOP&#x27;</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="944" y="1652" width="240" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="956" y="1678" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="956" y="1692" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</title>
+<rect x="944" y="1719" width="240" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="956" y="1745" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="956" y="1759" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="956" y="1775" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_location_known</text>
+</g>
+<g class="action">
+<title>SetVelocity</title>
+<rect x="944" y="1802" width="240" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="956" y="1828" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SetVelocity</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_game_sub_state==&#x27;GET_READY&#x27;&quot;</title>
+<rect x="1207" y="1577" width="264" height="341" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="1219" y="1606" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GET_READY</text>
+<text x="1219" y="1620" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="1219" y="1636" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_game_sub_state ==</text>
+<text x="1219" y="1652" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">&#x27;GET_READY&#x27;</text>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</title>
+<rect x="1219" y="1668" width="240" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1231" y="1694" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="1231" y="1708" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="1231" y="1724" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_location_known</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;StrikerFreekick&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;striker&#x27;&quot;</title>
+<rect x="1219" y="1751" width="240" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1231" y="1777" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">StrikerFreekick</text>
+<text x="1231" y="1791" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="1231" y="1807" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">player_role == &#x27;striker&#x27;</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;GoalKeeperFreekick&quot; _autoremap=&quot;true&quot; _while=&quot;player_role == &#x27;goal_keeper&#x27;&quot;</title>
+<rect x="1219" y="1834" width="240" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1231" y="1860" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoalKeeperFreekick</text>
+<text x="1231" y="1874" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="1231" y="1890" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">player_role == &#x27;goal_keeper&#x27;</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_game_sub_state==&#x27;SET&#x27;&quot;</title>
+<rect x="1482" y="1577" width="266" height="279" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="1494" y="1606" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SET</text>
+<text x="1494" y="1620" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<text x="1494" y="1636" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_game_sub_state == &#x27;SET&#x27;</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="1494" y="1652" width="242" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1506" y="1678" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="1506" y="1692" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;ball_location_known&quot;</title>
+<rect x="1494" y="1719" width="242" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1506" y="1745" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="1506" y="1759" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="1506" y="1775" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_location_known</text>
+</g>
+<g class="action">
+<title>SetVelocity</title>
+<rect x="1494" y="1802" width="242" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1506" y="1828" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SetVelocity</text>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+<g data-tree="AutoGetUpAndLocate">
+<metadata>
+<node data-node="Sequence">name=&quot;root&quot;</node>
+<node data-node="CheckAndStandUp"></node>
+</metadata>
+<g class="scope">
+<rect x="22" y="2016" width="588" height="102" rx="6" fill="#222222" stroke="#4c435b"/>
+<text x="34" y="2048" fill="#eeedf1" font-size="20" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">AutoGetUpAndLocate</text>
+<g class="action">
+<title>CheckAndStandUp</title>
+<rect x="34" y="2064" width="564" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="46" y="2090" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CheckAndStandUp</text>
+</g>
+</g>
+</g>
+<g data-tree="CamFindAndTrackBall">
+<metadata>
+<node data-node="Sequence">name=&quot;root&quot;</node>
+<node data-node="IfThenElse"></node>
+<node data-node="ScriptCondition">name=&quot;Ball location known?&quot; code=&quot;ball_location_known || tm_ball_pos_reliable&quot;</node>
+<node data-node="Sequence">name=&quot;[Yes] -&gt; Track ball and adjust position&quot;</node>
+<node data-node="CamTrackBall"></node>
+<node data-node="Sequence">name=&quot;[No] -&gt; Find ball&quot;</node>
+<node data-node="CamFindBall"></node>
+</metadata>
+<g class="scope">
+<rect x="621" y="2016" width="588" height="340" rx="6" fill="#222222" stroke="#4c435b"/>
+<text x="633" y="2048" fill="#eeedf1" font-size="20" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<g class="scope">
+<title>IfThenElse</title>
+<rect x="633" y="2064" width="564" height="280" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="645" y="2093" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">IfThenElse</text>
+<g class="action">
+<title>ScriptCondition name=&quot;Ball location known?&quot; code=&quot;ball_location_known || tm_ball_pos_reliable&quot;</title>
+<rect x="645" y="2109" width="264" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="657" y="2135" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ScriptCondition</text>
+<text x="657" y="2150" fill="#b4b1bf" font-size="11" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">code=ball_location_known ||</text>
+<text x="657" y="2165" fill="#b4b1bf" font-size="11" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">tm_ball_pos_reliable</text>
+</g>
+<g class="scope">
+<title>Sequence name=&quot;[Yes] -&gt; Track ball and adjust position&quot;</title>
+<rect x="920" y="2109" width="265" height="99" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="932" y="2138" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Sequence</text>
+<g class="action">
+<title>CamTrackBall</title>
+<rect x="932" y="2154" width="241" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="944" y="2180" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamTrackBall</text>
+</g>
+</g>
+<g class="scope">
+<title>Sequence name=&quot;[No] -&gt; Find ball&quot;</title>
+<rect x="645" y="2219" width="540" height="113" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="657" y="2248" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">[No] -&gt; Find ball</text>
+<text x="657" y="2262" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Sequence</text>
+<g class="action">
+<title>CamFindBall</title>
+<rect x="657" y="2278" width="516" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="669" y="2304" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindBall</text>
+</g>
+</g>
+</g>
+</g>
+</g>
+<g data-tree="FindBall">
+<metadata>
+<node data-node="Sequence">name=&quot;root&quot;</node>
+<node data-node="ReactiveSequence"></node>
+<node data-node="GoBackInField"></node>
+<node data-node="CamFastScan"></node>
+<node data-node="TurnOnSpot">rad=&quot;3.14&quot; towards_ball=&quot;true&quot;</node>
+<node data-node="ReactiveSequence"></node>
+<node data-node="GoBackInField"></node>
+<node data-node="CamFastScan"></node>
+<node data-node="ReactiveSequence"></node>
+<node data-node="GoToReadyPosition">vx_limit=&quot;0.7&quot;</node>
+<node data-node="Sleep">msec=&quot;5000&quot;</node>
+</metadata>
+<g class="scope">
+<rect x="1220" y="2016" width="588" height="261" rx="6" fill="#222222" stroke="#4c435b"/>
+<text x="1232" y="2048" fill="#eeedf1" font-size="20" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">FindBall</text>
+<g class="action">
+<title>GoBackInField</title>
+<rect x="1232" y="2064" width="276" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1244" y="2090" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoBackInField</text>
+</g>
+<g class="action">
+<title>CamFastScan</title>
+<rect x="1519" y="2064" width="277" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1531" y="2090" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFastScan</text>
+</g>
+<g class="action">
+<title>TurnOnSpot rad=&quot;3.14&quot; towards_ball=&quot;true&quot;</title>
+<rect x="1232" y="2117" width="276" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1244" y="2143" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">TurnOnSpot</text>
+</g>
+<g class="action">
+<title>GoBackInField</title>
+<rect x="1519" y="2117" width="277" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1531" y="2143" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoBackInField</text>
+</g>
+<g class="action">
+<title>CamFastScan</title>
+<rect x="1232" y="2170" width="276" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1244" y="2196" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFastScan</text>
+</g>
+<g class="action">
+<title>GoToReadyPosition vx_limit=&quot;0.7&quot;</title>
+<rect x="1519" y="2170" width="277" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1531" y="2196" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoToReadyPosition</text>
+</g>
+<g class="action">
+<title>Sleep msec=&quot;5000&quot;</title>
+<rect x="1232" y="2223" width="564" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1244" y="2249" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Sleep</text>
+</g>
+</g>
+</g>
+<g data-tree="GoalKeeperFreekick">
+<metadata>
+<node data-node="ReactiveSequence"></node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="GoToReadyPosition">_while=&quot;!ball_location_known&quot;</node>
+<node data-node="GoToGoalBlockingPosition">_while=&quot;ball_location_known&quot;</node>
+<node data-node="SelfLocate">mode=&quot;trust_direction&quot; _while=&quot;odom_calibrated&quot;</node>
+</metadata>
+<g class="scope">
+<rect x="22" y="2129" width="588" height="202" rx="6" fill="#222222" stroke="#4c435b"/>
+<text x="34" y="2161" fill="#eeedf1" font-size="20" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoalKeeperFreekick</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="34" y="2177" width="276" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="46" y="2203" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="46" y="2217" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>GoToReadyPosition _while=&quot;!ball_location_known&quot;</title>
+<rect x="321" y="2177" width="277" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="333" y="2203" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoToReadyPosition</text>
+<text x="333" y="2219" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!ball_location_known</text>
+</g>
+<g class="action">
+<title>GoToGoalBlockingPosition _while=&quot;ball_location_known&quot;</title>
+<rect x="34" y="2246" width="276" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="46" y="2272" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoToGoalBlockingPosition</text>
+<text x="46" y="2288" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_location_known</text>
+</g>
+<g class="action">
+<title>SelfLocate mode=&quot;trust_direction&quot; _while=&quot;odom_calibrated&quot;</title>
+<rect x="321" y="2246" width="277" height="73" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="333" y="2272" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocate</text>
+<text x="333" y="2288" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">odom_calibrated</text>
+<text x="333" y="2303" fill="#b4b1bf" font-size="11" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">mode=trust_direction</text>
+</g>
+</g>
+</g>
+<g data-tree="GoalKeeperPlay">
+<metadata>
+<node data-node="ReactiveSequence"></node>
+<node data-node="SelfLocate">mode=&quot;trust_direction&quot;</node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;decision!=&#x27;find&#x27;&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;wait_for_opponent_kickoff&quot; name=&quot;wait for opponent kickoff&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="SetVelocity"></node>
+<node data-node="ReactiveSequence">_while=&quot;!wait_for_opponent_kickoff&quot; name=&quot;our kickoff or opponent already kicked off&quot;</node>
+<node data-node="Sequence">_while=&quot;ball_out&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="GoBackInField"></node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;decision!=&#x27;find&#x27;&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;!ball_out&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;wait_for_opponent_kickoff&quot; name=&quot;wait for opponent kickoff&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="SetVelocity"></node>
+<node data-node="Sequence">_while=&quot;!wait_for_opponent_kickoff&quot; name=&quot;normal play&quot;</node>
+<node data-node="Sequence"></node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="GoalieDecide">decision_out=&quot;{decision}&quot; decision_in=&quot;{decision}&quot; chase_threshold=&quot;3.0&quot;</node>
+<node data-node="GoToGoalBlockingPosition">_while=&quot;decision==&#x27;find&#x27;&quot; theta_tolerance=&quot;0.6&quot;</node>
+<node data-node="GoToGoalBlockingPosition">_while=&quot;decision == &#x27;retreat&#x27;&quot; theta_tolerance=&quot;0.6&quot;</node>
+<node data-node="Chase">_while=&quot;decision == &#x27;chase&#x27;&quot; vx_limit=&quot;0.8&quot; vy_limit=&quot;0.3&quot; vtheta_limit=&quot;1.0&quot; dist=&quot;0.1&quot; safe_dist=&quot;0.5&quot;</node>
+<node data-node="Adjust">_while=&quot;decision ==&#x27;adjust&#x27;&quot; turn_threshold=&quot;0.8&quot; range=&quot;0.2&quot; vx_limit=&quot;0.8&quot; vy_limit=&quot;0.6&quot; vtheta_limit=&quot;1.0&quot; vtheta_factor=&quot;4.5&quot; tangential_speed_far=&quot;0.9&quot; tangential_speed_near=&quot;0.3&quot;</node>
+<node data-node="Kick">_while=&quot;decision == &#x27;kick&#x27;&quot; speed_limit=&quot;1.2&quot; min_msec_kick=&quot;600&quot;</node>
+</metadata>
+<g class="scope">
+<rect x="22" y="2367" width="1187" height="865" rx="6" fill="#222222" stroke="#4c435b"/>
+<text x="34" y="2399" fill="#eeedf1" font-size="20" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoalKeeperPlay</text>
+<g class="action">
+<title>SelfLocate mode=&quot;trust_direction&quot;</title>
+<rect x="34" y="2415" width="380" height="57" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="46" y="2441" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocate</text>
+<text x="46" y="2456" fill="#b4b1bf" font-size="11" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">mode=trust_direction</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;decision!=&#x27;find&#x27;&quot;</title>
+<rect x="425" y="2415" width="380" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="437" y="2441" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="437" y="2455" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="437" y="2471" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision != &#x27;find&#x27;</text>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;wait_for_opponent_kickoff&quot; name=&quot;wait for opponent kickoff&quot;</title>
+<rect x="816" y="2415" width="381" height="180" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="828" y="2444" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">wait_for_opponent_kickoff</text>
+<text x="828" y="2458" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="828" y="2474" width="357" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="840" y="2500" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="840" y="2514" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>SetVelocity</title>
+<rect x="828" y="2541" width="357" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="840" y="2567" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SetVelocity</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;!wait_for_opponent_kickoff&quot; name=&quot;our kickoff or opponent already kicked off&quot;</title>
+<rect x="34" y="2606" width="1163" height="614" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="46" y="2635" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!wait_for_opponent_kickoff</text>
+<text x="46" y="2649" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<g class="scope">
+<title>Sequence _while=&quot;ball_out&quot;</title>
+<rect x="46" y="2665" width="376" height="263" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="58" y="2694" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_out</text>
+<text x="58" y="2708" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Sequence</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="58" y="2724" width="352" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="70" y="2750" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="70" y="2764" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>GoBackInField</title>
+<rect x="58" y="2791" width="352" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="70" y="2817" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoBackInField</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;decision!=&#x27;find&#x27;&quot;</title>
+<rect x="58" y="2844" width="352" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="70" y="2870" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="70" y="2884" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="70" y="2900" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision != &#x27;find&#x27;</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;!ball_out&quot;</title>
+<rect x="433" y="2665" width="752" height="543" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="445" y="2694" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!ball_out</text>
+<text x="445" y="2708" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;wait_for_opponent_kickoff&quot; name=&quot;wait for opponent kickoff&quot;</title>
+<rect x="445" y="2724" width="728" height="127" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="457" y="2753" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">wait_for_opponent_kickoff</text>
+<text x="457" y="2767" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="457" y="2783" width="346" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="469" y="2809" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="469" y="2823" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>SetVelocity</title>
+<rect x="814" y="2783" width="347" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="826" y="2809" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SetVelocity</text>
+</g>
+</g>
+<g class="scope">
+<title>Sequence _while=&quot;!wait_for_opponent_kickoff&quot; name=&quot;normal play&quot;</title>
+<rect x="445" y="2862" width="728" height="334" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="457" y="2891" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!wait_for_opponent_kickoff</text>
+<text x="457" y="2905" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Sequence</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="457" y="2921" width="346" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="469" y="2947" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="469" y="2961" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>GoalieDecide decision_out=&quot;{decision}&quot; decision_in=&quot;{decision}&quot; chase_threshold=&quot;3.0&quot;</title>
+<rect x="814" y="2921" width="347" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="826" y="2947" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoalieDecide</text>
+</g>
+<g class="action">
+<title>GoToGoalBlockingPosition _while=&quot;decision==&#x27;find&#x27;&quot; theta_tolerance=&quot;0.6&quot;</title>
+<rect x="457" y="2988" width="346" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="469" y="3014" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoToGoalBlockingPosition</text>
+<text x="469" y="3030" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;find&#x27;</text>
+</g>
+<g class="action">
+<title>GoToGoalBlockingPosition _while=&quot;decision == &#x27;retreat&#x27;&quot; theta_tolerance=&quot;0.6&quot;</title>
+<rect x="814" y="2988" width="347" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="826" y="3014" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoToGoalBlockingPosition</text>
+<text x="826" y="3030" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;retreat&#x27;</text>
+</g>
+<g class="action">
+<title>Chase _while=&quot;decision == &#x27;chase&#x27;&quot; vx_limit=&quot;0.8&quot; vy_limit=&quot;0.3&quot; vtheta_limit=&quot;1.0&quot; dist=&quot;0.1&quot; safe_dist=&quot;0.5&quot;</title>
+<rect x="457" y="3057" width="346" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="469" y="3083" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Chase</text>
+<text x="469" y="3099" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;chase&#x27;</text>
+</g>
+<g class="action">
+<title>Adjust _while=&quot;decision ==&#x27;adjust&#x27;&quot; turn_threshold=&quot;0.8&quot; range=&quot;0.2&quot; vx_limit=&quot;0.8&quot; vy_limit=&quot;0.6&quot; vtheta_limit=&quot;1.0&quot; vtheta_factor=&quot;4.5&quot; tangential_speed_far=&quot;0.9&quot; tangential_speed_near=&quot;0.3&quot;</title>
+<rect x="814" y="3057" width="347" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="826" y="3083" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Adjust</text>
+<text x="826" y="3099" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;adjust&#x27;</text>
+</g>
+<g class="action">
+<title>Kick _while=&quot;decision == &#x27;kick&#x27;&quot; speed_limit=&quot;1.2&quot; min_msec_kick=&quot;600&quot;</title>
+<rect x="457" y="3126" width="704" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="469" y="3152" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Kick</text>
+<text x="469" y="3168" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;kick&#x27;</text>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+<g data-tree="Locate">
+<metadata>
+<node data-node="Sequence">name=&quot;root&quot;</node>
+<node data-node="SelfLocate">mode=&quot;trust_direction&quot;</node>
+<node data-node="SelfLocate1M">msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</node>
+<node data-node="SelfLocate2T">msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</node>
+<node data-node="SelfLocatePT">msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</node>
+<node data-node="SelfLocateLT">msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</node>
+<node data-node="SelfLocate2X">msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</node>
+<node data-node="SelfLocateBorder">msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</node>
+</metadata>
+<g class="scope">
+<rect x="1220" y="2288" width="588" height="276" rx="6" fill="#222222" stroke="#4c435b"/>
+<text x="1232" y="2320" fill="#eeedf1" font-size="20" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<g class="action">
+<title>SelfLocate mode=&quot;trust_direction&quot;</title>
+<rect x="1232" y="2336" width="276" height="57" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1244" y="2362" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocate</text>
+<text x="1244" y="2377" fill="#b4b1bf" font-size="11" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">mode=trust_direction</text>
+</g>
+<g class="action">
+<title>SelfLocate1M msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</title>
+<rect x="1519" y="2336" width="277" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1531" y="2362" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocate1M</text>
+</g>
+<g class="action">
+<title>SelfLocate2T msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</title>
+<rect x="1232" y="2404" width="276" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1244" y="2430" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocate2T</text>
+</g>
+<g class="action">
+<title>SelfLocatePT msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</title>
+<rect x="1519" y="2404" width="277" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1531" y="2430" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocatePT</text>
+</g>
+<g class="action">
+<title>SelfLocateLT msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</title>
+<rect x="1232" y="2457" width="276" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1244" y="2483" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocateLT</text>
+</g>
+<g class="action">
+<title>SelfLocate2X msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</title>
+<rect x="1519" y="2457" width="277" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1531" y="2483" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocate2X</text>
+</g>
+<g class="action">
+<title>SelfLocateBorder msecs_interval=&quot;300&quot; max_dist=&quot;3.0&quot; max_drift=&quot;2.0&quot;</title>
+<rect x="1232" y="2510" width="564" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1244" y="2536" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocateBorder</text>
+</g>
+</g>
+</g>
+<g data-tree="StrikerFreekick">
+<metadata>
+<node data-node="ReactiveSequence"></node>
+<node data-node="ReactiveSequence">_while=&quot;gc_is_sub_state_kickoff_side&quot; name=&quot;move to attacking freekick position&quot;</node>
+<node data-node="CamTrackBall">_while=&quot;ball_location_known&quot;</node>
+<node data-node="CalcKickDir"></node>
+<node data-node="SubTree">ID=&quot;FindBall&quot; _while=&quot;!(ball_location_known || tm_ball_pos_reliable)&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="GoToFreekickPosition">_while=&quot;ball_location_known || tm_ball_pos_reliable&quot; side=&quot;attack&quot; vx_limit=&quot;0.7&quot; vy_limit=&quot;0.4&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;!gc_is_sub_state_kickoff_side&quot; name=&quot;move to defending freekick position&quot;</node>
+<node data-node="CamTrackBall">_while=&quot;ball_location_known&quot;</node>
+<node data-node="CalcKickDir"></node>
+<node data-node="SubTree">ID=&quot;FindBall&quot; _while=&quot;!(ball_location_known || tm_ball_pos_reliable) &amp;&amp; !(gc_real_game_sub_state==&#x27;GOAL_KICK&#x27; &amp;&amp; !gc_is_sub_state_kickoff_side)&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="GoToFreekickPosition">_while=&quot;ball_location_known || tm_ball_pos_reliable || (gc_real_game_sub_state==&#x27;GOAL_KICK&#x27; &amp;&amp; !gc_is_sub_state_kickoff_side)&quot; side=&quot;defense&quot;</node>
+</metadata>
+<g class="scope">
+<rect x="1220" y="2575" width="588" height="558" rx="6" fill="#222222" stroke="#4c435b"/>
+<text x="1232" y="2607" fill="#eeedf1" font-size="20" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">StrikerFreekick</text>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;gc_is_sub_state_kickoff_side&quot; name=&quot;move to attacking freekick position&quot;</title>
+<rect x="1232" y="2623" width="276" height="402" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="1244" y="2652" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">gc_is_sub_state_kickoff</text>
+<text x="1244" y="2673" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">_side</text>
+<text x="1244" y="2687" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<g class="action">
+<title>CamTrackBall _while=&quot;ball_location_known&quot;</title>
+<rect x="1244" y="2703" width="252" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1256" y="2729" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamTrackBall</text>
+<text x="1256" y="2745" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_location_known</text>
+</g>
+<g class="action">
+<title>CalcKickDir</title>
+<rect x="1244" y="2772" width="252" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1256" y="2798" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CalcKickDir</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;FindBall&quot; _while=&quot;!(ball_location_known || tm_ball_pos_reliable)&quot; _autoremap=&quot;true&quot;</title>
+<rect x="1244" y="2825" width="252" height="88" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1256" y="2851" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">FindBall</text>
+<text x="1256" y="2865" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="1256" y="2881" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!(ball_location_known ||</text>
+<text x="1256" y="2897" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">tm_ball_pos_reliable)</text>
+</g>
+<g class="action">
+<title>GoToFreekickPosition _while=&quot;ball_location_known || tm_ball_pos_reliable&quot; side=&quot;attack&quot; vx_limit=&quot;0.7&quot; vy_limit=&quot;0.4&quot;</title>
+<rect x="1244" y="2924" width="252" height="89" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1256" y="2950" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoToFreekickPosition</text>
+<text x="1256" y="2966" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_location_known ||</text>
+<text x="1256" y="2982" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">tm_ball_pos_reliable</text>
+<text x="1256" y="2997" fill="#b4b1bf" font-size="11" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">side=attack</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;!gc_is_sub_state_kickoff_side&quot; name=&quot;move to defending freekick position&quot;</title>
+<rect x="1519" y="2623" width="277" height="498" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="1531" y="2652" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!gc_is_sub_state_kickof</text>
+<text x="1531" y="2673" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">f_side</text>
+<text x="1531" y="2687" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<g class="action">
+<title>CamTrackBall _while=&quot;ball_location_known&quot;</title>
+<rect x="1531" y="2703" width="253" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1543" y="2729" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamTrackBall</text>
+<text x="1543" y="2745" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_location_known</text>
+</g>
+<g class="action">
+<title>CalcKickDir</title>
+<rect x="1531" y="2772" width="253" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1543" y="2798" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CalcKickDir</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;FindBall&quot; _while=&quot;!(ball_location_known || tm_ball_pos_reliable) &amp;&amp; !(gc_real_game_sub_state==&#x27;GOAL_KICK&#x27; &amp;&amp; !gc_is_sub_state_kickoff_side)&quot; _autoremap=&quot;true&quot;</title>
+<rect x="1531" y="2825" width="253" height="136" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1543" y="2851" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">FindBall</text>
+<text x="1543" y="2865" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="1543" y="2881" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!(ball_location_known ||</text>
+<text x="1543" y="2897" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">tm_ball_pos_reliable) &amp;&amp;</text>
+<text x="1543" y="2913" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!(gc_real_game_sub_state ==</text>
+<text x="1543" y="2929" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">&#x27;GOAL_KICK&#x27; &amp;&amp; !gc_is_sub_sta</text>
+<text x="1543" y="2945" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">te_kickoff_side)</text>
+</g>
+<g class="action">
+<title>GoToFreekickPosition _while=&quot;ball_location_known || tm_ball_pos_reliable || (gc_real_game_sub_state==&#x27;GOAL_KICK&#x27; &amp;&amp; !gc_is_sub_state_kickoff_side)&quot; side=&quot;defense&quot;</title>
+<rect x="1531" y="2972" width="253" height="137" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="1543" y="2998" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoToFreekickPosition</text>
+<text x="1543" y="3014" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_location_known ||</text>
+<text x="1543" y="3030" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">tm_ball_pos_reliable ||</text>
+<text x="1543" y="3046" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">(gc_real_game_sub_state ==</text>
+<text x="1543" y="3062" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">&#x27;GOAL_KICK&#x27; &amp;&amp; !gc_is_sub_sta</text>
+<text x="1543" y="3078" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">te_kickoff_side)</text>
+<text x="1543" y="3093" fill="#b4b1bf" font-size="11" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">side=defense</text>
+</g>
+</g>
+</g>
+</g>
+<g data-tree="StrikerPlay">
+<metadata>
+<node data-node="ReactiveSequence"></node>
+<node data-node="SelfLocate">mode=&quot;trust_direction&quot;</node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;decision!=&#x27;find&#x27;&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;wait_for_opponent_kickoff&quot; name=&quot;wait for opponent kickoff&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="SetVelocity"></node>
+<node data-node="ReactiveSequence">_while=&quot;!wait_for_opponent_kickoff&quot; name=&quot;our kickoff or opponent already kicked off&quot;</node>
+<node data-node="Sequence">_while=&quot;ball_out&quot;</node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="GoBackInField"></node>
+<node data-node="SubTree">ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;decision!=&#x27;find&#x27;&quot;</node>
+<node data-node="ReactiveSequence">_while=&quot;!ball_out&quot;</node>
+<node data-node="ReactiveSequence"></node>
+<node data-node="SubTree">ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="CalcKickDir"></node>
+<node data-node="Sequence"></node>
+<node data-node="ReactiveSequence"></node>
+<node data-node="StrikerDecide">decision_out=&quot;{decision}&quot; decision_in=&quot;{decision}&quot; chase_threshold=&quot;1.0&quot;</node>
+<node data-node="SubTree">ID=&quot;FindBall&quot; _while=&quot;decision==&#x27;find&#x27;&quot; _autoremap=&quot;true&quot;</node>
+<node data-node="Assist">_while=&quot;decision == &#x27;assist&#x27;&quot; vx_limit=&quot;0.2&quot; vy_limit=&quot;0.2&quot;</node>
+<node data-node="Chase">_while=&quot;decision == &#x27;chase&#x27;&quot; vx_limit=&quot;0.9&quot; vy_limit=&quot;0.2&quot; vtheta_limit=&quot;1.0&quot; dist=&quot;0.1&quot; safe_dist=&quot;0.5&quot;</node>
+<node data-node="RLVisionKick">_while=&quot;decision == &#x27;auto_visual_kick&#x27;&quot; min_msec_kick=&quot;1500&quot; max_msec_kick=&quot;7000&quot; range=&quot;6.0&quot;</node>
+<node data-node="Adjust">_while=&quot;decision ==&#x27;adjust&#x27;&quot; turn_threshold=&quot;0.5&quot; range=&quot;0.4&quot; vx_limit=&quot;0.7&quot; vy_limit=&quot;0.6&quot; vtheta_limit=&quot;1.5&quot; vtheta_factor=&quot;1.5&quot; tangential_speed_far=&quot;0.7&quot; tangential_speed_near=&quot;0.15&quot;</node>
+<node data-node="Kick">_while=&quot;decision == &#x27;kick&#x27;&quot; speed_limit=&quot;0.8&quot; min_msec_kick=&quot;1000&quot; msecs_stablize=&quot;1000&quot;</node>
+<node data-node="Kick">_while=&quot;decision == &#x27;cross&#x27;&quot; speed_limit=&quot;0.4&quot; min_msec_kick=&quot;300&quot;</node>
+</metadata>
+<g class="scope">
+<rect x="22" y="3243" width="1187" height="739" rx="6" fill="#222222" stroke="#4c435b"/>
+<text x="34" y="3275" fill="#eeedf1" font-size="20" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">StrikerPlay</text>
+<g class="action">
+<title>SelfLocate mode=&quot;trust_direction&quot;</title>
+<rect x="34" y="3291" width="380" height="57" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="46" y="3317" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SelfLocate</text>
+<text x="46" y="3332" fill="#b4b1bf" font-size="11" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">mode=trust_direction</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;decision!=&#x27;find&#x27;&quot;</title>
+<rect x="425" y="3291" width="380" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="437" y="3317" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="437" y="3331" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="437" y="3347" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision != &#x27;find&#x27;</text>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;wait_for_opponent_kickoff&quot; name=&quot;wait for opponent kickoff&quot;</title>
+<rect x="816" y="3291" width="381" height="180" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="828" y="3320" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">wait_for_opponent_kickoff</text>
+<text x="828" y="3334" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="828" y="3350" width="357" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="840" y="3376" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="840" y="3390" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>SetVelocity</title>
+<rect x="828" y="3417" width="357" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="840" y="3443" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SetVelocity</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;!wait_for_opponent_kickoff&quot; name=&quot;our kickoff or opponent already kicked off&quot;</title>
+<rect x="34" y="3482" width="1163" height="488" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="46" y="3511" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!wait_for_opponent_kickoff</text>
+<text x="46" y="3525" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<g class="scope">
+<title>Sequence _while=&quot;ball_out&quot;</title>
+<rect x="46" y="3541" width="376" height="263" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="58" y="3570" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ball_out</text>
+<text x="58" y="3584" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Sequence</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="58" y="3600" width="352" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="70" y="3626" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="70" y="3640" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>GoBackInField</title>
+<rect x="58" y="3667" width="352" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="70" y="3693" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">GoBackInField</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;Locate&quot; _autoremap=&quot;true&quot; _while=&quot;decision!=&#x27;find&#x27;&quot;</title>
+<rect x="58" y="3720" width="352" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="70" y="3746" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Locate</text>
+<text x="70" y="3760" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="70" y="3776" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision != &#x27;find&#x27;</text>
+</g>
+</g>
+<g class="scope">
+<title>ReactiveSequence _while=&quot;!ball_out&quot;</title>
+<rect x="433" y="3541" width="752" height="417" rx="6" fill="#28252d" stroke="#4c435b"/>
+<text x="445" y="3570" fill="#eeedf1" font-size="17" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">!ball_out</text>
+<text x="445" y="3584" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">ReactiveSequence</text>
+<g class="action">
+<title>SubTree ID=&quot;CamFindAndTrackBall&quot; _autoremap=&quot;true&quot;</title>
+<rect x="445" y="3600" width="358" height="56" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="457" y="3626" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CamFindAndTrackBall</text>
+<text x="457" y="3640" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+</g>
+<g class="action">
+<title>CalcKickDir</title>
+<rect x="814" y="3600" width="359" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="826" y="3626" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">CalcKickDir</text>
+</g>
+<g class="action">
+<title>StrikerDecide decision_out=&quot;{decision}&quot; decision_in=&quot;{decision}&quot; chase_threshold=&quot;1.0&quot;</title>
+<rect x="445" y="3667" width="358" height="42" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="457" y="3693" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">StrikerDecide</text>
+</g>
+<g class="action">
+<title>SubTree ID=&quot;FindBall&quot; _while=&quot;decision==&#x27;find&#x27;&quot; _autoremap=&quot;true&quot;</title>
+<rect x="814" y="3667" width="359" height="72" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="826" y="3693" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">FindBall</text>
+<text x="826" y="3707" fill="#b4b1bf" font-size="10" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">SubTree</text>
+<text x="826" y="3723" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;find&#x27;</text>
+</g>
+<g class="action">
+<title>Assist _while=&quot;decision == &#x27;assist&#x27;&quot; vx_limit=&quot;0.2&quot; vy_limit=&quot;0.2&quot;</title>
+<rect x="445" y="3750" width="358" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="457" y="3776" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Assist</text>
+<text x="457" y="3792" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;assist&#x27;</text>
+</g>
+<g class="action">
+<title>Chase _while=&quot;decision == &#x27;chase&#x27;&quot; vx_limit=&quot;0.9&quot; vy_limit=&quot;0.2&quot; vtheta_limit=&quot;1.0&quot; dist=&quot;0.1&quot; safe_dist=&quot;0.5&quot;</title>
+<rect x="814" y="3750" width="359" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="826" y="3776" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Chase</text>
+<text x="826" y="3792" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;chase&#x27;</text>
+</g>
+<g class="action">
+<title>RLVisionKick _while=&quot;decision == &#x27;auto_visual_kick&#x27;&quot; min_msec_kick=&quot;1500&quot; max_msec_kick=&quot;7000&quot; range=&quot;6.0&quot;</title>
+<rect x="445" y="3819" width="358" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="457" y="3845" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">RLVisionKick</text>
+<text x="457" y="3861" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;auto_visual_kick&#x27;</text>
+</g>
+<g class="action">
+<title>Adjust _while=&quot;decision ==&#x27;adjust&#x27;&quot; turn_threshold=&quot;0.5&quot; range=&quot;0.4&quot; vx_limit=&quot;0.7&quot; vy_limit=&quot;0.6&quot; vtheta_limit=&quot;1.5&quot; vtheta_factor=&quot;1.5&quot; tangential_speed_far=&quot;0.7&quot; tangential_speed_near=&quot;0.15&quot;</title>
+<rect x="814" y="3819" width="359" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="826" y="3845" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Adjust</text>
+<text x="826" y="3861" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;adjust&#x27;</text>
+</g>
+<g class="action">
+<title>Kick _while=&quot;decision == &#x27;kick&#x27;&quot; speed_limit=&quot;0.8&quot; min_msec_kick=&quot;1000&quot; msecs_stablize=&quot;1000&quot;</title>
+<rect x="445" y="3888" width="358" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="457" y="3914" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Kick</text>
+<text x="457" y="3930" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;kick&#x27;</text>
+</g>
+<g class="action">
+<title>Kick _while=&quot;decision == &#x27;cross&#x27;&quot; speed_limit=&quot;0.4&quot; min_msec_kick=&quot;300&quot;</title>
+<rect x="814" y="3888" width="359" height="58" rx="6" fill="#2e2a35" stroke="#4c435b"/>
+<text x="826" y="3914" fill="#eeedf1" font-size="14" font-weight="700" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">Kick</text>
+<text x="826" y="3930" fill="#c6baff" font-size="12" font-weight="400" font-family="Menlo,Consolas,&quot;Liberation Mono&quot;,monospace">decision == &#x27;cross&#x27;</text>
+</g>
+</g>
+</g>
+</g>
+</g>
+
+<g class="map-hotspots" aria-hidden="true">
+<g class="map-zone"><rect class="map-hit" x="22" y="108" width="1786" height="1870" rx="6" /><g class="map-zone"><rect class="map-hit" x="34" y="156" width="435" height="114" rx="6" /><g class="map-zone"><rect class="map-hit" x="46" y="201" width="411" height="57" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="480" y="156" width="435" height="285" rx="6" /><g class="map-zone"><rect class="map-hit" x="492" y="247" width="411" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="492" y="316" width="411" height="113" rx="6" /><g class="map-zone"><rect class="map-hit" x="504" y="375" width="387" height="42" rx="6" /></g></g></g>
+<g class="map-zone"><rect class="map-hit" x="926" y="156" width="870" height="239" rx="6" /><g class="map-zone"><rect class="map-hit" x="938" y="231" width="274" height="99" rx="6" /><g class="map-zone"><rect class="map-hit" x="950" y="276" width="250" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="1223" y="231" width="274" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1508" y="231" width="276" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="938" y="341" width="846" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="34" y="452" width="1762" height="1514" rx="6" /><g class="map-zone"><rect class="map-hit" x="46" y="527" width="863" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="920" y="527" width="864" height="212" rx="6" /><g class="map-zone"><rect class="map-hit" x="932" y="602" width="272" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1215" y="602" width="272" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1498" y="602" width="274" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="932" y="685" width="840" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="46" y="750" width="1738" height="1204" rx="6" /><g class="map-zone"><rect class="map-hit" x="58" y="825" width="851" height="212" rx="6" /><g class="map-zone"><rect class="map-hit" x="70" y="900" width="268" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="349" y="900" width="268" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="628" y="900" width="269" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="70" y="983" width="827" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="920" y="825" width="852" height="175" rx="6" /><g class="map-zone"><rect class="map-hit" x="932" y="916" width="408" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1351" y="916" width="409" height="72" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="58" y="1048" width="1714" height="368" rx="6" /><g class="map-zone"><rect class="map-hit" x="70" y="1123" width="414" height="281" rx="6" /><g class="map-zone"><rect class="map-hit" x="82" y="1198" width="390" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="82" y="1267" width="390" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="82" y="1350" width="390" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="495" y="1123" width="414" height="249" rx="6" /><g class="map-zone"><rect class="map-hit" x="507" y="1198" width="390" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="507" y="1251" width="390" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="507" y="1304" width="390" height="56" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="920" y="1123" width="414" height="263" rx="6" /><g class="map-zone"><rect class="map-hit" x="932" y="1198" width="390" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="932" y="1265" width="390" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="932" y="1318" width="390" height="56" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="1345" y="1123" width="415" height="129" rx="6" /><g class="map-zone"><rect class="map-hit" x="1357" y="1198" width="391" height="42" rx="6" /></g></g></g>
+<g class="map-zone"><rect class="map-hit" x="58" y="1427" width="1714" height="515" rx="6" /><g class="map-zone"><rect class="map-hit" x="70" y="1502" width="839" height="428" rx="6" /><g class="map-zone"><rect class="map-hit" x="82" y="1577" width="264" height="295" rx="6" /><g class="map-zone"><rect class="map-hit" x="94" y="1668" width="240" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="94" y="1735" width="240" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="94" y="1818" width="240" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="357" y="1577" width="264" height="341" rx="6" /><g class="map-zone"><rect class="map-hit" x="369" y="1668" width="240" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="369" y="1751" width="240" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="369" y="1834" width="240" height="72" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="632" y="1577" width="265" height="295" rx="6" /><g class="map-zone"><rect class="map-hit" x="644" y="1668" width="241" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="644" y="1735" width="241" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="644" y="1818" width="241" height="42" rx="6" /></g></g></g>
+<g class="map-zone"><rect class="map-hit" x="920" y="1502" width="840" height="428" rx="6" /><g class="map-zone"><rect class="map-hit" x="932" y="1577" width="264" height="279" rx="6" /><g class="map-zone"><rect class="map-hit" x="944" y="1652" width="240" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="944" y="1719" width="240" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="944" y="1802" width="240" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="1207" y="1577" width="264" height="341" rx="6" /><g class="map-zone"><rect class="map-hit" x="1219" y="1668" width="240" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1219" y="1751" width="240" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1219" y="1834" width="240" height="72" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="1482" y="1577" width="266" height="279" rx="6" /><g class="map-zone"><rect class="map-hit" x="1494" y="1652" width="242" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1494" y="1719" width="242" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1494" y="1802" width="242" height="42" rx="6" /></g></g></g></g></g></g></g>
+<g class="map-zone"><rect class="map-hit" x="22" y="2016" width="588" height="102" rx="6" /><g class="map-zone"><rect class="map-hit" x="34" y="2064" width="564" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="621" y="2016" width="588" height="340" rx="6" /><g class="map-zone"><rect class="map-hit" x="633" y="2064" width="564" height="280" rx="6" /><g class="map-zone"><rect class="map-hit" x="645" y="2109" width="264" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="920" y="2109" width="265" height="99" rx="6" /><g class="map-zone"><rect class="map-hit" x="932" y="2154" width="241" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="645" y="2219" width="540" height="113" rx="6" /><g class="map-zone"><rect class="map-hit" x="657" y="2278" width="516" height="42" rx="6" /></g></g></g></g>
+<g class="map-zone"><rect class="map-hit" x="1220" y="2016" width="588" height="261" rx="6" /><g class="map-zone"><rect class="map-hit" x="1232" y="2064" width="276" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1519" y="2064" width="277" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1232" y="2117" width="276" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1519" y="2117" width="277" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1232" y="2170" width="276" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1519" y="2170" width="277" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1232" y="2223" width="564" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="22" y="2129" width="588" height="202" rx="6" /><g class="map-zone"><rect class="map-hit" x="34" y="2177" width="276" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="321" y="2177" width="277" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="34" y="2246" width="276" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="321" y="2246" width="277" height="73" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="22" y="2367" width="1187" height="865" rx="6" /><g class="map-zone"><rect class="map-hit" x="34" y="2415" width="380" height="57" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="425" y="2415" width="380" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="816" y="2415" width="381" height="180" rx="6" /><g class="map-zone"><rect class="map-hit" x="828" y="2474" width="357" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="828" y="2541" width="357" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="34" y="2606" width="1163" height="614" rx="6" /><g class="map-zone"><rect class="map-hit" x="46" y="2665" width="376" height="263" rx="6" /><g class="map-zone"><rect class="map-hit" x="58" y="2724" width="352" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="58" y="2791" width="352" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="58" y="2844" width="352" height="72" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="433" y="2665" width="752" height="543" rx="6" /><g class="map-zone"><rect class="map-hit" x="445" y="2724" width="728" height="127" rx="6" /><g class="map-zone"><rect class="map-hit" x="457" y="2783" width="346" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="814" y="2783" width="347" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="445" y="2862" width="728" height="334" rx="6" /><g class="map-zone"><rect class="map-hit" x="457" y="2921" width="346" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="814" y="2921" width="347" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="457" y="2988" width="346" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="814" y="2988" width="347" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="457" y="3057" width="346" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="814" y="3057" width="347" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="457" y="3126" width="704" height="58" rx="6" /></g></g></g></g></g>
+<g class="map-zone"><rect class="map-hit" x="1220" y="2288" width="588" height="276" rx="6" /><g class="map-zone"><rect class="map-hit" x="1232" y="2336" width="276" height="57" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1519" y="2336" width="277" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1232" y="2404" width="276" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1519" y="2404" width="277" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1232" y="2457" width="276" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1519" y="2457" width="277" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1232" y="2510" width="564" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="1220" y="2575" width="588" height="558" rx="6" /><g class="map-zone"><rect class="map-hit" x="1232" y="2623" width="276" height="402" rx="6" /><g class="map-zone"><rect class="map-hit" x="1244" y="2703" width="252" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1244" y="2772" width="252" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1244" y="2825" width="252" height="88" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1244" y="2924" width="252" height="89" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="1519" y="2623" width="277" height="498" rx="6" /><g class="map-zone"><rect class="map-hit" x="1531" y="2703" width="253" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1531" y="2772" width="253" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1531" y="2825" width="253" height="136" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="1531" y="2972" width="253" height="137" rx="6" /></g></g></g>
+<g class="map-zone"><rect class="map-hit" x="22" y="3243" width="1187" height="739" rx="6" /><g class="map-zone"><rect class="map-hit" x="34" y="3291" width="380" height="57" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="425" y="3291" width="380" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="816" y="3291" width="381" height="180" rx="6" /><g class="map-zone"><rect class="map-hit" x="828" y="3350" width="357" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="828" y="3417" width="357" height="42" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="34" y="3482" width="1163" height="488" rx="6" /><g class="map-zone"><rect class="map-hit" x="46" y="3541" width="376" height="263" rx="6" /><g class="map-zone"><rect class="map-hit" x="58" y="3600" width="352" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="58" y="3667" width="352" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="58" y="3720" width="352" height="72" rx="6" /></g></g>
+<g class="map-zone"><rect class="map-hit" x="433" y="3541" width="752" height="417" rx="6" /><g class="map-zone"><rect class="map-hit" x="445" y="3600" width="358" height="56" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="814" y="3600" width="359" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="445" y="3667" width="358" height="42" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="814" y="3667" width="359" height="72" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="445" y="3750" width="358" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="814" y="3750" width="359" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="445" y="3819" width="358" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="814" y="3819" width="359" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="445" y="3888" width="358" height="58" rx="6" /></g>
+<g class="map-zone"><rect class="map-hit" x="814" y="3888" width="359" height="58" rx="6" /></g></g></g></g>
+</g>
+</svg>

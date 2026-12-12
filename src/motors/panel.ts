@@ -1,8 +1,8 @@
 import "./panel.css";
 import type { JointReading, K1Snapshot } from "../k1-client";
-import meshUrl from "./assets/k1-front.png";
-import licenseText from "./assets/Booster-LICENSE.txt?raw";
-import zones from "./assets/zones.json";
+import meshUrl from "./assets/k1-front.svg";
+import atlas from "./assets/zones.json";
+import verifiedParts from "./assets/drive-parts.json";
 import fixture from "../../src-tauri/fixtures/k1-demo.ndjson?raw";
 import {
   decodeSettings,
@@ -42,6 +42,31 @@ const columns = [
   [0, 6, 7, 8, 9, 16, 17, 18, 19, 20, 21],
   [1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15],
 ];
+type DriveLocation = { x: number; y: number; joint: string };
+const zones: DriveLocation[] = atlas.motors;
+const modelScale = atlas.image.height / atlas.viewBox[3];
+const modelImage = `<image href="${meshUrl}" x="${atlas.image.x}" y="${atlas.image.y}" width="${atlas.image.width}" height="${atlas.image.height}" />`;
+const driveParts = verifiedParts.parts;
+function labelAnchor(id: number): [number, number] {
+  const part = driveParts.find((p) => p.id === id);
+  if (!part) return [zones[id].x, zones[id].y];
+  const [u, v] = part.labelPointSvg;
+  return [atlas.image.x + u * modelScale, atlas.image.y + v * modelScale];
+}
+function modelParts(
+  selected: number,
+  states: string[],
+  compact = false,
+): string {
+  const transform = `translate(${atlas.image.x} ${atlas.image.y}) scale(${modelScale})`;
+  const shapes = driveParts
+    .map(
+      (p) =>
+        `<path d="${p.pathSvg}" data-mi-id="${p.id}" data-model-part="${p.visibility}" ${compact ? `tabindex="0" role="button" aria-label="Привод ${p.id}: ${labels[p.id]}" aria-pressed="${p.id === selected}"` : ""} data-level="${states[p.id]}" data-active="${p.id === selected}" vector-effect="non-scaling-stroke"><title>${p.description}</title></path>`,
+    )
+    .join("");
+  return `<g class="mi-model-parts" transform="${transform}">${shapes}</g>`;
+}
 const pad = (i: number) => String(i).padStart(2, "0");
 const keys = Object.keys(metrics) as Metric[];
 const statusText = {
@@ -82,17 +107,16 @@ export function bindMotors(
   root: HTMLElement,
   demo: boolean,
   snapshot: K1Snapshot | null,
-): void {
+): (snapshot: K1Snapshot | null) => void {
   let pref = decodeSettings(null);
   try {
     const saved = JSON.parse(localStorage.getItem(prefKey) ?? "null");
     pref = decodeSettings(saved);
-    // Migrate retired metrics only; never overwrite an unknown schema.
-    const retired = (k: unknown) => k === "current" || k === "torque";
+    // The version-1 mode becomes a checked parameter alongside the existing pins.
     if (
       saved?.version === 1 &&
-      (retired(saved.mode) ||
-        (Array.isArray(saved.pins) && saved.pins.some(retired)))
+      Array.isArray(saved.pins) &&
+      validLimits(saved.warning, saved.error)
     ) {
       localStorage.setItem(prefKey, JSON.stringify(pref));
     }
@@ -101,22 +125,29 @@ export function bindMotors(
   }
   let selected = 0;
   const source = snapshot ?? (demo ? browserDemo() : null);
-  const values = zones.map((_, i) => motorValues(i, demo, source));
+  let values = zones.map((_, i) => motorValues(i, demo, source));
   const numeric = (n: number, k: Metric) => formatValue(k, values[n][k]);
-  root.innerHTML = `<div class="mi-head"><div><small>K1 / ДИАГНОСТИКА</small><b>Карта приводов</b></div><span class="mi-source">${demo ? "ДЕМО" : source?.connection.status === "connected" ? "ТЕЛЕМЕТРИЯ" : "НЕТ ПОДКЛЮЧЕНИЯ"}</span></div>
-  <div class="mi-alarms" aria-label="Температурные предупреждения и ошибки"></div>
+  root.innerHTML = `<div class="mi-alarms" hidden aria-label="Температурные предупреждения и ошибки"></div>
+  <div class="mi-temperature-note" role="status" hidden title="Значения «Температура (raw)» не сравниваются с порогами в °C.">Нет данных в °C. Пороги не действуют.</div>
   <div class="mi-scroll">
-  <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Температура физических приводов"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div><div class="mi-caption">ВИД СПЕРЕДИ · Л / П СО СТОРОНЫ РОБОТА</div></section>
-  <aside class="mi-rail"><div class="mi-controls"><label class="mi-field">ПАРАМЕТР НА КАРТЕ<select data-mi-mode>${keys.map((k) => `<option value="${k}">${metrics[k].label}</option>`).join("")}</select></label>
-  <details class="mi-options"><summary>Отображать всегда</summary><div>${keys.map((k) => `<label><input type="checkbox" data-mi-pin="${k}"/>${metrics[k].label}</label>`).join("")}</div></details>
-  <details class="mi-options"><summary>Пороги температуры</summary><form class="mi-limits"><small>Общие для 22 моторов. Только для отображения, не заводские пределы.</small><label>Предупреждение, °C<input name="warning" type="number" min="0" max="255" step="any" required /></label><label>Ошибка, °C<input name="error" type="number" min="0" max="255" step="any" required /></label><button type="submit">Применить</button><small role="status" data-mi-note></small></form></details></div>
-  <section class="mi-detail" aria-label="Выбранный привод"></section></aside></div>
-  <details class="mi-origin"><summary>О модели и источниках</summary><p>Booster K1 Professional · 22 привода. Рендер из официальных STL Booster Robotics, зоны приблизительно повторяют корпус у оси. Каталожные номера приводов по суставам не подтверждены. Координаты анатомические, не текущая поза.</p><p>Для приводов стопы нужен физический parallel feedback; углы виртуальной стопы не подставляются. Raw температура не используется для сигнализации без подтверждённых °C.</p><p>Booster Robotics · booster_assets · BSD-3-Clause</p><pre></pre></details></div>`;
-  root.querySelector("pre")!.textContent = licenseText;
-  root.querySelector<HTMLSelectElement>("[data-mi-mode]")!.value = pref.mode;
+  <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Температура физических приводов"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div></section>
+  <aside class="mi-rail"><div class="mi-controls">
+  <section class="mi-options" aria-label="Параметры на карте"><h3>Параметры на карте</h3><div>${keys.map((k) => `<label><input type="checkbox" data-mi-pin="${k}"/>${metrics[k].label}</label>`).join("")}</div></section>
+  <section class="mi-options" aria-label="Пороги температуры"><h3>Пороги температуры</h3><form class="mi-limits"><label>Предупреждение, °C<input name="warning" type="number" min="0" max="255" step="any" required /></label><label>Ошибка, °C<input name="error" type="number" min="0" max="255" step="any" required /></label><button type="submit">Применить</button><small role="status" data-mi-note></small></form></section></div>
+  <section class="mi-detail" aria-label="Выбранный привод"></section></aside></div></div>`;
   root.querySelectorAll<HTMLInputElement>("[data-mi-pin]").forEach((x) => {
     x.checked = pref.pins.includes(x.dataset.miPin as Metric);
   });
+  const temperatureNote = root.querySelector<HTMLElement>(
+    ".mi-temperature-note",
+  )!;
+  function syncTemperatureNote(input: Source | null, readings: typeof values) {
+    temperatureNote.hidden =
+      demo ||
+      input?.connection.status !== "connected" ||
+      readings.some((v) => v.temperature !== undefined);
+  }
+  syncTemperatureNote(source, values);
   const form = root.querySelector<HTMLFormElement>(".mi-limits")!;
   const warning = form.elements.namedItem("warning") as HTMLInputElement;
   const error = form.elements.namedItem("error") as HTMLInputElement;
@@ -139,6 +170,7 @@ export function bindMotors(
       );
     const alarms = root.querySelector<HTMLElement>(".mi-alarms")!;
     // Keep all alarms in a sticky, separately scrollable strip, including hidden/off-screen joints.
+    alarms.hidden = active.length === 0;
     alarms.innerHTML = active.length
       ? `<b>ТЕМПЕРАТУРА · ${active.length}</b>` +
         active
@@ -147,9 +179,9 @@ export function bindMotors(
               `<button type="button" data-alert="${i}" data-mi-id="${i}" data-level="${states[i]}" aria-label="${statusText[states[i]]}: ${labels[i]}, ${numeric(i, "temperature")}">${states[i] === "error" ? "‼" : "▲"} #${pad(i)} · ${numeric(i, "temperature")}</button>`,
           )
           .join("")
-      : `<span>${states.every((s) => s === "unknown") ? "Нет показаний температуры" : states.includes("unknown") ? "На доступных датчиках перегрева нет · часть без данных" : "Нет температурных предупреждений"}</span>`;
+      : "";
     const lineKeys = states.map((s, i) =>
-      measured(metricsFor(pref.mode, pref.pins, s), values[i]),
+      measured(metricsFor(pref.pins, s), values[i]),
     );
     const rowH = Math.max(
       43,
@@ -163,7 +195,7 @@ export function bindMotors(
       callouts: string[] = [];
     columns.forEach((column, side) =>
       column.forEach((i, row) => {
-        const z = zones[i],
+        const [anchorX, anchorY] = labelAnchor(i),
           state = states[i],
           fields = lineKeys[i];
         const y = (height - rowH * 11) / 2 + rowH * row + 2;
@@ -172,7 +204,7 @@ export function bindMotors(
         const ly = y + 16,
           mid = side ? 445 : 35;
         connectors.push(
-          `<path class="mi-wire" data-active="${i === selected}" d="M${z.x},${z.y + dy} L${mid},${ly} H${end}" />`,
+          `<path class="mi-wire" data-active="${i === selected}" d="M${anchorX},${anchorY + dy} L${mid},${ly} H${end}" />`,
         );
         // A missing measurement never gets a card. The unboxed ID is still a
         // keyboard/pointer target for inspecting this physical drive.
@@ -185,7 +217,7 @@ export function bindMotors(
         );
       }),
     );
-    map.innerHTML = `<g transform="translate(0 ${dy})"><image href="${meshUrl}" x="0" y="0" width="480" height="720" /><g class="mi-zones">${zones.map((z, i) => `<path d="${z.path}" data-mi-id="${i}" data-level="${states[i]}" data-active="${i === selected}"><title>${pad(i)} · ${labels[i]}</title></path>`).join("")}</g></g>${connectors.join("")}${callouts.join("")}`;
+    map.innerHTML = `<g transform="translate(0 ${dy})">${modelImage}${modelParts(selected, states)}</g>${connectors.join("")}${callouts.join("")}`;
     const mini = root.querySelector<SVGSVGElement>(".mi-mini")!;
     const tags: string[] = [],
       leaders: string[] = [];
@@ -193,18 +225,18 @@ export function bindMotors(
       column.forEach((i, row) => {
         if (values[i].temperature === undefined) return;
         const temperature = numeric(i, "temperature");
-        const z = zones[i],
+        const [anchorX, anchorY] = labelAnchor(i),
           x = side ? 430 : 50,
           y = 134 + row * 44;
         leaders.push(
-          `<path class="mi-wire" data-active="${i === selected}" d="M${z.x},${z.y} L${side ? 414 : 66},${y + 10} H${x}"/>`,
+          `<path class="mi-wire" data-active="${i === selected}" d="M${anchorX},${anchorY} L${side ? 414 : 66},${y + 10} H${x}"/>`,
         );
         tags.push(
           `<button type="button" class="mi-minitag" data-mi-id="${i}" data-level="${states[i]}" aria-pressed="${i === selected}" aria-label="Привод ${i}: ${labels[i]}, ${temperature}, ${statusText[states[i]]}" style="left:${((x + 40) * 100) / 560}%;top:${((y + 10 - 100) * 100) / 520}%">${temperature}</button>`,
         );
       }),
     );
-    mini.innerHTML = `<image href="${meshUrl}" width="480" height="720"/><g class="mi-mini-zones">${zones.map((z, i) => `<path d="${z.path}" data-mi-id="${i}" data-level="${states[i]}" data-active="${i === selected}"><title>${pad(i)} · ${labels[i]}</title></path>`).join("")}</g>${leaders.join("")}`;
+    mini.innerHTML = `${modelImage}${modelParts(selected, states, true)}${leaders.join("")}`;
     root.querySelector(".mi-mini-tags")!.innerHTML = tags.join("");
     root.querySelector(".mi-rows")!.innerHTML = lineKeys
       .map((fields, i) =>
@@ -223,12 +255,7 @@ export function bindMotors(
   }
   root.addEventListener("change", (e) => {
     const target = e.target;
-    if (target instanceof HTMLSelectElement && isMetric(target.value))
-      pref.mode = target.value;
-    else if (
-      target instanceof HTMLInputElement &&
-      isMetric(target.dataset.miPin)
-    ) {
+    if (target instanceof HTMLInputElement && isMetric(target.dataset.miPin)) {
       const k = target.dataset.miPin;
       pref.pins = target.checked
         ? [...new Set([...pref.pins, k])]
@@ -246,8 +273,7 @@ export function bindMotors(
     }
     pref.warning = warning.valueAsNumber;
     pref.error = error.valueAsNumber;
-    root.querySelector("[data-mi-note]")!.textContent =
-      "Пороги применены ко всем приводам.";
+    root.querySelector("[data-mi-note]")!.textContent = "";
     persist();
     render();
   });
@@ -256,11 +282,16 @@ export function bindMotors(
     const choice = target.closest<HTMLElement | SVGElement>("[data-mi-id]");
     if (!choice) return;
     selected = Number(choice.dataset.miId);
+    const klass = keyboard
+      ? [
+          ".mi-call",
+          ".mi-minitag",
+          ".mi-rowbtn",
+          ".mi-mini .mi-model-parts path",
+        ].find((c) => choice.matches(c))
+      : undefined;
     render();
     if (keyboard) {
-      const klass = [".mi-call", ".mi-minitag", ".mi-rowbtn"].find((c) =>
-        choice.matches(c),
-      );
       const selectors = [klass, ".mi-rowbtn", ".mi-minitag", ".mi-call"].filter(
         Boolean,
       );
@@ -279,7 +310,7 @@ export function bindMotors(
   root.addEventListener("keydown", (e) => {
     if (
       e.target instanceof Element &&
-      e.target.closest(".mi-call") &&
+      e.target.closest(".mi-call, .mi-mini .mi-model-parts path") &&
       (e.key === "Enter" || e.key === " ")
     ) {
       e.preventDefault();
@@ -287,4 +318,30 @@ export function bindMotors(
     }
   });
   render();
+  return (snapshot) => {
+    const next = zones.map((_, i) => motorValues(i, demo, snapshot));
+    syncTemperatureNote(snapshot, next);
+    if (JSON.stringify(next) === JSON.stringify(values)) return;
+    const focus = document.activeElement;
+    const variant =
+      focus instanceof Element && root.contains(focus)
+        ? [
+            ".mi-call",
+            ".mi-minitag",
+            ".mi-rowbtn",
+            ".mi-mini .mi-model-parts path",
+            "[data-alert]",
+          ].find((selector) => focus.matches(selector))
+        : undefined;
+    const driveId = variant && focus?.getAttribute("data-mi-id");
+    values = next;
+    render();
+    if (variant && driveId !== null && driveId !== undefined) {
+      root
+        .querySelector<HTMLElement | SVGElement>(
+          `${variant}[data-mi-id="${driveId}"]`,
+        )
+        ?.focus({ preventScroll: true });
+    }
+  };
 }

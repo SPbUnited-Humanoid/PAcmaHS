@@ -1,4 +1,5 @@
 export const panels = {
+  behavior: { title: "Игровые развилки", min: [300, 240] },
   motors: { title: "K1 · Моторы", min: [338, 328] },
   joints: { title: "Robot Status", min: [306, 226] },
   camera: { title: "Camera", min: [390, 236] },
@@ -133,9 +134,17 @@ export function dock(
   moving: Panel,
   target: Panel,
   edge: Edge,
+  compact = false,
 ): Layout {
   if (moving === target || !contains(node, moving) || !contains(node, target))
     return node;
+  if (compact && (edge === "top" || edge === "bottom")) {
+    // In a stack, adjacent panels can belong to different wide-layout splits.
+    // Rebuilding those splits for an unchanged order would move them on resize.
+    const order = orderedPanels(node);
+    const adjacent = order.indexOf(target) + (edge === "top" ? -1 : 1);
+    if (order[adjacent] === moving) return node;
+  }
   const rest = remove(node, moving);
   if (!rest) return node;
   const axis = edge === "left" || edge === "right" ? "row" : "column";

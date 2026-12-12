@@ -13,31 +13,7 @@ function Assert-Signature($Path) {
     }
 }
 
-function Test-InstalledLayout($Path, $Mode) {
-    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-    $listener.Start()
-    try {
-        $port = $listener.LocalEndpoint.Port
-    } finally {
-        $listener.Stop()
-    }
-    $app = Start-Process -FilePath $Path -WorkingDirectory (Split-Path $Path) -PassThru -Environment @{
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"
-    }
-    try {
-        node (Join-Path $PSScriptRoot 'windows-layout-smoke.mjs') $port $Mode
-        if ($LASTEXITCODE -ne 0) { throw "Installed layout check ($Mode) failed with $LASTEXITCODE." }
-        $app.Refresh()
-        if ($app.HasExited) { throw "App exited early with $($app.ExitCode)." }
-    } finally {
-        $app.Refresh()
-        if (-not $app.HasExited -and (-not $app.CloseMainWindow() -or -not $app.WaitForExit(5000))) {
-            Stop-Process -Id $app.Id
-            if (-not $app.WaitForExit(5000)) { throw 'The smoke-test app did not stop.' }
-        }
-    }
-}
-
+$appSmoke = Join-Path $PSScriptRoot 'windows-app-smoke.ps1'
 $installers = @(Get-ChildItem -LiteralPath $PackageDir -File -Filter '*-setup.exe')
 if ($installers.Count -ne 1) { throw 'Expected exactly one Inno Setup installer.' }
 if ($installers[0].Length -gt 64MB) { throw 'Preview exceeds 64 MiB; check that it does not embed the full WebView2 Runtime.' }
@@ -66,7 +42,7 @@ if ((Get-FileHash $legacy).Hash -ne 'e0f48d7f49ea231c7de1ebc5db96793ec0d9dd30c8a
 }
 Invoke-Installer $legacy "/S /D=$legacyDir"
 if (-not (Test-Path $legacyKey)) { throw 'The public NSIS installer did not register the application.' }
-Test-InstalledLayout $legacyBinary 'seed'
+& $appSmoke $legacyBinary 'seed'
 Set-Content -LiteralPath $profileMarker -Value 'preserve-layout-profile' -NoNewline
 
 $argsForSetup = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$currentDir`" /LOG=`"$scratch\setup.log`""
@@ -93,12 +69,14 @@ try {
     foreach ($path in @($binary, $reader, (Join-Path $currentDir 'licenses/cyclonedds-LICENSE'), (Join-Path $currentDir 'licenses/cyclonedds-NOTICE.md'))) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing installed file $path." }
     }
+    node (Join-Path $PSScriptRoot 'bundle-resources.mjs') verify $currentDir
+    if ($LASTEXITCODE -ne 0) { throw 'Installed Inno resources do not match the Tauri manifest.' }
     if ($RequireSignature) { Assert-Signature $binary; Assert-Signature $reader }
     if ((& $reader --protocol-version) -ne '1' -or $LASTEXITCODE -ne 0) { throw 'The installed K1 helper did not report protocol v1.' }
 
-    Test-InstalledLayout $binary 'verify'
+    & $appSmoke $binary 'verify'
     Invoke-Installer $installer $argsForSetup
-    Test-InstalledLayout $binary 'verify'
+    & $appSmoke $binary 'verify'
     if ((Get-Content -LiteralPath $profileMarker -Raw) -ne 'preserve-layout-profile') { throw 'Update changed the existing profile.' }
 
     $uninstaller = (Get-ItemProperty -LiteralPath $innoKey -Name UninstallString).UninstallString.Trim('"')

@@ -57,6 +57,14 @@ test("docking nests a new split without duplicates and closing collapses its par
   assert.equal(dock(original, "head", "head", "right"), original);
 });
 
+test("only compact docking ignores a drop in the current stack position", () => {
+  const tree = presets[0].tree;
+  assert.equal(dock(tree, "camera", "joints", "bottom", true), tree);
+  assert.equal(dock(tree, "joints", "camera", "top", true), tree);
+  assert.notEqual(dock(tree, "camera", "joints", "top", true), tree);
+  assert.notEqual(dock(tree, "camera", "joints", "bottom"), tree);
+});
+
 test("sash movement cannot squeeze either side below its minimum", () => {
   const row = split("row", 0.5, panel("camera"), panel("motion"));
   assert.equal(resizePosition(row, 1000, -100), 390);
