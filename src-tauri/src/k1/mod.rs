@@ -107,6 +107,19 @@ impl K1Core {
         Ok(session.snapshot())
     }
 
+    pub fn selected_bridge(&self, robot_id: &str) -> Option<(Ipv4Addr, Instant)> {
+        let session = self.session();
+        match &*session {
+            Session::Studio {
+                profile,
+                host,
+                started,
+                ..
+            } if profile.id == robot_id => Some((*host, *started)),
+            _ => None,
+        }
+    }
+
     pub fn command_target(&self, robot_id: &str) -> Option<(Ipv4Addr, Instant)> {
         let session = self.session();
         let Session::Studio {

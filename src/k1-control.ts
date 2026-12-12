@@ -3,6 +3,7 @@ import {
   availableK1Profiles,
   readK1Agents,
   setK1Mode,
+  runK1Action,
   type K1Snapshot,
   type K1AgentInventory,
 } from "./k1-client";
@@ -54,13 +55,6 @@ export function k1ControlMarkup(): string {
       <div class="k1-mode-grid">
         ${modes.map(([id, label]) => `<button type="button" data-k1-mode="${id}" aria-pressed="false"><strong>${label}</strong><small>${id}</small></button>`).join("")}
       </div>
-      <div data-k1-confirm hidden>
-        <p data-k1-confirm-label></p>
-        <div class="k1-control-buttons">
-          <button type="button" data-k1-confirm-send>Подтвердить</button>
-          <button type="button" data-k1-confirm-cancel>Отмена</button>
-        </div>
-      </div>
     </section>
     <section class="k1-control-group k1-control-actions" aria-labelledby="k1-actions-title">
       <h3 id="k1-actions-title">Действия</h3>
@@ -68,6 +62,13 @@ export function k1ControlMarkup(): string {
         ${actions.map(([id, label]) => `<button type="button" data-k1-action="${id}">${label}</button>`).join("")}
       </div>
     </section>
+      <div data-k1-confirm hidden>
+        <p data-k1-confirm-label></p>
+        <div class="k1-control-buttons">
+          <button type="button" data-k1-confirm-send>Подтвердить</button>
+          <button type="button" data-k1-confirm-cancel>Отмена</button>
+        </div>
+      </div>
     <p class="k1-control-result" role="status" data-k1-control-result></p>
   </div>`;
 }
@@ -105,11 +106,14 @@ export function bindK1Control(
   )!;
   let selected: K1Snapshot["profile"];
   let requestedMode: Mode | undefined;
+  let requestedAction: "stand" | "lie" | undefined;
+  let canRunActions = false;
   let pending = false;
   let epoch = 0;
   let request = 0;
   function cancel() {
     requestedMode = undefined;
+    requestedAction = undefined;
     confirmation.hidden = true;
   }
   root
@@ -121,16 +125,28 @@ export function bindK1Control(
   confirmSend.addEventListener("click", async () => {
     const target = selected;
     const next = requestedMode;
-    if (!target || !next || pending || !root.isConnected) return;
+    const action = requestedAction;
+    if (
+      !target ||
+      (!next && !action) ||
+      (action && !canRunActions) ||
+      pending ||
+      !root.isConnected
+    )
+      return;
     const run = epoch;
     cancel();
     pending = true;
     show();
-    result.textContent = `Отправляю ${next}…`;
+    const label = action ? (action === "stand" ? "Встать" : "Лечь") : next!;
+    result.textContent = `Отправляю: ${label}…`;
     try {
-      await setK1Mode(target.id, next);
+      if (action) await runK1Action(target.id, action);
+      else await setK1Mode(target.id, next!);
       if (root.isConnected && run === epoch)
-        result.textContent = `K1 принял команду ${next}. Фактический режим не считывается.`;
+        result.textContent = action
+          ? `K1 принял действие «${label}».`
+          : `K1 принял команду ${next}. Фактический режим не считывается.`;
     } catch (error) {
       if (root.isConnected && run === epoch)
         result.textContent =
@@ -171,8 +187,11 @@ export function bindK1Control(
     }
     for (const button of actionButtons) {
       const action = actions.find(([id]) => id === button.dataset.k1Action);
-      button.disabled =
-        !demo || !action?.[2].some((allowed) => allowed === mode);
+      button.disabled = demo
+        ? !action?.[2].some((allowed) => allowed === mode)
+        : !canRunActions ||
+          pending ||
+          (action?.[0] !== "stand" && action?.[0] !== "lie");
     }
   }
   function update(snapshot?: K1Snapshot | null) {
@@ -186,7 +205,14 @@ export function bindK1Control(
         : connected
           ? "read-only"
           : "offline";
-    if (lastSource === state && selected?.id === next?.id) return;
+    const nextActions = !!next && snapshot?.canRunRobotActions === true;
+    if (
+      lastSource === state &&
+      selected?.id === next?.id &&
+      canRunActions === nextActions
+    )
+      return;
+    canRunActions = nextActions;
     if (lastSource) result.textContent = "";
     lastSource = state;
     selected = next;
@@ -203,7 +229,9 @@ export function bindK1Control(
     help.textContent = demo
       ? "Режимы и действия меняются только здесь. Робот не получает команды."
       : next
-        ? "Можно сменить режим. Действия и джойстики пока не отправляются на K1."
+        ? nextActions
+          ? "Доступны режимы, «Встать» и «Лечь». Джойстики не подключены."
+          : "Для действий подключись через подготовку мостов по SSH."
         : connected
           ? "Команды доступны только при подключении через штатный профиль K1."
           : "Подключись к K1 для смены режима.";
@@ -283,9 +311,11 @@ export function bindK1Control(
       if (!next) return;
       if (!demo) {
         if (!selected || pending) return;
+        requestedAction = undefined;
         requestedMode = next[0];
         confirmLabel.textContent = `${selected.label}: ${next[1]} (${next[0]})? Робот может начать движение или потерять опору.`;
         confirmation.hidden = false;
+        confirmSend.scrollIntoView({ block: "nearest" });
         return;
       }
       mode = next[0];
@@ -295,7 +325,22 @@ export function bindK1Control(
   for (const button of actionButtons)
     button.addEventListener("click", () => {
       const action = actions.find(([id]) => id === button.dataset.k1Action);
-      if (!demo || !action?.[2].some((allowed) => allowed === mode)) return;
+      if (!demo) {
+        if (
+          !selected ||
+          !canRunActions ||
+          pending ||
+          (action?.[0] !== "stand" && action?.[0] !== "lie")
+        )
+          return;
+        requestedMode = undefined;
+        requestedAction = action[0];
+        confirmLabel.textContent = `${selected.label}: ${action[1]}? Убедись, что рядом нет людей.`;
+        confirmation.hidden = false;
+        confirmSend.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      if (!action?.[2].some((allowed) => allowed === mode)) return;
       if (action[0] === "stand") mode = "PREP";
       if (action[0] === "lie") mode = "DAMP";
       result.textContent = `Демо: ${action[1]}.`;

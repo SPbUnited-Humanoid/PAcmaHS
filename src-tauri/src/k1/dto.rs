@@ -171,6 +171,11 @@ pub struct K1Snapshot {
     pub stock_preview_at_ms: Option<u64>,
     #[serde(rename = "canSetRobotMode", skip_serializing_if = "std::ops::Not::not")]
     pub can_set_robot_mode: bool,
+    #[serde(
+        rename = "canRunRobotActions",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub can_run_robot_actions: bool,
     pub joints: Readout<Vec<JointReading>>,
     pub camera: Readout<CameraFrame>,
     pub motion: Unavailable,
@@ -188,6 +193,7 @@ impl K1Snapshot {
             profile: None,
             stock_preview_at_ms: None,
             can_set_robot_mode: false,
+            can_run_robot_actions: false,
             connection,
             joints: Readout::Unavailable { reason },
             camera: Readout::Unavailable {

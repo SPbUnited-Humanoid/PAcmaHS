@@ -1,7 +1,71 @@
 //! Starts only the already-installed Booster Studio bridges on a pinned K1.
 use russh::{ChannelMsg, client, keys};
 use std::{net::Ipv4Addr, path::PathBuf, sync::Arc, time::Duration};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use zeroize::Zeroizing;
+
+pub struct MotionPipe(client::Handle<PinnedHost>, bool);
+impl MotionPipe {
+    pub fn is_open(&self) -> bool {
+        self.1 && !self.0.is_closed()
+    }
+    pub async fn run_action(
+        &self,
+        action: MotionAction,
+        still_selected: impl FnOnce() -> bool,
+    ) -> Result<(), &'static str> {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let channel = self
+                .0
+                .channel_open_direct_tcpip("127.0.0.1", 8051, "127.0.0.1", 0)
+                .await
+                .map_err(|_| "SSH не открыл локальный канал движения K1.")?;
+            if !still_selected() {
+                return Err("Подключение изменилось, команда не отправлена.");
+            }
+            send_action(&mut channel.into_stream(), action).await
+        })
+        .await
+        .map_err(|_| "Ответ на действие не получен. Перед повтором проверь положение K1.")?
+    }
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionAction {
+    Stand,
+    Lie,
+}
+
+async fn send_action(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    action: MotionAction,
+) -> Result<(), &'static str> {
+    let payload: &[u8] = match action {
+        MotionAction::Stand => br#"{"cmd":"GetUp","params":{}}"#,
+        MotionAction::Lie => br#"{"cmd":"LieDown","params":{}}"#,
+    };
+    let err = |_| "Мост движения не подтвердил действие. Проверь положение K1.";
+    let mut packet = (payload.len() as u32).to_le_bytes().to_vec();
+    packet.extend_from_slice(payload);
+    stream.write_all(&packet).await.map_err(err)?;
+    stream.flush().await.map_err(err)?;
+    let len = stream.read_u32_le().await.map_err(err)? as usize;
+    if !(1..=4096).contains(&len) {
+        return Err("Неверный ответ моста движения K1.");
+    }
+    let mut data = vec![0; len];
+    stream.read_exact(&mut data).await.map_err(err)?;
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        status_code: u16,
+    }
+    match serde_json::from_slice::<Reply>(&data) {
+        Ok(Reply { status_code: 200 }) => Ok(()),
+        Ok(_) => Err("K1 отклонил действие. Проверь текущий режим робота."),
+        Err(_) => Err("Неверный ответ моста движения K1."),
+    }
+}
 
 const START: &str = include_str!("k1_start_bridges.sh");
 
@@ -38,7 +102,7 @@ pub async fn start(
     address: Ipv4Addr,
     known_hosts: PathBuf,
     password: Zeroizing<String>,
-) -> Result<(), &'static str> {
+) -> Result<MotionPipe, &'static str> {
     if !address.is_private() || password.is_empty() || password.len() > 256 {
         return Err("Для запуска мостов нужен локальный профиль K1 и пароль SSH.");
     }
@@ -51,7 +115,7 @@ async fn run(
     address: Ipv4Addr,
     known_hosts: PathBuf,
     password: Zeroizing<String>,
-) -> Result<(), &'static str> {
+) -> Result<MotionPipe, &'static str> {
     let matched = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let handler = PinnedHost {
         address,
@@ -59,7 +123,8 @@ async fn run(
         matched: matched.clone(),
     };
     let config = Arc::new(client::Config {
-        inactivity_timeout: Some(Duration::from_secs(12)),
+        keepalive_interval: Some(Duration::from_secs(4)),
+        keepalive_max: 3,
         ..Default::default()
     });
     let mut session = tokio::time::timeout(
@@ -96,7 +161,21 @@ async fn run(
     let mut seen: usize = 0;
     while let Some(event) = channel.wait().await {
         match event {
-            ChannelMsg::ExitStatus { exit_status: 0 } => return Ok(()),
+            ChannelMsg::ExitStatus { exit_status: 0 } => {
+                let ready = match tokio::time::timeout(
+                    Duration::from_secs(2),
+                    session.channel_open_direct_tcpip("127.0.0.1", 8051, "127.0.0.1", 0),
+                )
+                .await
+                {
+                    Ok(Ok(forward)) => {
+                        let _ = forward.close().await;
+                        true
+                    }
+                    _ => false,
+                };
+                return Ok(MotionPipe(session, ready));
+            }
             ChannelMsg::ExitStatus { exit_status: 21 } => {
                 return Err("Штатный ROS-мост K1 не запустился или не открыл порт.");
             }
@@ -132,6 +211,32 @@ mod tests {
         let mut wire = b"\0\0\0\x0bssh-ed25519\0\0\0 ".to_vec();
         wire.extend_from_slice(&[byte; 32]);
         format!("ssh-ed25519 {}", STANDARD.encode(wire))
+    }
+
+    #[tokio::test]
+    async fn actions_send_one_bounded_request_over_the_motion_stream() {
+        for (action, name, code) in [
+            (MotionAction::Stand, "GetUp", 200),
+            (MotionAction::Lie, "LieDown", 400),
+        ] {
+            let (mut client, mut server) = tokio::io::duplex(128);
+            let handled = tokio::spawn(async move {
+                let n = server.read_u32_le().await.unwrap() as usize;
+                let mut payload = vec![0; n];
+                server.read_exact(&mut payload).await.unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&payload).unwrap(),
+                    serde_json::json!({"cmd":name,"params":{}})
+                );
+                let reply =
+                    serde_json::to_vec(&serde_json::json!({"status_code":code,"body":"{}"}))
+                        .unwrap();
+                server.write_u32_le(reply.len() as u32).await.unwrap();
+                server.write_all(&reply).await.unwrap();
+            });
+            assert_eq!(send_action(&mut client, action).await.is_ok(), code == 200);
+            handled.await.unwrap();
+        }
     }
 
     #[tokio::test]

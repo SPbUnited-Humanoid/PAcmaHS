@@ -11,14 +11,46 @@ use pacmahs::k1::{ConnectRequest, K1Core, K1Snapshot, RobotBindings, RobotChoice
 use std::path::PathBuf;
 use tauri::{Manager, RunEvent, State};
 
+type K1Pin = (std::net::Ipv4Addr, std::time::Instant);
+#[derive(Default)]
+struct K1Motion(std::sync::Mutex<Option<(K1Pin, std::sync::Arc<k1_bootstrap::MotionPipe>)>>);
+static K1_COMMAND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+impl K1Motion {
+    fn clear(&self) {
+        self.0.lock().unwrap().take();
+    }
+    fn pipe(&self, pin: K1Pin) -> Option<std::sync::Arc<k1_bootstrap::MotionPipe>> {
+        self.0
+            .lock()
+            .ok()?
+            .as_ref()
+            .filter(|(saved, pipe)| *saved == pin && pipe.is_open())
+            .map(|(_, pipe)| pipe.clone())
+    }
+    fn enrich(&self, core: &K1Core, mut snapshot: K1Snapshot) -> K1Snapshot {
+        snapshot.can_run_robot_actions = snapshot.can_set_robot_mode
+            && snapshot
+                .profile
+                .as_ref()
+                .and_then(|p| core.command_target(&p.id))
+                .and_then(|pin| self.pipe(pin))
+                .is_some();
+        if snapshot.profile.is_none() {
+            self.clear();
+        }
+        snapshot
+    }
+}
+
 #[tauri::command(async)]
-fn k1_get_snapshot(core: State<'_, K1Core>) -> K1Snapshot {
-    core.snapshot()
+fn k1_get_snapshot(core: State<'_, K1Core>, motion: State<'_, K1Motion>) -> K1Snapshot {
+    motion.enrich(&core, core.snapshot())
 }
 
 #[tauri::command(async)]
 fn k1_connect(
     core: State<'_, K1Core>,
+    motion: State<'_, K1Motion>,
     updates: State<'_, app_update::Updates>,
     request: ConnectRequest,
 ) -> K1Snapshot {
@@ -26,6 +58,7 @@ fn k1_connect(
     if let Ok(installing) = gate
         && !*installing
     {
+        motion.clear();
         return core.connect_from_ui(request);
     }
     core.snapshot()
@@ -69,12 +102,17 @@ fn k1_list_profiles(app: tauri::AppHandle) -> Result<K1Choices, String> {
 async fn k1_connect_pinned(
     app: tauri::AppHandle,
     core: State<'_, K1Core>,
+    motion: State<'_, K1Motion>,
     updates: State<'_, app_update::Updates>,
     robot_id: String,
     bridge_password: Option<String>,
 ) -> Result<K1Snapshot, String> {
     let path = k1_profile_path(&app)?;
-    let bootstrap_ip = if let Some(password) = bridge_password {
+    let _operation = K1_COMMAND
+        .try_lock()
+        .map_err(|_| "Дождись завершения команды K1.")?;
+    motion.clear();
+    let bootstrap = if let Some(password) = bridge_password {
         use zeroize::Zeroizing;
         let password = Zeroizing::new(password);
         static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -98,8 +136,8 @@ async fn k1_connect_pinned(
             .map_err(|_| "Не удалось найти known_hosts.")?
             .join(".ssh")
             .join("known_hosts");
-        k1_bootstrap::start(ip, known_hosts, password).await?;
-        Some(ip)
+        let pipe = k1_bootstrap::start(ip, known_hosts, password).await?;
+        Some((ip, pipe))
     } else {
         None
     };
@@ -110,14 +148,22 @@ async fn k1_connect_pinned(
     if *gate {
         return Err("Дождись завершения обновления приложения.".into());
     }
-    core.connect_pinned(&robot_id, || {
+    let bootstrap_ip = bootstrap.as_ref().map(|(ip, _)| *ip);
+    let snapshot = core.connect_pinned(&robot_id, || {
         let profiles = RobotBindings::load(&path)
             .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
         if bootstrap_ip.is_some() && profiles.studio_bridge_ipv4(&robot_id) != bootstrap_ip {
             return Err("Профиль K1 изменился во время подготовки.".into());
         }
         Ok((profiles, packaged_k1_reader()?))
-    })
+    })?;
+    if let Some((ip, pipe)) = bootstrap
+        && let Some(pin) = core.selected_bridge(&robot_id)
+        && pin.0 == ip
+    {
+        *motion.0.lock().unwrap() = Some((pin, std::sync::Arc::new(pipe)));
+    }
+    Ok(motion.enrich(&core, snapshot))
 }
 
 #[tauri::command]
@@ -162,8 +208,7 @@ async fn k1_set_mode(
     robot_id: String,
     mode: pacmahs::k1_agent_mgr::RobotMode,
 ) -> Result<(), String> {
-    static PENDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _pending = PENDING
+    let _pending = K1_COMMAND
         .try_lock()
         .map_err(|_| "Предыдущая команда ещё выполняется.")?;
     let (ip, session) = core
@@ -183,8 +228,40 @@ async fn k1_set_mode(
         .map_err(|error| format!("K1 не подтвердил команду: {error}. Проверь фактический режим; автоматически не повторяю."))
 }
 
+#[tauri::command]
+async fn k1_robot_action(
+    core: State<'_, K1Core>,
+    motion: State<'_, K1Motion>,
+    updates: State<'_, app_update::Updates>,
+    robot_id: String,
+    action: k1_bootstrap::MotionAction,
+) -> Result<(), String> {
+    let _pending = K1_COMMAND
+        .try_lock()
+        .map_err(|_| "Предыдущая команда ещё выполняется.")?;
+    let pin = core.command_target(&robot_id).ok_or("K1 не подключён.")?;
+    let pipe = motion
+        .pipe(pin)
+        .ok_or("Переподключись через подготовку мостов по SSH.")?;
+    let still_selected = || {
+        updates
+            .installing
+            .lock()
+            .is_ok_and(|installing| !*installing)
+            && core.command_target(&robot_id) == Some(pin)
+            && motion.pipe(pin).is_some()
+    };
+    if !still_selected() {
+        return Err("Подключение изменилось или идёт обновление.".into());
+    }
+    pipe.run_action(action, still_selected)
+        .await
+        .map_err(str::to_string)
+}
+
 #[tauri::command(async)]
-fn k1_disconnect(core: State<'_, K1Core>) -> K1Snapshot {
+fn k1_disconnect(core: State<'_, K1Core>, motion: State<'_, K1Motion>) -> K1Snapshot {
+    motion.clear();
     core.disconnect()
 }
 
@@ -216,10 +293,16 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(app_update::Updates::default())
         .manage(K1Core::default())
+        .manage(K1Motion::default())
         .manage(DualSense::default())
         // A reloaded/replaced renderer has lost its source identity and poll timer.
         // Do not keep a subscriber running behind a UI that starts disconnected.
         .on_page_load(|view, load| {
+            if view.label() == "main"
+                && matches!(load.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                view.state::<K1Motion>().clear();
+            }
             reset_reader_on_page_load(&view.state::<K1Core>(), view.label(), load.event());
         })
         .setup(|app| {
@@ -243,6 +326,7 @@ fn main() {
             k1_connect_pinned,
             k1_read_agents,
             k1_set_mode,
+            k1_robot_action,
             export_layout_backup,
             layout_menu::sync_layout_menu,
             dualsense_snapshot,

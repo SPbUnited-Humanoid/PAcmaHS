@@ -98,6 +98,7 @@
       "summary agent"
       "modes modes"
       "actions actions"
+      "confirmation confirmation"
       "result result";
   }
   .k1-control-summary {
@@ -111,6 +112,9 @@
   }
   .k1-control-actions {
     grid-area: actions;
+  }
+  [data-k1-confirm] {
+    grid-area: confirmation;
   }
   .k1-control-result {
     grid-area: result;
