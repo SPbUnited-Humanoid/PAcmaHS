@@ -14,6 +14,14 @@ use tauri::{Manager, RunEvent, State};
 type K1Pin = (std::net::Ipv4Addr, std::time::Instant);
 #[derive(Default)]
 struct K1Motion(std::sync::Mutex<Option<(K1Pin, std::sync::Arc<k1_bootstrap::MotionPipe>)>>);
+const LIVE_COMMANDS_ENABLED: bool = false;
+fn require_live_commands() -> Result<(), String> {
+    if LIVE_COMMANDS_ENABLED {
+        Ok(())
+    } else {
+        Err("Команды реального K1 отключены. Доступно только чтение.".into())
+    }
+}
 static K1_COMMAND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 impl K1Motion {
     fn clear(&self) {
@@ -28,6 +36,7 @@ impl K1Motion {
             .map(|(_, pipe)| pipe.clone())
     }
     fn enrich(&self, core: &K1Core, mut snapshot: K1Snapshot) -> K1Snapshot {
+        snapshot.can_set_robot_mode &= LIVE_COMMANDS_ENABLED;
         snapshot.can_run_robot_actions = snapshot.can_set_robot_mode
             && snapshot
                 .profile
@@ -208,6 +217,7 @@ async fn k1_set_mode(
     robot_id: String,
     mode: pacmahs::k1_agent_mgr::RobotMode,
 ) -> Result<(), String> {
+    require_live_commands()?;
     let _pending = K1_COMMAND
         .try_lock()
         .map_err(|_| "Предыдущая команда ещё выполняется.")?;
@@ -236,6 +246,7 @@ async fn k1_robot_action(
     robot_id: String,
     action: k1_bootstrap::MotionAction,
 ) -> Result<(), String> {
+    require_live_commands()?;
     let _pending = K1_COMMAND
         .try_lock()
         .map_err(|_| "Предыдущая команда ещё выполняется.")?;
@@ -268,6 +279,7 @@ async fn k1_turn_head(
     pitch: f64,
     yaw: f64,
 ) -> Result<(), String> {
+    require_live_commands()?;
     use std::time::{Duration, Instant};
     static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
     let _pending = K1_COMMAND
@@ -408,4 +420,10 @@ mod session_lifecycle_tests {
             ConnectionStatus::Disconnected
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn rejects_live_commands_after_field_incident() {
+    assert!(require_live_commands().is_err());
 }
