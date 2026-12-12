@@ -239,6 +239,12 @@ for (const viewport of [sizes[0], sizes[3]]) {
       await page.goto(fixture.url);
       const source = page.locator('#dock [data-panel="joints"]');
       const header = source.locator(".panel-header strong");
+      // The status table is real selectable content, unlike the removed sidebar hint.
+      const content = source.locator("tbody td").first();
+      const userSelect = () =>
+        content.evaluate((node) => getComputedStyle(node).userSelect);
+      const initialSelection = await userSelect();
+      assert.notEqual(initialSelection, "none");
       await header.scrollIntoViewIfNeeded();
       const bounds = await header.boundingBox();
       const original = await source.boundingBox();
@@ -280,20 +286,10 @@ for (const viewport of [sizes[0], sizes[3]]) {
       assert.equal(next.x - first.x, 14);
       assert.equal(next.y - first.y, 7);
       assert.equal(await page.evaluate(() => getSelection().toString()), "");
-      assert.equal(
-        await page
-          .locator(".sidebar p")
-          .evaluate((node) => getComputedStyle(node).userSelect),
-        "none",
-      );
+      assert.equal(await userSelect(), "none");
       await page.keyboard.press("Escape");
       assert.equal(await ghost.count(), 0);
-      assert.notEqual(
-        await page
-          .locator(".sidebar p")
-          .evaluate((node) => getComputedStyle(node).userSelect),
-        "none",
-      );
+      assert.equal(await userSelect(), initialSelection);
       await page.mouse.up();
       await settledDock(page);
       assert.deepEqual(await source.boundingBox(), original);

@@ -102,11 +102,6 @@ footer {
   padding: 12px 8px;
   min-width: 0;
 }
-.sidebar p {
-  color: var(--muted);
-  font-size: 11px;
-  margin: 9px 2px;
-}
 .robot {
   display: flex;
   width: 100%;
@@ -608,7 +603,6 @@ dialog form div {
     padding: 8px 4px;
   }
   .sidebar .side-label,
-  .sidebar p,
   .robot span {
     display: none;
   }

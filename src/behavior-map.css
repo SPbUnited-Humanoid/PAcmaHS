@@ -1,0 +1,123 @@
+#behavior-map {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.behavior-map-toolbar {
+  padding: 10px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.behavior-map-toolbar h1 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.behavior-map-toolbar p,
+.behavior-map-source {
+  margin: 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.behavior-map-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.behavior-map-zoom output {
+  min-width: 5ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.behavior-map-scroll,
+.behavior-map-mini-scroll {
+  overflow: auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+.behavior-map-scroll .behavior-map-art,
+.behavior-map-mini-scroll .behavior-map-art {
+  display: block;
+  height: auto;
+}
+
+.behavior-map-scroll .behavior-map-art {
+  inline-size: min(1830px, 100%);
+}
+
+.behavior-map-mini-scroll {
+  flex: 1;
+  background: var(--panel);
+}
+
+.behavior-map-mini-scroll .behavior-map-art {
+  inline-size: min(100%, 380px);
+  margin-inline: auto;
+}
+
+.behavior-map-source {
+  padding-inline: 8px;
+}
+
+.behavior-map-scroll:focus-visible,
+.behavior-map-mini-scroll:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Nested groups follow the existing SVG geometry, even after zoom or scroll.
+   The underlying artwork and demo selection never change on pointer input. */
+.behavior-map-art .map-hit {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  pointer-events: fill;
+}
+
+@media (hover: hover) {
+  .behavior-map-art .map-zone:hover > .map-hit {
+    stroke: rgb(182 166 255 / 55%);
+  }
+}
+
+/* The sidebar lists decisions in one column, so the role and branch headers
+   are drawn separately from their children. Follow only those original outlines. */
+@media (hover: hover) {
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="play"]:hover)
+    [data-module="play"]
+    > .map-hit,
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="striker-play"]:hover)
+    [data-module="striker-play"]
+    > .map-hit,
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="keeper-play"]:hover)
+    [data-module="keeper-play"]
+    > .map-hit,
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="freekick"]:hover)
+    [data-module="freekick"]
+    > .map-hit,
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="striker-freekick"]:hover)
+    [data-module="striker-freekick"]
+    > .map-hit,
+  .behavior-map-mini-scroll
+    .behavior-map-art:has([data-parents~="keeper-freekick"]:hover)
+    [data-module="keeper-freekick"]
+    > .map-hit {
+    stroke: rgb(182 166 255 / 42%);
+  }
+}

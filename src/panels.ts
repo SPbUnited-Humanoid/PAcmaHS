@@ -1,4 +1,5 @@
 import { chart } from "./chart";
+import { behaviorMapPanel } from "./behavior-map";
 import type { Panel } from "./layout";
 import { valueOf, type K1Snapshot } from "./k1-client";
 import { joystickMarkup } from "./joystick";
@@ -33,6 +34,7 @@ export function panelContent(
   status: StatusTab,
   snapshot: K1Snapshot | null,
 ): string {
+  if (id === "behavior") return behaviorMapPanel(demo);
   if (id === "motors") return '<div class="mi"></div>';
   const temp = new Map(
     (valueOf(snapshot?.temperatures) ?? []).map((j) => [j.index, j.celsius]),

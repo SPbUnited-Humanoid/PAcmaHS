@@ -74,6 +74,18 @@ test("native layout menu manages the same workspace and removes duplicate contro
       );
     };
     await checkCanvasFillsDashboard();
+    await page.locator('[data-page="behavior-map"]').click();
+    assert.equal(await page.locator("#behavior-map").isVisible(), true);
+    assert.ok(
+      await page.evaluate(() =>
+        window.layoutMenu.panels.some(
+          ({ id, opened }) => id === "behavior" && !opened,
+        ),
+      ),
+    );
+    await native("add:behavior");
+    await page.locator('[data-panel="behavior"]').waitFor();
+    assert.equal(await page.locator("#dashboard").isVisible(), true);
     const motorLayout = await page.evaluate(
       () =>
         window.layoutMenu.entries.find(

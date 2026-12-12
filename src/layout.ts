@@ -1,4 +1,5 @@
 export const panels = {
+  behavior: { title: "Игровые развилки", min: [300, 240] },
   motors: { title: "K1 · Моторы", min: [338, 328] },
   joints: { title: "Robot Status", min: [306, 226] },
   camera: { title: "Camera", min: [390, 236] },
