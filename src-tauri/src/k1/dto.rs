@@ -60,6 +60,7 @@ pub enum Reason {
     LowStateTimeout,
     LowStateStale,
     NoBatterySample,
+    StudioJointsOnly,
     BatteryStale,
     TemperatureMappingUnverified,
     CameraTransportUnverified,

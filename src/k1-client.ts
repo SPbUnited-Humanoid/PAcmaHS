@@ -11,10 +11,10 @@ export type JointReading = {
   index: number;
   name: string;
   positionRad: number;
-  velocityRadS: number;
-  estimatedTorqueNm: number;
-  motorModeRaw: number;
-  motorTemperatureRaw: number;
+  velocityRadS: number | null;
+  estimatedTorqueNm: number | null;
+  motorModeRaw: number | null;
+  motorTemperatureRaw: number | null;
 };
 
 export type K1Snapshot = {
