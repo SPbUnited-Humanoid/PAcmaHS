@@ -25,6 +25,8 @@ export type K1Snapshot = {
   };
   profile?: { id: string; label: string };
   joints: Readout<JointReading[]>;
+  camera: Readout<{ jpegBase64: string }>;
+  odometry: Readout<{ x: number; y: number; theta: number }>;
   temperatures: Readout<{ index: number; celsius: number }[]>;
   battery: Readout<{ percent: number; voltageV: number; currentA: number }>;
   head: { feedback: Readout<{ pitchRad: number; yawRad: number }> };

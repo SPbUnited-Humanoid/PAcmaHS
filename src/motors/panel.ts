@@ -250,7 +250,7 @@ export function bindMotors(
     const readings = available.length
       ? `<dl data-count="${available.length}">${available.map((k) => `<div><dt>${metrics[k].label}</dt><dd data-level="${k === "temperature" ? states[selected] : ""}">${numeric(selected, k)}</dd></div>`).join("")}</dl>`
       : "";
-    const detail = `<small>ВЫБРАННЫЙ ПРИВОД</small><h3>#${pad(selected)} · ${labels[selected]}</h3><code>${zones[selected].joint}</code>${readings}${isCrank(selected) ? "<small>Два физических привода в голени. В текущем источнике доступны только виртуальные углы стопы, не измерения приводов.</small>" : ""}`;
+    const detail = `<small>ВЫБРАННЫЙ ПРИВОД</small><h3>#${pad(selected)} · ${labels[selected]}</h3><code>${zones[selected].joint}</code>${readings}${isCrank(selected) ? "<small>В голени два привода. Угол и скорость стопы не относятся к отдельному приводу.</small>" : ""}`;
     for (const box of root.querySelectorAll(".mi-detail,.mi-compact-detail"))
       box.innerHTML = detail;
   }
