@@ -1,12 +1,28 @@
 import { behaviorMapPage } from "../behavior-map";
 import { dualSenseIndicator } from "../dualsense";
 import { appearanceMarkup } from "./appearance";
+import k1HeadIcon from "./assets/booster-k1-head.svg";
 
 export const shellMarkup = `
   <div class="shell">
-    <aside class="sidebar"><span class="side-label">ROBOTS</span><button class="robot" id="robot">◈ <span>Booster K1<small>Штатный робот</small></span></button><span class="side-label">РАБОЧАЯ ОБЛАСТЬ</span></aside>
+    <aside class="sidebar">
+      <span class="side-label">ROBOTS</span>
+      <button class="robot" id="robot" type="button" aria-haspopup="dialog" aria-controls="k1-new-dialog" aria-label="Новый робот" title="Новый робот"><img class="robot-icon" src="${k1HeadIcon}" width="18" height="18" alt="" /><span>Booster K1<small>+ Новый робот</small></span></button>
+      <div id="connection" class="k1-sidebar" aria-label="Подключение K1">
+        <p id="k1-profile-message" role="status"></p>
+        <div id="k1-robots" class="k1-robots" role="group" aria-label="Сохранённые роботы"></div>
+        <form id="k1-profile-form" hidden>
+          <select id="k1-profile" aria-label="Выбранный робот" hidden></select>
+          <button type="submit" class="primary">Подключиться</button>
+          <button type="button" id="k1-ssh-connect" hidden>Подключиться по SSH</button>
+        </form>
+        <button id="k1-stop" type="button" hidden>Отключиться</button>
+        <button id="preview" type="button">Открыть демо</button>
+      </div>
+
+    </aside>
     <main>
-      <nav class="tabs" aria-label="Рабочая область"><button data-page="dashboard">Booster K1</button><button data-page="connection">Подключение</button><button data-page="behavior-map">Карта поведения</button><button type="button" id="appearance-open" aria-label="Оформление" title="Оформление">Оформление</button></nav>
+      <nav class="tabs" aria-label="Рабочая область"><button data-page="dashboard">Booster K1</button><button data-page="behavior-map">Карта поведения</button><button type="button" id="appearance-open" aria-label="Оформление" title="Оформление">Оформление</button></nav>
       <section id="dashboard">
         <header class="toolbar">
           <label data-web-layout-menu>Раскладка <select id="layouts" aria-label="Выбрать раскладку"></select></label>
@@ -23,12 +39,48 @@ export const shellMarkup = `
         </header>
         <div class="canvas" id="canvas"><div id="dock"></div></div>
       </section>
-      <section id="connection" hidden><div class="connect-card"><p class="side-label">BOOSTER K1</p><h1>Подключение к роботу</h1><p>Только чтение телеметрии. Приложение не отправляет команды на робота.</p><p id="k1-profile-message" role="status"></p><form id="k1-profile-form" hidden><label>Робот <select id="k1-profile" required></select></label> <button type="submit" class="primary">Подключиться</button></form><button id="k1-stop" type="button" hidden>Отключиться</button> <button id="preview">Открыть панели в демо-режиме</button></div></section>
+
       ${behaviorMapPage}
     </main>
   </div>
   <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span>${dualSenseIndicator}</footer>
   ${appearanceMarkup}
+  <dialog id="k1-new-dialog" aria-labelledby="k1-new-title">
+    <h2 id="k1-new-title">Роботы K1</h2>
+    <div class="k1-manage-tabs" aria-label="Управление списком">
+      <button type="button" id="k1-tab-new" aria-pressed="true">Новый робот</button>
+      <button type="button" id="k1-tab-saved" aria-pressed="false">Сохранённые</button>
+    </div>
+    <form id="k1-new-form">
+      <label>Имя <input id="k1-new-name" value="Booster K1" maxlength="80" required></label>
+      <label>IP-адрес <input id="k1-new-address" placeholder="Например, 192.168.1.20" maxlength="15" inputmode="decimal" autocomplete="off" required></label>
+      <p>Робот и компьютер должны быть в одной локальной сети.</p>
+      <p id="k1-new-error" role="status"></p>
+      <div><button id="k1-new-cancel" type="button">Отмена</button><button id="k1-new-submit" class="primary" type="submit">Добавить и подключить</button></div>
+    </form>
+    <form id="k1-saved-form" hidden>
+      <label>Робот <select id="k1-saved-profile"></select></label>
+      <label>Имя <input id="k1-saved-name" maxlength="80" required></label>
+      <p id="k1-saved-status" role="status"></p>
+      <div id="k1-delete-warning" hidden>
+        <p>Удалить робота из списка PAcmaHS? На самом роботе ничего не изменится.</p>
+        <button type="button" id="k1-delete-no">Не удалять</button>
+        <button type="button" id="k1-delete-yes">Удалить из списка</button>
+      </div>
+      <div><button type="button" id="k1-saved-close">Закрыть</button><button type="button" id="k1-saved-delete">Удалить…</button><button type="submit" class="primary" id="k1-saved-save">Сохранить имя</button></div>
+    </form>
+  </dialog>
+  <dialog id="k1-ssh-dialog" aria-labelledby="k1-ssh-title">
+    <form id="k1-ssh-form">
+      <h2 id="k1-ssh-title">Подключение по SSH</h2>
+      <p id="k1-ssh-target"></p>
+      <label>Имя пользователя <input id="k1-ssh-user" value="booster" autocomplete="username" maxlength="32" required></label>
+      <label>Пароль <input id="k1-ssh-password" type="password" maxlength="256" autocomplete="off" required></label>
+      <p id="k1-ssh-working" role="status" hidden><span class="k1-spinner" aria-hidden="true"></span> Подключаюсь к K1…</p>
+      <p id="k1-ssh-error" role="alert"></p>
+      <div><button id="k1-ssh-cancel" type="button">Отмена</button><button id="k1-ssh-submit" class="primary" type="submit">Подключиться</button></div>
+    </form>
+  </dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-label"><form method="dialog"><p id="confirm-label"></p><div><button value="cancel" autofocus>Отмена</button><button value="accept" class="primary">Подтвердить</button></div></form></dialog>
   <dialog id="import-dialog" aria-labelledby="import-title"><form method="dialog"><h2 id="import-title">Импорт раскладок</h2><p>Выбери ранее сохранённый JSON.</p><div><button value="cancel">Отмена</button><button type="button" class="primary" id="choose-import">Выбрать файл…</button></div></form></dialog>
   <dialog id="save-dialog"><form><h2>Сохранить раскладку</h2><label>Название<input id="name" maxlength="60" required autocomplete="off"></label><p id="save-error" role="status"></p><div><button type="button" id="cancel">Отмена</button><button class="primary">Сохранить</button></div></form></dialog>

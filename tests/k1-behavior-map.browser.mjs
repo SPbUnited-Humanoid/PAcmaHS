@@ -206,7 +206,7 @@ test("map hover follows the nested path in full and compact views without changi
     ]);
     assert.equal(await selected.getAttribute("fill"), fill);
     assert.deepEqual(await compact.boundingBox(), bounds);
-    await nav(page, "connection").hover();
+    await page.locator("#robot").hover();
     assert.deepEqual(await hovered(compact), []);
   } finally {
     await page.close();
