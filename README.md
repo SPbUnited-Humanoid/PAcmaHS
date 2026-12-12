@@ -21,6 +21,10 @@ make dev
 
 Откроется [рабочая область Booster K1](docs/k1-workspace.md). Чтобы посмотреть панели с примерами данных, нажмите **Демо**. Физический робот для этого не нужен. Если Make недоступен, выполните `npm ci` и `npm run dev`. [Подготовка среды для Windows, Ubuntu и macOS](docs/development.md)
 
+## Симулятор Booster K1
+
+Выполните `make sim-smoke`, чтобы собрать [стенд NUSim](sim/k1/README.md) и проверить один K1, мяч, ворота и кадры с камеры в Linux-контейнере Docker. Для этой проверки не требуется робот или Booster Studio.
+
 ## Структура
 
 - [src/](src/) содержит фронтенд на TypeScript.

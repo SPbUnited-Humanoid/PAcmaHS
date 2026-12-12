@@ -20,6 +20,9 @@ help:
 	  '  test-ui       Проверить интерфейс в Playwright (Chromium или PACMAHS_BROWSER=webkit)' \
 	  '  graph         Построить локальную карту кода Graphify' \
 	  '  graph-update  Обновить локальную карту, если она нужна в этой ветке' \
+	  '' 'Симулятор Booster K1 (Linux-контейнеры Docker)' \
+	  '  sim-build     Собрать изолированный NUSim с MuJoCo' \
+	  '  sim-smoke     Сравнить физику с камерой и без неё, проверить JPEG' \
 	  '' 'Сборка и установка' \
 	  '  build         Собрать бинарник в src-tauri/target/release/' \
 	  '  run           Открыть окно из готового бинарника без Vite' \
@@ -57,6 +60,12 @@ test-ui:
 build:
 	@npm run build
 
+.PHONY: sim-build sim-smoke
+sim-build:
+	docker build -t pacmahs-k1:sim sim/k1
+
+sim-smoke: sim-build
+	docker run --rm --network none --read-only --cap-drop ALL --entrypoint python pacmahs-k1:sim smoke.py
 
 graph:
 	@graphify extract . --code-only --max-workers 4
