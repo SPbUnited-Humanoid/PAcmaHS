@@ -1,6 +1,7 @@
 mod bindings;
 mod dto;
 mod sdk;
+mod stock_status;
 mod studio;
 mod telemetry;
 
@@ -247,6 +248,41 @@ fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Sna
     if let Some(reason) = state.stopped {
         return snapshot_for(ConnectionStatus::Disconnected, Some(reason));
     }
+    if let Some(status) = &state.telemetry.stock_preview {
+        if now.duration_since(status.instant) >= LOW_STATE_TTL {
+            return snapshot_for(ConnectionStatus::Disconnected, Some(Reason::LowStateStale));
+        }
+        let mut snapshot = snapshot_for(ConnectionStatus::Connected, None);
+        snapshot.stock_preview_at_ms = Some(status.received_at_ms);
+        snapshot.battery = status.value.map_or(
+            Readout::Unavailable {
+                reason: Reason::NoBatterySample,
+            },
+            |percent| {
+                Readout::from_sample(
+                    Source::StockSdk,
+                    status,
+                    BatteryDisplay {
+                        percent,
+                        voltage_v: None,
+                        current_a: None,
+                    },
+                )
+            },
+        );
+        snapshot.camera = state
+            .telemetry
+            .bridge_camera
+            .as_ref()
+            .filter(|frame| now.duration_since(frame.instant) < LOW_STATE_TTL)
+            .map_or(
+                Readout::Unavailable {
+                    reason: Reason::NoCameraFrame,
+                },
+                |frame| Readout::from_sample(Source::StockSdk, frame, frame.value.clone()),
+            );
+        return snapshot;
+    }
     let Some(joints) = &state.telemetry.bridge_joints else {
         return if now.duration_since(started) < FIRST_SAMPLE_TIMEOUT {
             snapshot_for(
@@ -428,7 +464,7 @@ fn battery_readout(
     source: Source,
     telemetry: &Telemetry,
     live_now: Option<Instant>,
-) -> Readout<Battery> {
+) -> Readout<BatteryDisplay> {
     match &telemetry.battery {
         Some(received)
             if live_now.is_some_and(|now| now.duration_since(received.instant) >= BATTERY_TTL) =>
@@ -437,7 +473,7 @@ fn battery_readout(
                 reason: Reason::BatteryStale,
             }
         }
-        Some(received) => Readout::from_sample(source, received, received.value),
+        Some(received) => Readout::from_sample(source, received, received.value.into()),
         None => Readout::Unavailable {
             reason: Reason::NoBatterySample,
         },

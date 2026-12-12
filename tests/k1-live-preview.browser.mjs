@@ -6,10 +6,10 @@ const fixture = workspaceBrowser();
 const camera = '[data-panel="camera"]';
 const frame = camera + " img";
 
-async function withPreview(run) {
+async function withPreview(run, stock = false) {
   const page = await fixture.browser.newPage();
   try {
-    await page.addInitScript(() => {
+    await page.addInitScript((stock) => {
       window.isTauri = true;
       const profile = { id: "blue", label: "K1 синий" };
       const missing = { status: "unavailable", reason: "no_sample" };
@@ -31,10 +31,12 @@ async function withPreview(run) {
         broken = false,
         foreign = false,
         celsius,
+        statusAge = 0,
       } = {}) => ({
         connection: { status: "connected", source: "stock_sdk" },
         profile: foreign ? { ...profile, id: "red" } : profile,
-        joints: sample([{ index: 0, name: "test_yaw" }]),
+        joints: stock ? missing : sample([{ index: 0, name: "test_yaw" }]),
+        ...(stock ? { stockPreviewAtMs: Date.now() - statusAge } : {}),
         head: { feedback: missing },
         imu: missing,
         temperatures: celsius
@@ -42,7 +44,9 @@ async function withPreview(run) {
               celsius.map(([index, celsius]) => ({ index, celsius })),
             ))
           : temperatures,
-        battery: missing,
+        battery: stock
+          ? sample({ percent: 84, voltageV: null, currentA: null })
+          : missing,
         camera:
           picture === null
             ? missing
@@ -79,7 +83,7 @@ async function withPreview(run) {
           return null;
         },
       };
-    });
+    }, stock);
     await page.goto(fixture.url);
     await page.locator("[data-native-layouts]").waitFor();
     const bounds = await page.locator(camera).boundingBox();
@@ -210,3 +214,18 @@ test("live temperature history keeps distinct physical peaks, supports keys and 
       true,
     );
   }));
+
+test("stock camera and charge connect without joints and expire on lost status", () =>
+  withPreview(async (page) => {
+    await checkFrame(page, 0);
+    assert.match(
+      await page.locator("#state").innerText(),
+      /камера и заряд.*84%/,
+    );
+    await reply(page, { statusAge: 4000, picture: 1 });
+    await page.locator(camera + " .offline").waitFor();
+    assert.match(
+      await page.locator("#state").innerText(),
+      /Нет свежих данных K1/,
+    );
+  }, true));

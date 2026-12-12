@@ -24,11 +24,16 @@ export type K1Snapshot = {
     source?: string | null;
   };
   profile?: { id: string; label: string };
+  stockPreviewAtMs?: number;
   joints: Readout<JointReading[]>;
   camera: Readout<{ jpegBase64: string }>;
   odometry: Readout<{ x: number; y: number; theta: number }>;
   temperatures: Readout<{ index: number; celsius: number }[]>;
-  battery: Readout<{ percent: number; voltageV: number; currentA: number }>;
+  battery: Readout<{
+    percent: number;
+    voltageV: number | null;
+    currentA: number | null;
+  }>;
   head: { feedback: Readout<{ pitchRad: number; yawRad: number }> };
   imu: Readout<{ rpy: number[]; gyro: number[]; acc: number[] }>;
 };

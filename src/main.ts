@@ -496,7 +496,9 @@ function showLiveStatus(next: K1Snapshot): void {
   const msg =
     status === "connected"
       ? (liveLabel ?? "Booster K1") +
-        " · только чтение" +
+        (next.stockPreviewAtMs === undefined
+          ? " · только чтение"
+          : " · камера и заряд") +
         (charge === undefined ? "" : ` · заряд ${charge}%`)
       : status === "connecting"
         ? "Ожидаем данные выбранного K1…"
@@ -575,9 +577,10 @@ function publishLive(
   const lowEnd =
     now +
     remaining(
-      next.joints?.status === "available"
-        ? next.joints.sample.receivedAtMs
-        : undefined,
+      next.stockPreviewAtMs ??
+        (next.joints?.status === "available"
+          ? next.joints.sample.receivedAtMs
+          : undefined),
       lowTtlMs,
     );
   const deadlines = independentTopics.flatMap((topic) => {

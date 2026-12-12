@@ -146,15 +146,34 @@ pub struct Odometry {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatteryDisplay {
+    pub percent: f32,
+    pub voltage_v: Option<f32>,
+    pub current_a: Option<f32>,
+}
+impl From<Battery> for BatteryDisplay {
+    fn from(value: Battery) -> Self {
+        Self {
+            percent: value.percent,
+            voltage_v: Some(value.voltage_v),
+            current_a: Some(value.current_a),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
 pub struct K1Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<super::RobotChoice>,
     pub connection: Connection,
+    #[serde(rename = "stockPreviewAtMs", skip_serializing_if = "Option::is_none")]
+    pub stock_preview_at_ms: Option<u64>,
     pub joints: Readout<Vec<JointReading>>,
     pub camera: Readout<CameraFrame>,
     pub motion: Unavailable,
     pub head: HeadModule,
-    pub battery: Readout<Battery>,
+    pub battery: Readout<BatteryDisplay>,
     pub temperatures: Readout<Vec<JointTemperature>>,
     pub imu: Readout<ImuReading>,
     pub odometry: Readout<Odometry>,
@@ -165,6 +184,7 @@ impl K1Snapshot {
         let reason = connection.reason.unwrap_or(Reason::WaitingForLowState);
         Self {
             profile: None,
+            stock_preview_at_ms: None,
             connection,
             joints: Readout::Unavailable { reason },
             camera: Readout::Unavailable {
