@@ -25,6 +25,7 @@ export type K1Snapshot = {
   };
   profile?: { id: string; label: string };
   stockPreviewAtMs?: number;
+  canSetRobotMode?: boolean;
   joints: Readout<JointReading[]>;
   camera: Readout<{ jpegBase64: string }>;
   odometry: Readout<{ x: number; y: number; theta: number }>;
@@ -80,3 +81,8 @@ export type K1AgentInventory = {
 
 export const readK1Agents = (robotId: string): Promise<K1AgentInventory> =>
   invoke("k1_read_agents", { robotId });
+
+export type K1RobotMode = "DAMP" | "PREP" | "WALK" | "SOCCER" | "CUSTOM";
+
+export const setK1Mode = (robotId: string, mode: K1RobotMode): Promise<void> =>
+  invoke("k1_set_mode", { robotId, mode });

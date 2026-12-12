@@ -419,8 +419,7 @@ function cancelLivePoll(): void {
 function applyLive(next: K1Snapshot | null): void {
   snapshot = next;
   const control = panelElements.get("k1control");
-  if (control)
-    k1ControlViews.get(control)?.(next?.connection.status === "connected");
+  if (control) k1ControlViews.get(control)?.(next);
   const now = Date.now();
   liveBatteryHistory.update(next, now);
   liveTemperatureHistory.update(next, now);
@@ -775,7 +774,10 @@ function createPanelDragPreview(
 }
 
 const panelElements = new Map<Panel, HTMLElement>();
-const k1ControlViews = new WeakMap<HTMLElement, (connected: boolean) => void>();
+const k1ControlViews = new WeakMap<
+  HTMLElement,
+  (snapshot?: K1Snapshot | null) => void
+>();
 let cancelDockDrag: (() => void) | undefined;
 
 function beginDockDrag(
@@ -1084,7 +1086,7 @@ function renderPanel(id: Panel): HTMLElement {
       },
     );
     k1ControlViews.set(card, update);
-    update(snapshot?.connection.status === "connected");
+    update(snapshot);
   }
   if (id === "motors")
     motorsView.set(

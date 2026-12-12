@@ -120,6 +120,34 @@ async fn k1_read_agents(
     Ok(inventory)
 }
 
+#[tauri::command]
+async fn k1_set_mode(
+    core: State<'_, K1Core>,
+    updates: State<'_, app_update::Updates>,
+    robot_id: String,
+    mode: pacmahs::k1_agent_mgr::RobotMode,
+) -> Result<(), String> {
+    static PENDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _pending = PENDING
+        .try_lock()
+        .map_err(|_| "Предыдущая команда ещё выполняется.")?;
+    let (ip, session) = core
+        .command_target(&robot_id)
+        .ok_or("Сначала подключись к этому K1 через штатный профиль.")?;
+    let still_selected = || {
+        updates
+            .installing
+            .lock()
+            .is_ok_and(|installing| !*installing)
+            && core.command_target(&robot_id) == Some((ip, session))
+    };
+    if !still_selected() {
+        return Err("Подключение изменилось или идёт обновление.".into());
+    }
+    pacmahs::k1_agent_mgr::set_mode(ip, mode, still_selected).await
+        .map_err(|error| format!("K1 не подтвердил команду: {error}. Проверь фактический режим; автоматически не повторяю."))
+}
+
 #[tauri::command(async)]
 fn k1_disconnect(core: State<'_, K1Core>) -> K1Snapshot {
     core.disconnect()
@@ -179,6 +207,7 @@ fn main() {
             k1_list_profiles,
             k1_connect_pinned,
             k1_read_agents,
+            k1_set_mode,
             export_layout_backup,
             layout_menu::sync_layout_menu,
             dualsense_snapshot,

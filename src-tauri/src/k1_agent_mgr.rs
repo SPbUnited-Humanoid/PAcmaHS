@@ -1,4 +1,4 @@
-//! The stock K1 Agent Manager, restricted to two observed read-only calls.
+//! The stock K1 Agent Manager, with explicitly typed calls.
 //! The caller must pass the native-verified IP of the currently pinned robot.
 use http_body_util::{BodyExt, Full};
 use hyper::{
@@ -55,7 +55,7 @@ impl fmt::Display for AgentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::UnsupportedTarget => "Agent Manager requires the selected robot's private IPv4",
-            Self::Timeout => "Agent Manager read timed out",
+            Self::Timeout => "Agent Manager request timed out",
             Self::Transport => "Agent Manager transport failed",
             Self::Http => "Agent Manager returned an invalid HTTP response",
             Self::Grpc => "Agent Manager RPC did not complete successfully",
@@ -67,15 +67,18 @@ impl fmt::Display for AgentError {
 impl std::error::Error for AgentError {}
 
 #[derive(Clone, Copy)]
-enum ReadApi {
+enum Api {
     Installed = 5102,
     Active = 5103,
+    SetMode = 5115,
 }
 
 #[derive(Clone, PartialEq, Message)]
 struct RequestEnvelope {
     #[prost(message, optional, tag = "1")]
     header: Option<RequestHeader>,
+    #[prost(bytes, tag = "2")]
+    payload: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -135,7 +138,7 @@ struct LocaleName {
 }
 
 /// Reads both values from the same pinned IP, with no redirects or proxy and
-/// a total three-second deadline. There are no generic RPC or write methods.
+/// a total three-second deadline.
 pub async fn read_agents(ip: Ipv4Addr) -> Result<AgentInventory, AgentError> {
     if !ip.is_private() {
         return Err(AgentError::UnsupportedTarget);
@@ -159,21 +162,87 @@ impl Drop for ConnectionGuard {
     }
 }
 
-async fn read_at(addr: SocketAddrV4, deadline: Duration) -> Result<AgentInventory, AgentError> {
+async fn connect(
+    addr: SocketAddrV4,
+) -> Result<(SendRequest<Full<Bytes>>, ConnectionGuard), AgentError> {
     let stream = TcpStream::connect(addr)
         .await
         .map_err(|_| AgentError::Transport)?;
-    let (mut client, connection) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
+    let (client, connection) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
         .max_header_list_size(16 * 1024)
         .handshake(TokioIo::new(stream))
         .await
         .map_err(|_| AgentError::Transport)?;
-    let _guard = ConnectionGuard(tokio::spawn(async move {
+    let guard = ConnectionGuard(tokio::spawn(async move {
         let _ = connection.await;
     }));
 
+    Ok((client, guard))
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum RobotMode {
+    Damp = 0,
+    Prep = 1,
+    Walk = 2,
+    Custom = 3,
+    Soccer = 4,
+}
+
+#[derive(Message)]
+struct ModePayload {
+    #[prost(int32, tag = "1")]
+    mode_value: i32,
+}
+
+#[derive(Message)]
+struct Empty {}
+
+/// The empty reply acknowledges the command; it does not report actual pose or mode.
+pub async fn set_mode(
+    ip: Ipv4Addr,
+    mode: RobotMode,
+    still_selected: impl FnOnce() -> bool,
+) -> Result<(), AgentError> {
+    if !ip.is_private() {
+        return Err(AgentError::UnsupportedTarget);
+    }
+    set_mode_at(SocketAddrV4::new(ip, AGENT_PORT), mode, still_selected).await
+}
+
+async fn set_mode_at(
+    addr: SocketAddrV4,
+    mode: RobotMode,
+    still_selected: impl FnOnce() -> bool,
+) -> Result<(), AgentError> {
+    timeout(DEADLINE, async {
+        let (mut client, _guard) = connect(addr).await?;
+        if !still_selected() {
+            return Err(AgentError::UnsupportedTarget);
+        }
+        let _: Empty = request(
+            &mut client,
+            addr,
+            DEADLINE,
+            Api::SetMode,
+            ModePayload {
+                mode_value: mode as i32,
+            }
+            .encode_to_vec(),
+        )
+        .await?;
+        Ok(())
+    })
+    .await
+    .map_err(|_| AgentError::Timeout)?
+}
+
+async fn read_at(addr: SocketAddrV4, deadline: Duration) -> Result<AgentInventory, AgentError> {
+    let (mut client, _guard) = connect(addr).await?;
+
     let installed: InstalledPayload =
-        request(&mut client, addr, deadline, ReadApi::Installed).await?;
+        request(&mut client, addr, deadline, Api::Installed, vec![]).await?;
     if installed.agents.len() > MAX_AGENTS {
         return Err(AgentError::InvalidResponse);
     }
@@ -186,7 +255,7 @@ async fn read_at(addr: SocketAddrV4, deadline: Duration) -> Result<AgentInventor
     if !installed.iter().all(|agent| ids.insert(agent.id.as_str())) {
         return Err(AgentError::InvalidResponse);
     }
-    let active: ActivePayload = request(&mut client, addr, deadline, ReadApi::Active).await?;
+    let active: ActivePayload = request(&mut client, addr, deadline, Api::Active, vec![]).await?;
     let active = active.agent.map(AgentInfo::try_from).transpose()?;
     // The catalog can change between the two RPCs. Do not mix results when it does.
     if active
@@ -205,7 +274,8 @@ async fn request<T: Message + Default>(
     client: &mut SendRequest<Full<Bytes>>,
     addr: SocketAddrV4,
     deadline: Duration,
-    api: ReadApi,
+    api: Api,
+    payload: Vec<u8>,
 ) -> Result<T, AgentError> {
     let id = Uuid::new_v4().to_string();
     let frame = encode_grpc(&RequestEnvelope {
@@ -213,6 +283,7 @@ async fn request<T: Message + Default>(
             api_id: api as i32,
             request_id: id.clone(),
         }),
+        payload,
     });
     let request = Request::post(format!("http://{addr}{METHOD}"))
         .header(CONTENT_TYPE, "application/grpc")
@@ -483,6 +554,58 @@ mod tests {
         drop(server);
         let requests = observed.lock().unwrap().clone();
         (output, requests)
+    }
+
+    #[tokio::test]
+    async fn sends_one_typed_prep_request_and_requires_acknowledgement() {
+        for (selected, status) in [(true, 1), (true, 0), (false, 1)] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let SocketAddr::V4(addr) = listener.local_addr().unwrap() else {
+                unreachable!()
+            };
+            let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let observed = count.clone();
+            let server = ConnectionGuard(tokio::spawn(async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                let service = service_fn(move |request: Request<Incoming>| {
+                    let observed = observed.clone();
+                    async move {
+                        observed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        assert_eq!(request.uri().path(), METHOD);
+                        let packet = request.into_body().collect().await.unwrap().to_bytes();
+                        let request: RequestEnvelope = decode_grpc(&packet).unwrap();
+                        let header = request.header.unwrap();
+                        assert_eq!(header.api_id, 5115);
+                        assert_eq!(&request.payload, &[0x08, 0x01]);
+                        let bytes = encode_grpc(&ResponseEnvelope {
+                            header: Some(ResponseHeader {
+                                api_id: 5115,
+                                request_id: header.request_id,
+                                operation_status: status,
+                            }),
+                            payload: Bytes::new(),
+                        });
+                        let mut trailers = HeaderMap::new();
+                        trailers.insert("grpc-status", "0".parse().unwrap());
+                        let reply = Response::builder()
+                            .header(CONTENT_TYPE, "application/grpc")
+                            .body(Full::new(bytes).with_trailers(async move { Some(Ok(trailers)) }))
+                            .unwrap();
+                        Ok::<_, Infallible>(reply)
+                    }
+                });
+                let _ = Builder::new(TokioExecutor::new())
+                    .serve_connection(TokioIo::new(socket), service)
+                    .await;
+            }));
+            let result = set_mode_at(addr, RobotMode::Prep, || selected).await;
+            assert_eq!(result.is_ok(), selected && status == 1);
+            drop(server);
+            assert_eq!(
+                count.load(std::sync::atomic::Ordering::Relaxed),
+                usize::from(selected)
+            );
+        }
     }
 
     #[tokio::test]

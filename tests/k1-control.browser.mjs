@@ -70,110 +70,152 @@ test("optional K1 controls work in demo and fit a narrow docked panel", async ()
   }
 });
 
-test("read-only K1 profile offers no writes to the robot", async () => {
-  const page = await fixture.browser.newPage();
-  try {
-    await page.addInitScript(() => {
-      window.isTauri = true;
-      window.calls = [];
-      const profile = { id: "blue", label: "K1 test" };
-      const missing = { status: "unavailable", reason: "no_sample" };
-      const snapshot = {
-        connection: { status: "connected", source: "stock_sdk" },
-        profile,
-        joints: {
-          status: "available",
-          sample: {
-            receivedAtMs: Date.now(),
-            value: [{ index: 0, name: "head_yaw_joint" }],
-          },
-        },
-        head: { feedback: missing },
-        imu: missing,
-        temperatures: missing,
-        camera: missing,
-        odometry: missing,
-        battery: missing,
-      };
-      const callbacks = [];
-      window.__TAURI_INTERNALS__ = {
-        transformCallback: (handler) => callbacks.push(handler) - 1,
-        invoke: async (method, args) => {
-          window.calls.push(method);
-          if (method === "plugin:event|listen") {
-            if (args.event === "workspace-layout-action")
-              window.onLayout = callbacks[args.handler];
-            return 7;
-          }
-          if (method === "k1_list_profiles")
-            return { readerAvailable: true, profiles: [profile] };
-          if (method === "k1_connect_pinned" || method === "k1_get_snapshot")
-            return snapshot;
-          if (method === "k1_read_agents") {
-            if (args.robotId !== profile.id)
-              throw new Error("Unpinned profile");
-            return {
-              agents: [
-                { id: "soccer", name: "Soccer Master" },
-                { id: "booster", name: "Booster" },
-              ],
-              activeAgentId: "booster",
-            };
-          }
-          if (method === "k1_disconnect")
-            return { connection: { status: "disconnected" } };
-          return null;
-        },
-      };
-    });
-    await page.goto(fixture.url);
-    await page.waitForFunction(() => !!window.onLayout);
-    await page.evaluate(() => window.onLayout({ payload: "add:k1control" }));
-    await page.locator(panel).waitFor();
-    await page.locator('[data-page="connection"]').click();
-    await page.locator("#k1-profile-form button").click();
-    await page.locator('[data-page="dashboard"]').click();
-    await page.waitForFunction(
-      () =>
-        document.querySelector("[data-k1-control]")?.dataset.source ===
-        "read-only",
-    );
-    assert.equal(await within(page, "[data-k1-agent]").isDisabled(), true);
-    assert.equal(
-      await within(page, '[data-k1-mode="WALK"]').isDisabled(),
-      true,
-    );
-    assert.equal(
-      await within(page, '[data-k1-action="stand"]').isDisabled(),
-      true,
-    );
-    await within(page, "[data-k1-agent-refresh]").click();
-    await page.waitForFunction(() =>
-      document
-        .querySelector("[data-k1-agent-current]")
-        ?.textContent?.includes("Booster"),
-    );
-    assert.equal(await within(page, "[data-k1-agent]").inputValue(), "booster");
-    assert.equal(await within(page, "[data-k1-apply]").isDisabled(), true);
-    assert.deepEqual(
-      await page.evaluate(() => [
-        ...new Set(
-          window.calls.filter(
-            (method) =>
-              method.startsWith("k1_") &&
-              ![
-                "k1_list_profiles",
-                "k1_connect_pinned",
-                "k1_get_snapshot",
-                "k1_disconnect",
-                "k1_read_agents",
-              ].includes(method),
-          ),
-        ),
-      ]),
-      [],
-    );
-  } finally {
-    await page.close();
-  }
-});
+for (const canSetRobotMode of [false, true])
+  test(
+    canSetRobotMode
+      ? "live PREP requires confirmation for the selected robot"
+      : "read-only K1 profile offers no writes to the robot",
+    async () => {
+      const page = await fixture.browser.newPage();
+      try {
+        await page.addInitScript((canSetRobotMode) => {
+          window.isTauri = true;
+          window.calls = [];
+          const profile = { id: "blue", label: "K1 test" };
+          const missing = { status: "unavailable", reason: "no_sample" };
+          const snapshot = {
+            connection: { status: "connected", source: "stock_sdk" },
+            profile,
+            canSetRobotMode,
+            joints: {
+              status: "available",
+              sample: {
+                receivedAtMs: Date.now(),
+                value: [{ index: 0, name: "head_yaw_joint" }],
+              },
+            },
+            head: { feedback: missing },
+            imu: missing,
+            temperatures: missing,
+            camera: missing,
+            odometry: missing,
+            battery: missing,
+          };
+          const callbacks = [];
+          window.__TAURI_INTERNALS__ = {
+            transformCallback: (handler) => callbacks.push(handler) - 1,
+            invoke: async (method, args) => {
+              window.calls.push(method);
+              if (method === "plugin:event|listen") {
+                if (args.event === "workspace-layout-action")
+                  window.onLayout = callbacks[args.handler];
+                return 7;
+              }
+              if (method === "k1_list_profiles")
+                return { readerAvailable: true, profiles: [profile] };
+              if (
+                method === "k1_connect_pinned" ||
+                method === "k1_get_snapshot"
+              )
+                return snapshot;
+              if (method === "k1_read_agents") {
+                if (args.robotId !== profile.id)
+                  throw new Error("Unpinned profile");
+                return {
+                  agents: [
+                    { id: "soccer", name: "Soccer Master" },
+                    { id: "booster", name: "Booster" },
+                  ],
+                  activeAgentId: "booster",
+                };
+              }
+              if (method === "k1_set_mode") {
+                (window.writes ??= []).push(args);
+                return null;
+              }
+              if (method === "k1_disconnect")
+                return { connection: { status: "disconnected" } };
+              return null;
+            },
+          };
+        }, canSetRobotMode);
+        await page.goto(fixture.url);
+        await page.waitForFunction(() => !!window.onLayout);
+        await page.evaluate(() =>
+          window.onLayout({ payload: "add:k1control" }),
+        );
+        await page.locator(panel).waitFor();
+        await page.locator('[data-page="connection"]').click();
+        await page.locator("#k1-profile-form button").click();
+        await page.locator('[data-page="dashboard"]').click();
+        await page.waitForFunction(
+          (source) =>
+            document.querySelector("[data-k1-control]")?.dataset.source ===
+            source,
+          canSetRobotMode ? "live" : "read-only",
+        );
+        assert.equal(await within(page, "[data-k1-agent]").isDisabled(), true);
+        assert.equal(
+          await within(page, '[data-k1-mode="WALK"]').isDisabled(),
+          !canSetRobotMode,
+        );
+        assert.equal(
+          await within(page, '[data-k1-action="stand"]').isDisabled(),
+          true,
+        );
+        await within(page, "[data-k1-agent-refresh]").click();
+        await page.waitForFunction(() =>
+          document
+            .querySelector("[data-k1-agent-current]")
+            ?.textContent?.includes("Booster"),
+        );
+        assert.equal(
+          await within(page, "[data-k1-agent]").inputValue(),
+          "booster",
+        );
+        assert.equal(await within(page, "[data-k1-apply]").isDisabled(), true);
+        if (canSetRobotMode) {
+          const prep = within(page, '[data-k1-mode="PREP"]');
+          await prep.click();
+          assert.match(
+            await within(page, "[data-k1-confirm-label]").innerText(),
+            /K1 test.*PREP/,
+          );
+          await within(page, "[data-k1-confirm-cancel]").click();
+          assert.deepEqual(await page.evaluate(() => window.writes ?? []), []);
+          await prep.click();
+          await within(page, "[data-k1-confirm-send]").click();
+          await page.waitForFunction(() =>
+            document
+              .querySelector("[data-k1-control-result]")
+              ?.textContent?.includes("K1 принял команду PREP"),
+          );
+          assert.deepEqual(await page.evaluate(() => window.writes), [
+            { robotId: "blue", mode: "PREP" },
+          ]);
+          assert.equal(await prep.getAttribute("aria-pressed"), "false");
+          return;
+        }
+        assert.deepEqual(
+          await page.evaluate(() => [
+            ...new Set(
+              window.calls.filter(
+                (method) =>
+                  method.startsWith("k1_") &&
+                  ![
+                    "k1_list_profiles",
+                    "k1_connect_pinned",
+                    "k1_get_snapshot",
+                    "k1_disconnect",
+                    "k1_read_agents",
+                  ].includes(method),
+              ),
+            ),
+          ]),
+          [],
+        );
+      } finally {
+        await page.close();
+      }
+    },
+  );

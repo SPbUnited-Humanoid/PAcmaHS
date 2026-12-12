@@ -94,6 +94,7 @@ impl K1Core {
             }) => match studio::StudioReader::start(*ip) {
                 Ok(reader) => Session::Studio {
                     profile: choice.clone(),
+                    host: *ip,
                     started: Instant::now(),
                     reader,
                 },
@@ -104,6 +105,25 @@ impl K1Core {
             None => Session::unavailable(Source::StockSdk, Reason::TargetIdentityUnverified, None),
         };
         Ok(session.snapshot())
+    }
+
+    pub fn command_target(&self, robot_id: &str) -> Option<(Ipv4Addr, Instant)> {
+        let session = self.session();
+        let Session::Studio {
+            profile,
+            host,
+            started,
+            reader,
+        } = &*session
+        else {
+            return None;
+        };
+        (profile.id == robot_id
+            && studio_snapshot(*started, &reader.state(), Instant::now())
+                .connection
+                .status
+                == ConnectionStatus::Connected)
+            .then_some((*host, *started))
     }
 
     pub fn disconnect(&self) -> K1Snapshot {
@@ -122,6 +142,7 @@ enum Session {
     Demo(Telemetry),
     Studio {
         profile: RobotChoice,
+        host: Ipv4Addr,
         started: Instant,
         reader: studio::StudioReader,
     },
@@ -196,9 +217,12 @@ impl Session {
                 profile,
                 started,
                 reader,
+                ..
             } => {
                 let mut snapshot = studio_snapshot(*started, &reader.state(), Instant::now());
                 snapshot.profile = Some(profile.clone());
+                snapshot.can_set_robot_mode =
+                    snapshot.connection.status == ConnectionStatus::Connected;
                 if snapshot.connection.status == ConnectionStatus::Disconnected {
                     *self = Self::Inactive(snapshot.connection);
                 }
