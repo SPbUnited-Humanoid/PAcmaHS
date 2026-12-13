@@ -1,5 +1,6 @@
 import { accents } from "./accents";
 import { graphite } from "./graphite";
+import { modern } from "./modern";
 
 type ThemeContract = {
   id: string;
@@ -9,7 +10,10 @@ type ThemeContract = {
   tokens: Readonly<Record<keyof typeof graphite.tokens, string>>;
 };
 
-export const themes = [graphite] as const satisfies readonly ThemeContract[];
+export const themes = [
+  graphite,
+  modern,
+] as const satisfies readonly ThemeContract[];
 export const defaultTheme = graphite;
 export { accents };
 
