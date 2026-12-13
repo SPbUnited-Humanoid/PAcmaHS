@@ -106,13 +106,38 @@ pub enum RobotMode {
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
     Snapshot {},
-    AddRobot { team: Team, mode: RobotMode },
-    RemoveRobot { id: String },
-    SetRobotMode { id: String, mode: RobotMode },
-    MoveRobot { id: String, x: f64, y: f64 },
-    MoveBall { x: f64, y: f64 },
-    ApplyPreset { id: String },
-    ResetRobot { id: String },
+    SetTiming {
+        #[serde(rename = "cameraFps")]
+        camera_fps: u8,
+        #[serde(rename = "speedPercent")]
+        speed_percent: u16,
+    },
+    AddRobot {
+        team: Team,
+        mode: RobotMode,
+    },
+    RemoveRobot {
+        id: String,
+    },
+    SetRobotMode {
+        id: String,
+        mode: RobotMode,
+    },
+    MoveRobot {
+        id: String,
+        x: f64,
+        y: f64,
+    },
+    MoveBall {
+        x: f64,
+        y: f64,
+    },
+    ApplyPreset {
+        id: String,
+    },
+    ResetRobot {
+        id: String,
+    },
 }
 
 impl Request {
@@ -125,6 +150,13 @@ impl Request {
         };
         match self {
             Self::Snapshot {} | Self::AddRobot { .. } => true,
+            Self::SetTiming {
+                camera_fps,
+                speed_percent,
+            } => {
+                matches!(camera_fps, 5 | 10 | 15 | 20 | 25 | 30)
+                    && matches!(speed_percent, 25 | 50 | 100 | 150 | 200)
+            }
             Self::MoveRobot { id, x, y } => robot(id) && x.abs() <= 6.7 && y.abs() <= 4.2,
             Self::MoveBall { x, y } => x.abs() <= 6.85 && y.abs() <= 4.4,
             Self::ApplyPreset { id } => matches!(id.as_str(), "attack" | "defense" | "kickoff"),

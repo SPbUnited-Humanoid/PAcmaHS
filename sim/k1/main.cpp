@@ -12,6 +12,32 @@
 
 using namespace std::chrono_literals;
 
+static void test_timing() {
+    using Clock = std::chrono::steady_clock;
+    const auto origin = Clock::time_point{};
+    for (const int fps : {5, 10, 15, 20, 25, 30}) {
+        SimTiming timing;
+        timing.set(fps, 200, origin);
+        int frames = 0;
+        for (int tick = 1; tick <= 50; ++tick) {
+            const bool frame = timing.frame_due();
+            frames += frame;
+            // Deliberately too slow. The wall time must not affect phase.
+            timing.sample(true, frame, origin + (tick == 50 ? 2s : 0s));
+        }
+        if (frames != fps || !timing.measured() || !timing.limited() ||
+            timing.factor() != .5 || timing.fps() != fps * .5)
+            throw std::runtime_error("K1 camera phase or overload measurement failed");
+        timing.set(fps, 50, origin);
+        if (timing.measured() || timing.limited())
+            throw std::runtime_error("K1 timing retained stale settings metrics");
+        for (int tick = 1; tick <= 50; ++tick)
+            timing.sample(true, timing.frame_due(), origin + (tick == 50 ? 2s : 0s));
+        if (!timing.measured() || timing.limited() || timing.factor() != .5)
+            throw std::runtime_error("K1 configured slow motion is not overload");
+    }
+}
+
 // Isolated regression fixture. Toppling is deliberately not a pipe command.
 static void test_world(World& world) {
     // Integrate real contact samples before the first roster edit. Comparing
@@ -177,6 +203,7 @@ int main(int argc, char** argv) try {
     config.kd = gains["kd"].as<decltype(config.kd)>();
     World world(config, camera, control || world_test);
     if (world_test) {
+        test_timing();
         test_world(world);
         test_agents(world);
         return 0;
@@ -196,7 +223,6 @@ int main(int argc, char** argv) try {
         world.core().set_robot_controller(1, walker);
     }
     std::array<double, 3> origin{};
-    auto deadline = std::chrono::steady_clock::now();
     const uint64_t ticks = odometry_test ? 650 : smoke ? (scenario ? 400 : 50) : 0;
     for (uint64_t tick = 1; ticks == 0 || tick <= ticks; ++tick) {
         if (input && !input->poll(world, tick)) return 0;
@@ -276,16 +302,13 @@ int main(int argc, char** argv) try {
             sample["dq"].push_back(joint.dq);
         }
         if (control) sample["telemetrySource"] = world.telemetry_source();
-        if (world.head() && tick % 10 == 0) sample["jpeg"] = world.head()->capture(model, sim.data());
+        const bool frame = world.head() && world.timing().frame_due();
+        if (frame) sample["jpeg"] = world.head()->capture(model, sim.data());
         lock.unlock();
         std::cout << sample.dump() << std::endl;
         if (!std::cout) return 1;
-        if (!smoke && !odometry_test) {
-            deadline += 20ms;
-            if (deadline + 100ms < std::chrono::steady_clock::now())
-                deadline = std::chrono::steady_clock::now();
-            std::this_thread::sleep_until(deadline);
-        }
+        world.timing().pace(!smoke && !odometry_test);
+        world.timing().sample(bool(world.head()), frame);
     }
 } catch (const std::exception& error) {
     std::cerr << "K1-SIM: " << error.what() << '\n';

@@ -248,6 +248,8 @@ test(
       { type: "moveRobot", id: "blue-1", x: 2, y: 2 },
       { type: "moveRobot", id: "blue-1", x: 1, y: -1 },
       { type: "moveBall", x: 0, y: 4.5 },
+      { type: "setTiming", cameraFps: 100, speedPercent: 100 },
+      { type: "setTiming", cameraFps: 15, speedPercent: 0 },
       { type: "moveBall", x: 2, y: 2 },
       { type: "moveBall", x: "3", y: 0 },
       { type: "resetRobot", id: "red-4" },
@@ -300,6 +302,29 @@ test(
       await nextFrame();
     } while (announced.id !== "red-3");
     assert.deepEqual(announced, remaining.telemetrySource);
+    const tuned = await send({
+      type: "setTiming",
+      cameraFps: 30,
+      speedPercent: 50,
+    });
+    assert.equal(tuned.timing.cameraFps, 30);
+    assert.equal(tuned.timing.speedPercent, 50);
+    // Drain in-flight packets and let the measured wall-clock window settle.
+    const appliedAt = clock;
+    while (clock - appliedAt < 400000000n) await nextFrame();
+    const frameOrigin = clock;
+    for (let count = 0; count < 30; count++) {
+      const previousFrame = clock;
+      await nextFrame();
+      assert.ok(
+        clock - previousFrame <= 40000000n,
+        "a scheduled camera frame was skipped",
+      );
+    }
+    assert.equal(clock - frameOrigin, 1000000000n);
+    const metrics = (await send({ type: "snapshot" })).timing;
+    assert.ok(metrics.actualFps > 0 && metrics.actualFactor > 0);
+    assert.ok(metrics.actualFactor < 0.6, "configured half speed");
     const disconnected = once(client, "close");
     client.send(JSON.stringify({ type: "moveBall", x: 1, y: 1 }));
     assert.equal((await disconnected)[0], 1008);

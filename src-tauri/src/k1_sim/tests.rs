@@ -30,9 +30,16 @@ fn accepts_only_local_field_edits() {
         json!({"type":"removeRobot","id":"red-4"}),
         json!({"type":"setRobotMode","id":"blue-1","mode":"hardware"}),
         json!({"type":"move","host":"unknown"}),
+        json!({"type":"setTiming","cameraFps":100,"speedPercent":100}),
+        json!({"type":"setTiming","cameraFps":10,"speedPercent":0}),
+        json!({"type":"setTiming","cameraFps":5,"speedPercent":100,"host":"unknown"}),
     ] {
         assert!(!serde_json::from_value::<Request>(request).is_ok_and(|r| r.valid()));
     }
+    let timing = json!({"type":"setTiming","cameraFps":30,"speedPercent":50});
+    let request = serde_json::from_value::<Request>(timing.clone()).unwrap();
+    assert!(request.valid());
+    assert_eq!(serde_json::to_value(request).unwrap(), timing);
     assert!(Request::MoveBall { x: 6.85, y: -4.4 }.valid());
     assert!(!Request::MoveBall { x: f64::NAN, y: 0. }.valid());
     assert!(
@@ -305,7 +312,7 @@ fn missing_image_requires_consent_before_build() {
 case "$1" in
   image) exit 0 ;;
   build)
-    test "$2" = "--progress=rawjson" && test "$3" = "-t" && test "$4" = "pacmahs-k1:desktop-control-v4" && test -f Dockerfile || exit 3
+    test "$2" = "--progress=rawjson" && test "$3" = "-t" && test "$4" = "pacmahs-k1:desktop-control-v5" && test -f Dockerfile || exit 3
     printf '%s\n' '{"vertexes":[{"digest":"base","name":"[base 1/3] FROM python","started":"t"}]}' >&2
     printf '%s\n' '{"statuses":[{"id":"layer","vertex":"base","name":"downloading","current":100,"total":200}]}' >&2
     while [ ! -f continue-build ]; do sleep 0.05; done
@@ -360,7 +367,7 @@ esac
 }
 
 #[tokio::test]
-#[ignore = "Requires Docker with the managed desktop-control-v4 image and loopback port 8765 free"]
+#[ignore = "Requires Docker with the managed desktop-control-v5 image and loopback port 8765 free"]
 async fn managed_telemetry_and_world() {
     use pacmahs::k1::{ConnectRequest, K1Core, Readout};
     let sim = Simulator::default();

@@ -23,6 +23,8 @@
 
 // One MuJoCo world, one clock and one desktop camera/telemetry feed. World
 // observations and worker commands stay on the private managed process pipe.
+#include "timing.hpp"
+
 class World {
     using Core = k1sim::SimCore;
     using Json = nlohmann::json;
@@ -57,6 +59,7 @@ class World {
     std::unique_ptr<Core> core_;
     std::unique_ptr<ContactOdometry> odometry_;
     std::unique_ptr<HeadCamera> head_;
+    SimTiming timing_;
     const Formation* formation_ = &formations[0];
 
     static const char* team(int id) { return id <= team_size ? "blue" : "red"; }
@@ -240,6 +243,12 @@ class World {
         auto result = observations(core_->capture_states());
         result["telemetrySource"] = telemetry_source();
         result["field"] = {{"length", 14}, {"width", 9}};
+        result["timing"] = {
+            {"cameraFps", timing_.camera_fps()}, {"speedPercent", timing_.speed()},
+            {"actualFps", timing_.measured() && head_ ? Json(timing_.fps()) : Json(nullptr)},
+            {"actualFactor", timing_.measured() ? Json(timing_.factor()) : Json(nullptr)},
+            {"limited", timing_.limited()}, {"camera", bool(head_)}
+        };
         result["robotCount"] = {{"min", 1}, {"max", max_count}};
         for (const auto& preset : formations)
             result["presets"].push_back({{"id", preset.id}, {"label", preset.label}});
@@ -277,6 +286,8 @@ class World {
         return position;
     }
 public:
+    SimTiming& timing() { return timing_; }
+
     World(Core::Config config, bool camera, bool managed) {
         if (managed) {
             const auto pos = formation_->robots[0];
@@ -368,6 +379,12 @@ public:
         if (type == "configureMatch" && request.size() == 3 && request.contains("format") &&
             request.contains("working")) {
             configure(request["format"], request["working"]);
+        } else if (type == "setTiming" && request.size() == 3 &&
+                   request.contains("cameraFps") && request["cameraFps"].is_number_integer() &&
+                   request["cameraFps"] >= 5 && request["cameraFps"] <= 30 &&
+                   request.contains("speedPercent") && request["speedPercent"].is_number_integer() &&
+                   request["speedPercent"] >= 25 && request["speedPercent"] <= 200) {
+            timing_.set(request["cameraFps"].get<int>(), request["speedPercent"].get<int>());
         } else if (type == "addRobot" && request.size() == 3 && request.contains("team")) {
             if (request["team"] != "blue" && request["team"] != "red")
                 throw std::invalid_argument("Unknown K1 team");
