@@ -3,11 +3,19 @@ import { test } from "node:test";
 import { workspaceBrowser } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
-async function panel(t, width = 300) {
+async function panel(t, width = 300, initiallyHidden = false) {
   const page = await fixture.browser.newPage({
     viewport: { width: 860, height: 720 },
   });
   t.after(() => page.close());
+  if (initiallyHidden) {
+    await page.addInitScript(() => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: true,
+      });
+    });
+  }
   await page.goto(fixture.url);
   await page.evaluate(async (width) => {
     const { mountSimField } = await import("/src/sim-field.ts");
@@ -268,4 +276,14 @@ test("hold a single drop preview until a delayed simulator authorizes the positi
   await page.evaluate(() => window.releaseEdit());
   await page.waitForFunction(() => window.testWorld.ball.x > 3);
   near((await center(ball)).x, field.x + field.width * 0.75, 2);
+});
+
+test("initial field loads once even when the native window starts in the background", async (t) => {
+  const page = await panel(t, 300, true);
+  assert.equal(await page.evaluate(() => window.reads), 1);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.waitForFunction(() => window.reads > 1);
 });

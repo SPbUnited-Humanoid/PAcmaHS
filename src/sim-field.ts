@@ -250,7 +250,14 @@ export function mountSimField(
   // At most one outstanding IPC request. A single user edit takes precedence
   // over the next poll and is never replayed on failure or after unmount.
   async function pump() {
-    if (signal.aborted || inFlight || drag || (document.hidden && !pending))
+    // A native preview may be launched in the background. Load its first
+    // snapshot, then pause repetitive polling until the window is visible.
+    if (
+      signal.aborted ||
+      inFlight ||
+      drag ||
+      (document.hidden && world && !pending)
+    )
       return;
     clearTimeout(timer);
     const command: SimRequest = pending ?? { type: "snapshot" };
