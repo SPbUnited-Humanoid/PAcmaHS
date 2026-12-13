@@ -14,7 +14,34 @@ using namespace std::chrono_literals;
 
 // Isolated regression fixture. Toppling is deliberately not a pipe command.
 static void test_world(World& world) {
-    world.execute({{"type", "setRobotCount"}, {"count", 3}});
+    // Integrate real contact samples before the first roster edit. Comparing
+    // at the same simulated instant catches odometer resets even at rest.
+    const auto observe = [&]() {
+        auto& core = world.core();
+        const auto robot = core.capture_states().robots.front();
+        std::lock_guard lock(core.mutex());
+        return world.odometry().update(robot.sim_time, robot.imu, robot.joints, core.data());
+    };
+    for (int tick = 0; tick < 30; ++tick) {
+        for (int i = 0; i < 20; ++i) world.core().step_once();
+        observe();
+    }
+    const auto odom = observe();
+    if (mju_norm3(odom.data()) < 1e-8) throw std::runtime_error("Odometry fixture did not integrate");
+    for (int count : {5, 4, 5, 1, 3}) {
+        const auto before = world.core().capture_states();
+        const auto result = world.execute({{"type", "setRobotCount"}, {"count", count}});
+        const auto after = world.core().capture_states();
+        const auto& active = before.robots.front();
+        const auto& kept = after.robots.front();
+        if (result["robots"].size() != static_cast<std::size_t>(count) ||
+            active.step_count != kept.step_count || active.sim_time != kept.sim_time ||
+            active.base.x != kept.base.x || active.base.y != kept.base.y ||
+            active.base.quat != kept.base.quat || active.base.lin_vel != kept.base.lin_vel ||
+            before.ball_centre != after.ball_centre || observe() != odom)
+            throw std::runtime_error("Changing the roster disturbed the active K1 or its odometry");
+    }
+    std::cout << "Roster 1-5-4-5-1-3: preserved nonzero odometry " << nlohmann::json(odom) << std::endl;
     auto& sim = world.core();
     for (int i = 0; i < 250; ++i) sim.step_once();
     for (const int id : {1, 3}) {
@@ -164,8 +191,7 @@ int main(int argc, char** argv) try {
             }
         }
         nlohmann::json sample = {
-            // Compiling a new roster resets NUSim step_count, not the bridge clock.
-            {"ns", tick * 20000000ULL},
+            {"ns", robot.step_count * 1000000ULL},
             {"rpy", imu.rpy}, {"gyro", imu.gyro}, {"acc", imu.acc},
             {"head_pos", robot.head.position}, {"head_quat", robot.head.quat},
             {"odom", odom},

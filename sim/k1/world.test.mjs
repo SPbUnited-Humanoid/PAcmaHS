@@ -105,6 +105,14 @@ test(
         subscriptions: channels.map(({ id }) => ({ id, channelId: id })),
       }),
     );
+    let lastImage,
+      maxGap = 0;
+    client.on("message", (packet, binary) => {
+      if (!binary || packet.readUInt32LE(1) !== 14) return;
+      const now = performance.now();
+      if (lastImage !== undefined) maxGap = Math.max(maxGap, now - lastImage);
+      lastImage = now;
+    });
     let clock = 0n;
     async function nextFrame() {
       const seen = new Set();
@@ -142,7 +150,20 @@ test(
     // Occupy #2's normal spawn; adding another K1 must find a clear alternative.
     await send({ type: "moveRobot", id: "1", x: -3, y: 2 });
     await send({ type: "moveBall", x: 1, y: -1 });
-    const team = await send({ type: "setRobotCount", count: 5 });
+    async function resize(from, count) {
+      await nextFrame();
+      const start = performance.now();
+      const result = await send({ type: "setRobotCount", count });
+      const ms = performance.now() - start;
+      t.diagnostic(
+        "Roster " + from + "→" + count + ": " + Math.round(ms) + " ms",
+      );
+      assert.ok(ms < 3000, "Roster edit exceeded the command deadline");
+      assert.equal(result.robots.length, count);
+      await nextFrame();
+      return result;
+    }
+    const team = await resize(1, 5);
     assert.deepEqual(
       team.robots.map((r) => r.id),
       ["1", "2", "3", "4", "5"],
@@ -150,6 +171,14 @@ test(
     near(team.robots[0], -3, 2);
     near(team.ball, 1, -1);
     assert.ok(Math.hypot(team.robots[1].x + 3, team.robots[1].y - 2) > 0.59);
+    await resize(5, 4);
+    await send({ type: "resetRobot", id: "5" }, true);
+    await resize(4, 5);
+    t.diagnostic("Maximum inter-frame gap: " + Math.round(maxGap) + " ms");
+    assert.ok(
+      maxGap > 0 && maxGap < 3000,
+      "Camera stalled during roster changes",
+    );
     await send({ type: "moveRobot", id: "5", x: 2, y: 2 });
     await send({ type: "resetRobot", id: "5" });
     // Pass the old 2s scripted ball relocation while the user is in control.

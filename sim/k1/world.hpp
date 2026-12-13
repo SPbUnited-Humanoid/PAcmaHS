@@ -38,7 +38,7 @@ class World {
         {"attack", "Атака", {4, 0}, {{{2.6, 0}, {2, 2}, {2, -2}, {-1.5, 0}, {-6.3, 0}}}},
     };
 
-    Core::Config config_;
+    int count_ = 1;
     std::unique_ptr<Core> core_;
     std::unique_ptr<ContactOdometry> odometry_;
     std::unique_ptr<HeadCamera> head_;
@@ -103,79 +103,53 @@ class World {
         return std::hypot(a[0] - b[0], a[1] - b[1]);
     }
 
-    // MuJoCo's compiled topology is immutable. Carry over the running bodies
-    // by their model maps, not by assuming a contiguous qpos layout.
-    static void transfer(Core& from, Core& to, int survivors) {
-        std::scoped_lock lock(from.mutex(), to.mutex());
-        const auto* src = from.data();
-        auto* dst = to.data();
-        dst->time = src->time;
-        auto transfer_body = [&](int q1, int q2, int v1, int v2) {
-            std::copy_n(src->qpos + q1, 7, dst->qpos + q2);
-            std::copy_n(src->qvel + v1, 6, dst->qvel + v2);
-        };
-        const auto *a = from.model(), *b = to.model();
-        const int j = mj_name2id(a, mjOBJ_JOINT, "ball_free");
-        const int k = mj_name2id(b, mjOBJ_JOINT, "ball_free");
-        transfer_body(a->jnt_qposadr[j], b->jnt_qposadr[k], a->jnt_dofadr[j], b->jnt_dofadr[k]);
-        for (int id = 1; id <= survivors; ++id) {
-            const auto& old = from.model_map(id);
-            const auto& next = to.model_map(id);
-            transfer_body(old.root_qpos_adr, next.root_qpos_adr, old.root_dof_adr, next.root_dof_adr);
-            for (std::size_t i = 0; i < old.qpos_adr.size(); ++i) {
-                dst->qpos[next.qpos_adr[i]] = src->qpos[old.qpos_adr[i]];
-                dst->qvel[next.dof_adr[i]] = src->qvel[old.dof_adr[i]];
-                dst->ctrl[next.act_id[i]] = src->ctrl[old.act_id[i]];
-            }
-        }
-        mj_forward(b, dst);
+    // A managed scene has five compiled K1 slots. Changing the roster never
+    // replaces the model, OpenGL context, primary body or odometry filter.
+    // Park unused slots outside the playable area on the same infinite floor;
+    // don't expose their meshes, positions or controls in the active world.
+    static XY parking(int id) { return {-18., 2. * id}; }
+
+    void update_visibility() {
+        if (!head_) return;
+        for (int id = 2; id <= max_count; ++id)
+            head_->set_hidden(core_->model_map(id).root_body_id, id > count_);
     }
 
     void resize(int count) {
-        if (count == config_.robots) return;
+        if (count == count_) return;
         const auto current = core_->capture_states();
-        auto next = config_;
-        next.robots = count;
-        next.spawns.clear();
-        for (int i = 0; i < count; ++i) {
-            if (i < config_.robots) {
-                const auto& base = current.robots[i].base;
-                next.spawns.push_back({base.x, base.y, yaw_of(base.quat)});
-                continue;
-            }
-            auto vacant = [&](XY point) {
-                if (distance(point, {current.ball_centre[0], current.ball_centre[1]}) < .38) return false;
-                for (const auto& spawn : next.spawns)
-                    if (distance(point, {spawn[0], spawn[1]}) < .6) return false;
-                return true;
-            };
+        std::vector<XY> occupied;
+        for (int i = 0; i < std::min(count_, count); ++i) {
+            const auto& base = current.robots[i].base;
+            occupied.push_back({base.x, base.y});
+        }
+        auto vacant = [&](XY point) {
+            if (distance(point, {current.ball_centre[0], current.ball_centre[1]}) < .38) return false;
+            for (const auto& spawn : occupied)
+                if (distance(point, spawn) < .6) return false;
+            return true;
+        };
+        for (int i = count_; i < count; ++i) {
             auto slot = formation_->robots[i];
             // A user may already have dragged a body into this starting slot.
             for (int j = 0; !vacant(slot); ++j) {
                 if (j >= 10) throw std::runtime_error("No clear starting position");
                 slot = {-5.0 + j, 3.5};
             }
-            next.spawns.push_back({slot[0], slot[1], 0});
+            occupied.push_back(slot);
+            place_robot(i + 1, slot, 0);
         }
-
-        auto replacement = load(next);
-        transfer(*core_, *replacement, std::min(count, config_.robots));
-        const bool camera = head_ != nullptr;
-        // The GL context and odometer hold resources for the old model.
-        head_.reset();
-        odometry_.reset();
-        core_ = std::move(replacement);
-        config_ = std::move(next);
-        reset_odometry();
-        if (camera) head_ = std::make_unique<HeadCamera>(core_->model());
+        for (int id = count + 1; id <= count_; ++id) place_robot(id, parking(id), 0);
+        count_ = count;
+        update_visibility();
     }
 
     Json snapshot() {
         const auto state = core_->capture_states();
         if (!state.ball_valid) throw std::runtime_error("Missing simulation ball");
         Json robots = Json::array(), presets = Json::array();
-        for (const auto& item : state.robots) {
-            const auto& base = item.base;
+        for (int i = 0; i < count_; ++i) {
+            const auto& base = state.robots[i].base;
             robots.push_back({{"id", std::to_string(robots.size() + 1)}, {"active", robots.empty()},
                               {"x", base.x}, {"y", base.y}, {"yaw", yaw_of(base.quat)}});
         }
@@ -190,7 +164,7 @@ class World {
     }
 
     int robot_id(const Json& request) const {
-        for (int i = 1; i <= config_.robots; ++i)
+        for (int i = 1; i <= count_; ++i)
             if (request.contains("id") && request["id"] == std::to_string(i)) return i;
         throw std::invalid_argument("Unknown simulated robot");
     }
@@ -205,7 +179,7 @@ class World {
         const auto state = core_->capture_states();
         if (id && distance(position, {state.ball_centre[0], state.ball_centre[1]}) < .38)
             throw std::invalid_argument("Position occupied by the ball");
-        for (int i = 1; i <= config_.robots; ++i) {
+        for (int i = 1; i <= count_; ++i) {
             const auto& base = state.robots[i - 1].base;
             if (i != id && distance(position, {base.x, base.y}) < (id ? .6 : .38))
                 throw std::invalid_argument("Position occupied by another robot");
@@ -214,15 +188,22 @@ class World {
     }
 
 public:
-    World(Core::Config config, bool camera, bool managed)
-        : config_(std::move(config)) {
+    World(Core::Config config, bool camera, bool managed) {
         if (managed) {
             const auto pos = formation_->robots[0];
-            config_.spawns = {{pos[0], pos[1], 0}};
+            config.robots = max_count;
+            config.spawns = {{pos[0], pos[1], 0}};
+            for (int id = 2; id <= max_count; ++id) {
+                const auto point = parking(id);
+                config.spawns.push_back({point[0], point[1], 0});
+            }
         }
-        core_ = load(config_);
+        core_ = load(config);
         reset_odometry();
-        if (camera) head_ = std::make_unique<HeadCamera>(core_->model());
+        if (camera) {
+            head_ = std::make_unique<HeadCamera>(core_->model());
+            if (managed) update_visibility();
+        }
     }
 
     Core& core() { return *core_; }
@@ -248,7 +229,7 @@ public:
             const auto preset = std::find_if(std::begin(formations), std::end(formations),
                 [&](const auto& item) { return item.id == request["id"]; });
             if (preset == std::end(formations)) throw std::invalid_argument("Unknown formation");
-            for (int i = 0; i < config_.robots; ++i) place_robot(i + 1, preset->robots[i], 0);
+            for (int i = 0; i < count_; ++i) place_robot(i + 1, preset->robots[i], 0);
             place_ball(preset->ball);
             formation_ = preset;
         } else if (type == "moveBall" && request.size() == 3) {
