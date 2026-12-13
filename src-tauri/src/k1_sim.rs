@@ -93,6 +93,9 @@ struct Worker {
 pub struct Simulator {
     worker: Mutex<Option<Worker>>,
     state: Arc<Mutex<Status>>,
+    // The launcher can die before Docker answers. A JoinHandle is not proof
+    // that the container is gone and is not the lifetime of this ownership.
+    cleanup: Arc<runtime::Cleanup>,
     closed: AtomicBool,
 }
 
@@ -109,7 +112,7 @@ impl Simulator {
         matches!(
             self.status().phase,
             Phase::Starting | Phase::Running | Phase::Stopping
-        )
+        ) || self.cleanup.pending()
     }
 
     fn start(&self, prepare: bool) -> Status {
@@ -137,6 +140,7 @@ impl Simulator {
             state: state.clone(),
             cancel: cancel.clone(),
             calls: receiver,
+            cleanup: self.cleanup.clone(),
         };
         match thread::Builder::new()
             .name("k1-simulator".into())
@@ -177,6 +181,16 @@ impl Simulator {
                 return self.status();
             }
             if active {
+                // A failed attempt remains pending. Retry only on the next stop.
+                return self.status();
+            }
+        }
+        // An earlier stop already joined the worker, or the launcher exited on
+        // its own. In both cases the independent cleanup ticket may still exist.
+        if self.cleanup.pending() {
+            *lock(&self.state) = Status::new(Phase::Stopping, None);
+            if let Err(error) = self.cleanup.verify() {
+                *lock(&self.state) = error;
                 return self.status();
             }
         }

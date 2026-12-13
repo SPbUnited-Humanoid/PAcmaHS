@@ -20,7 +20,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 const ASSETS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sim_assets.rs"));
-const IMAGE: &str = "pacmahs-k1:desktop-control-v1";
+const IMAGE: &str = "pacmahs-k1:desktop-control-v2";
 const TICK: Duration = Duration::from_millis(40);
 const DOCKER_ERROR: &str =
     "Не удалось связаться с локальным Docker. Запусти Docker в режиме Linux-контейнеров.";
@@ -31,6 +31,7 @@ pub(super) struct Session {
     pub state: Arc<Mutex<Status>>,
     pub cancel: Arc<AtomicBool>,
     pub calls: Receiver<Call>,
+    pub cleanup: Arc<Cleanup>,
 }
 
 impl Session {
@@ -242,32 +243,107 @@ impl Runtime {
         )?;
         Ok(())
     }
+}
 
-    // Always use a random per-session name; never stop by image, port or prefix.
-    // Re-check the exact ID even if Node exited unexpectedly or was interrupted.
-    fn cleanup(&self, name: &str) -> Result<(), Status> {
-        let filter = format!("name=^/{name}$");
-        let inspect = || {
-            self.docker(
-                &["container", "ls", "-aq", "--no-trunc", "--filter", &filter],
-                Duration::from_secs(4),
-                None,
-                None,
-            )
+// The private --cidfile pins the immutable ID. A crash before it is written
+// may leave only the launcher's random session label. Never resolve a mutable
+// container name on its own: a later, unrelated container can reuse it.
+struct OwnedContainer {
+    runtime: Runtime,
+    name: String,
+    id: Option<String>,
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+impl OwnedContainer {
+    fn lookup(&self) -> Result<Option<String>, Status> {
+        let filter = match &self.id {
+            Some(id) => format!("id={id}"),
+            None => format!("label=io.pacmahs.sim-session={}", self.name),
         };
-        let id = inspect()?;
-        if id.is_empty() {
+        let found = self.runtime.docker(
+            &["container", "ls", "-aq", "--no-trunc", "--filter", &filter],
+            Duration::from_secs(4),
+            None,
+            None,
+        )?;
+        if found.is_empty() {
+            return Ok(None);
+        }
+        if !valid_id(&found) || self.id.as_ref().is_some_and(|id| id != &found) {
+            return Err(Status::error(
+                "Docker не подтвердил идентификатор симулятора.",
+            ));
+        }
+        Ok(Some(found))
+    }
+
+    fn remove(&mut self) -> Result<(), Status> {
+        let Some(id) = self.lookup()? else {
             return Ok(());
+        };
+        self.id = Some(id.clone());
+        // A concurrent --rm may win. Only an authoritative absence check,
+        // never the rm exit status, can release ownership.
+        let _ = self
+            .runtime
+            .docker(&["rm", "-f", &id], Duration::from_secs(5), None, None);
+        if self.lookup()?.is_some() {
+            return Err(Status::error("Контейнер симулятора ещё работает."));
         }
-        if id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()) {
-            let _ = self.docker(&["rm", "-f", &id], Duration::from_secs(5), None, None);
-            if inspect()?.is_empty() {
-                return Ok(());
-            }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Cleanup(Mutex<Option<OwnedContainer>>);
+
+impl Cleanup {
+    pub(super) fn pending(&self) -> bool {
+        // Never block the update gate on Docker I/O.
+        !self.0.try_lock().is_ok_and(|owned| owned.is_none())
+    }
+
+    fn track(&self, runtime: Runtime, name: String) -> Result<(), Status> {
+        let mut ticket = lock(&self.0);
+        if ticket.is_some() {
+            return Err(Status::error(
+                "Остановка прошлого симулятора не подтверждена.",
+            ));
         }
-        Err(Status::error(format!(
-            "Не удалось подтвердить остановку контейнера {name}."
-        )))
+        *ticket = Some(OwnedContainer {
+            runtime,
+            name,
+            id: None,
+        });
+        Ok(())
+    }
+
+    fn pin(&self, id: &str) {
+        if let Some(owned) = lock(&self.0).as_mut()
+            && valid_id(id)
+            && owned.id.is_none()
+        {
+            owned.id = Some(id.to_owned());
+        }
+    }
+
+    pub(super) fn verify(&self) -> Result<(), Status> {
+        let mut ticket = lock(&self.0);
+        if let Some(owned) = ticket.as_mut() {
+            owned.remove().map_err(|error| {
+                Status::error(format!(
+                    "{} Остановка {} не подтверждена. Повтори выключение.",
+                    error.message.unwrap_or_default(),
+                    owned.name
+                ))
+            })?;
+        }
+        *ticket = None;
+        Ok(())
     }
 }
 
@@ -308,14 +384,24 @@ pub(super) fn run(session: Session, prepare: bool) -> Result<(), Status> {
         ));
     }
     let name = format!("pacmahs-sim-{}", Uuid::new_v4());
+    let cid_file = dir.path().join("session.cid");
     let mut command = runtime.command(&runtime.node);
     command
         .current_dir(&context)
         .env("PACMAHS_SIM_NAME", &name)
+        .env("PACMAHS_SIM_CID_FILE", &cid_file)
         .env("PACMAHS_SIM_IMAGE", IMAGE)
         .args(["run.mjs", "--camera", "--scenario", "--control"]);
+    session.cleanup.track(runtime, name.clone())?;
     let result = serve(&session, command, &name);
-    runtime.cleanup(&name)?;
+    if let Ok(file) = fs::symlink_metadata(&cid_file)
+        && file.is_file()
+        && (64..=66).contains(&file.len())
+        && let Ok(id) = fs::read_to_string(cid_file)
+    {
+        session.cleanup.pin(id.trim());
+    }
+    session.cleanup.verify()?;
     if session.cancelled() { Ok(()) } else { result }
 }
 

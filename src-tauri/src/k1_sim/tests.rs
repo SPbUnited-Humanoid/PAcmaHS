@@ -182,7 +182,7 @@ fn missing_image_requires_consent_before_build() {
     fs::write(&docker, r#"#!/bin/sh
 case "$1" in
   image) exit 0 ;;
-  build) test "$2" = "-t" && test "$3" = "pacmahs-k1:desktop-control-v1" && test -f Dockerfile && touch built ;;
+  build) test "$2" = "-t" && test "$3" = "pacmahs-k1:desktop-control-v2" && test -f Dockerfile && touch built ;;
   *) exit 2 ;;
 esac
 "#).unwrap();
@@ -197,6 +197,7 @@ esac
         state: Default::default(),
         cancel: Default::default(),
         calls: mpsc::channel().1,
+        cleanup: Default::default(),
     };
     let status = rt.prepare(&session, false, &dir).unwrap_err();
     assert!(status.needs_build);
@@ -207,7 +208,7 @@ esac
 }
 
 #[tokio::test]
-#[ignore = "Requires Docker with the managed desktop-control-v1 image and loopback port 8765 free"]
+#[ignore = "Requires Docker with the managed desktop-control-v2 image and loopback port 8765 free"]
 async fn managed_telemetry_and_world() {
     use pacmahs::k1::{ConnectRequest, K1Core, Readout};
     let sim = Simulator::default();
@@ -260,7 +261,34 @@ async fn managed_telemetry_and_world() {
         .unwrap();
     assert!((world["robots"][1]["x"].as_f64().unwrap() - 5.0).abs() < 0.02);
     core.disconnect();
+    // Simulate Docker becoming unavailable only to our cleanup verifier.
+    // The launcher and the user's Docker daemon stay untouched.
+    let unavailable = tempfile::tempdir().unwrap();
+    let (docker, id) = {
+        let mut ticket = lock(&sim.cleanup.0);
+        let owned = ticket.as_mut().unwrap();
+        let id = owned.lookup().unwrap().expect("missing live session label");
+        let binary = std::mem::replace(
+            &mut owned.runtime.docker,
+            unavailable.path().join("missing-docker"),
+        );
+        (binary, id)
+    };
+    assert_eq!(sim.stop().phase, Phase::Error);
+    assert_eq!(sim.stop().phase, Phase::Error);
+    assert!(sim.active());
+    {
+        let mut ticket = lock(&sim.cleanup.0);
+        let owned = ticket.as_mut().unwrap();
+        owned.runtime.docker = docker;
+        assert_eq!(
+            owned.id.as_ref(),
+            Some(&id),
+            "private CID file not retained"
+        );
+    }
     assert_eq!(sim.stop().phase, Phase::Stopped);
+    assert!(!sim.active());
     let port = TcpListener::bind(("127.0.0.1", 8765)).unwrap();
     sim.start(false);
     wait_for(&sim, Phase::Error);
@@ -271,4 +299,138 @@ async fn managed_telemetry_and_world() {
     sim.shutdown();
     assert_eq!(sim.status().phase, Phase::Stopped);
     TcpListener::bind(("127.0.0.1", 8765)).unwrap();
+}
+
+#[cfg(unix)]
+mod teardown {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    const NAME: &str = "pacmahs-sim-201981c6-df5f-42da-b5c5-c32a75cc47c0";
+    const ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const FOREIGN: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    // A daemon that can be offline, lose the rm acknowledgement, keep the old
+    // container alive, or show an unrelated replacement under the old name.
+    fn daemon() -> (TempDir, Runtime) {
+        let temp = tempfile::tempdir().unwrap();
+        let docker = temp.path().join("test-docker");
+        fs::write(&docker,r#"#!/bin/sh
+cd "$(dirname "$0")" || exit 2
+echo "$*" >> calls
+test -f offline && exit 1
+case "$1" in
+  container)
+    if test -f inconsistent; then cat inconsistent; exit 0; fi
+    if test -f owned; then
+      case "$6" in
+        "id=$(cat owned)"|"label=io.pacmahs.sim-session=pacmahs-sim-201981c6-df5f-42da-b5c5-c32a75cc47c0") cat owned ;;
+        *) cat foreign ;;
+      esac
+    elif test -f foreign && test "$6" = "name=^/pacmahs-sim-201981c6-df5f-42da-b5c5-c32a75cc47c0$"; then cat foreign
+    fi ;;
+  rm)
+    test -f stuck && exit 0
+    test "$3" = "$(cat owned)" && mv owned removed || exit 2
+    exit 1 ;;
+  *) exit 2 ;;
+esac
+"#).unwrap();
+        fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(temp.path().join("owned"), ID).unwrap();
+        fs::write(temp.path().join("foreign"), FOREIGN).unwrap();
+        let rt = Runtime {
+            docker,
+            node: PathBuf::new(),
+            host: local_daemon(),
+            path: env::var_os("PATH").unwrap(),
+        };
+        (temp, rt)
+    }
+
+    fn check_unconfirmed(sim: &Simulator) {
+        assert_eq!(sim.status().phase, Phase::Error);
+        assert!(sim.status().message.unwrap().contains(NAME));
+        assert!(sim.active(), "an unresolved container must block updates");
+        assert_eq!(
+            sim.launch(|_| panic!("restarted before cleanup")).phase,
+            Phase::Error
+        );
+    }
+
+    #[test]
+    fn retry_does_not_forget_a_failed_container_stop() {
+        let (temp, rt) = daemon();
+        let dir = temp.path();
+        fs::write(dir.join("offline"), "").unwrap();
+        let sim = Simulator::default();
+        sim.launch(move |s| {
+            s.cleanup.track(rt, NAME.into())?;
+            s.cleanup.pin(ID);
+            s.publish(Status::new(Phase::Running, None));
+            while !s.cancelled() {
+                thread::sleep(TICK);
+            }
+            s.cleanup.verify()
+        });
+        wait_for(&sim, Phase::Running);
+        assert_eq!(sim.stop().phase, Phase::Error);
+        assert_eq!(
+            sim.stop().phase,
+            Phase::Error,
+            "second stop without any Docker confirmation must not report success"
+        );
+        check_unconfirmed(&sim);
+        fs::remove_file(dir.join("offline")).unwrap();
+        fs::write(dir.join("stuck"), "").unwrap();
+        assert_eq!(
+            sim.stop().phase,
+            Phase::Error,
+            "successful rm with container still present is not a stop"
+        );
+        check_unconfirmed(&sim);
+        fs::remove_file(dir.join("stuck")).unwrap();
+        assert_eq!(sim.stop().phase, Phase::Stopped);
+        assert!(!sim.active());
+        let calls = fs::read_to_string(dir.join("calls")).unwrap();
+        assert_eq!(
+            calls
+                .lines()
+                .filter(|l| l.contains(&format!("id={ID}")))
+                .count(),
+            6
+        );
+        assert!(!calls.contains(FOREIGN));
+        assert_eq!(fs::read_to_string(dir.join("removed")).unwrap(), ID);
+        assert_eq!(sim.stop().phase, Phase::Stopped);
+        assert_eq!(fs::read_to_string(dir.join("calls")).unwrap(), calls);
+    }
+
+    #[test]
+    fn dead_launcher_keeps_ownership_and_never_removes_replacements() {
+        let (temp, rt) = daemon();
+        let dir = temp.path();
+        fs::write(dir.join("stuck"), "").unwrap();
+        let sim = Simulator::default();
+        sim.launch(move |s| {
+            s.cleanup.track(rt, NAME.into())?;
+            // Launcher died before writing the CID. Pin only its random label match.
+            s.cleanup.verify()?;
+            Err(Status::error(EXITED))
+        });
+        wait_for(&sim, Phase::Error);
+        check_unconfirmed(&sim);
+        fs::write(dir.join("inconsistent"), FOREIGN).unwrap();
+        assert_eq!(sim.stop().phase, Phase::Error);
+        check_unconfirmed(&sim);
+        fs::remove_file(dir.join("inconsistent")).unwrap();
+        fs::remove_file(dir.join("owned")).unwrap();
+        assert_eq!(sim.stop().phase, Phase::Stopped);
+        let calls = fs::read_to_string(dir.join("calls")).unwrap();
+        assert_eq!(calls.matches("label=io.pacmahs.sim-session=").count(), 1);
+        assert!(!calls.contains("name="));
+        assert!(!calls.contains(FOREIGN));
+        assert!(calls.contains(&format!("rm -f {ID}")));
+        assert!(calls.contains(&format!("id={ID}")));
+    }
 }
