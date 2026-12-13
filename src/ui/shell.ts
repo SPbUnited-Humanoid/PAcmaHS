@@ -17,6 +17,7 @@ export const shellMarkup = `
           <button type="button" id="k1-ssh-connect" hidden>Подключиться по SSH</button>
         </form>
         <button id="k1-stop" type="button" hidden>Отключиться</button>
+        <button id="k1-simulator" type="button" aria-haspopup="dialog" aria-controls="simulator-dialog" hidden>Симулятор</button>
         <button id="preview" type="button">Открыть демо</button>
       </div>
 
@@ -45,6 +46,17 @@ export const shellMarkup = `
   </div>
   <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span>${dualSenseIndicator}</footer>
   ${appearanceMarkup}
+  <dialog id="simulator-dialog" aria-labelledby="simulator-title">
+    <form method="dialog">
+      <h2 id="simulator-title">Симулятор K1</h2>
+      <p>Запусти стенд в корне проекта: <code>make sim-camera</code> или <code>make sim</code> без видео.</p>
+      <p>Локальный источник · <code>127.0.0.1:8765</code><br>Только чтение телеметрии.</p>
+      <div>
+        <button value="cancel">Отмена</button>
+        <button id="simulator-connect" value="connect" class="primary" autofocus>Подключиться</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="k1-new-dialog" aria-labelledby="k1-new-title">
     <h2 id="k1-new-title">Роботы K1</h2>
     <div class="k1-manage-tabs" aria-label="Управление списком">

@@ -682,6 +682,16 @@ dialog h2 {
   font-size: 17px;
   margin: 0 0 12px;
 }
+.k1-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+#simulator-dialog code {
+  color: var(--accent-text);
+  white-space: nowrap;
+}
 dialog input {
   display: block;
   width: 100%;

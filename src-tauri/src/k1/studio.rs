@@ -7,6 +7,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
+    collections::VecDeque,
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     sync::{
@@ -20,6 +21,33 @@ use tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig}
 
 const PROTOCOL: &str = "ros.websocket.v1";
 const SOCKET_TIMEOUT: Duration = Duration::from_millis(300);
+const CAMERA_SLOT: usize = 3;
+
+#[derive(Default)]
+struct CameraRate(VecDeque<Instant>);
+
+impl CameraRate {
+    fn record(&mut self, now: Instant) -> Option<f64> {
+        // Count validated frames from the bridge, not IPC polls or retained JPEGs.
+        // Bound both the interval and memory for high-rate or stalled sources.
+        while self.0.front().is_some_and(|first| {
+            now.saturating_duration_since(*first) > Duration::from_secs(2) || self.0.len() >= 256
+        }) {
+            self.0.pop_front();
+        }
+        self.0.push_back(now);
+        let span = now.saturating_duration_since(*self.0.front()?);
+        (span >= Duration::from_millis(350)).then(|| (self.0.len() - 1) as f64 / span.as_secs_f64())
+    }
+}
+
+fn save_camera(jpeg: &[u8], fps: Option<f64>, now: Instant, state: &Mutex<ReaderState>) {
+    let frame = CameraFrame {
+        jpeg_base64: BASE64.encode(jpeg),
+        fps,
+    };
+    state.lock().unwrap().telemetry.bridge_camera = Some(Received::new(frame, now));
+}
 
 pub(super) struct StudioReader {
     state: Arc<Mutex<ReaderState>>,
@@ -29,13 +57,39 @@ pub(super) struct StudioReader {
 
 impl StudioReader {
     pub fn start(host: Ipv4Addr) -> io::Result<Self> {
+        if !host.is_private() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected private K1 address",
+            ));
+        }
+        Self::spawn(move |stop, state| read(host, stop, state))
+    }
+
+    pub fn simulator() -> io::Result<Self> {
+        // Do not call the robot entry point, even when the stand is offline:
+        // no DNS, other ports, profile lookup or hardware fallback.
+        Self::spawn(|stop, state| {
+            let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 8765));
+            let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+                .map_err(|_| Reason::SdkReaderStartFailed)?;
+            if tcp.peer_addr().ok() != Some(addr) {
+                return Err(Reason::TargetIdentityUnverified);
+            }
+            read_bridge(tcp, Ipv4Addr::LOCALHOST, stop, state)
+        })
+    }
+
+    fn spawn(
+        run: impl FnOnce(&AtomicBool, &Mutex<ReaderState>) -> Result<(), Reason> + Send + 'static,
+    ) -> io::Result<Self> {
         let state = Arc::new(Mutex::new(ReaderState::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (worker_state, worker_stop) = (state.clone(), stop.clone());
         let worker = thread::Builder::new()
             .name("k1-studio-reader".into())
             .spawn(move || {
-                let reason = read(host, &worker_stop, &worker_state)
+                let reason = run(&worker_stop, &worker_state)
                     .err()
                     .unwrap_or(Reason::SdkReaderExited);
                 worker_state.lock().unwrap().stopped = Some(reason);
@@ -108,7 +162,6 @@ struct Channel {
 }
 
 fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result<(), Reason> {
-    let fail = |_| Reason::SdkReaderStartFailed;
     let addr = SocketAddr::from((host, 8765));
     let tcp = match TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
         Ok(tcp) => tcp,
@@ -122,6 +175,26 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
         }
         Err(_) => return Err(Reason::SdkReaderStartFailed),
     };
+    read_bridge(tcp, host, stop, state)
+}
+
+fn source_matches(host: Ipv4Addr, headers: &tungstenite::http::HeaderMap) -> bool {
+    // A cross-wiring guard, not authentication of a local process.
+    let mut markers = headers.get_all("x-pacmahs-source").iter();
+    if host == Ipv4Addr::LOCALHOST {
+        markers.next().is_some_and(|v| v == "k1-simulator-v1") && markers.next().is_none()
+    } else {
+        host.is_private() && markers.next().is_none()
+    }
+}
+
+fn read_bridge(
+    tcp: TcpStream,
+    host: Ipv4Addr,
+    stop: &AtomicBool,
+    state: &Mutex<ReaderState>,
+) -> Result<(), Reason> {
+    let fail = |_| Reason::SdkReaderStartFailed;
     tcp.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(fail)?;
     tcp.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(fail)?;
     let mut request = format!("ws://{host}:8765/")
@@ -156,8 +229,12 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
         return Err(Reason::SdkReaderOutputInvalid);
     }
 
+    if !source_matches(host, response.headers()) {
+        return Err(Reason::TargetIdentityUnverified);
+    }
     socket.get_mut().handshake_deadline = None;
     let mut matched = [None; TOPICS.len()];
+    let mut camera_rate = CameraRate::default();
     let mut next = [Instant::now(); TOPICS.len()];
     while !stop.load(Ordering::Relaxed) {
         match socket.read() {
@@ -169,7 +246,9 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
                         .map_err(|_| Reason::SdkReaderOutputInvalid)?;
                     let mut subscriptions = Vec::new();
                     for c in channels {
-                        if c.encoding != "cdr" {
+                        if c.encoding != "cdr"
+                            || (host == Ipv4Addr::LOCALHOST && c.topic == "/battery_state")
+                        {
                             continue;
                         }
                         let Some(i) = TOPICS.iter().position(|(topic, schema, _)| {
@@ -209,6 +288,9 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
                                 return Err(Reason::SdkReaderExited);
                             }
                             *slot = None;
+                            if i == CAMERA_SLOT {
+                                camera_rate = CameraRate::default();
+                            }
                             clear_topic(i, &mut state.telemetry);
                         }
                     }
@@ -219,7 +301,15 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
                     continue;
                 };
                 let now = Instant::now();
-                if now >= next[i] {
+                if i == CAMERA_SLOT {
+                    if let Some(jpeg) = decode_camera(&bytes[13..]) {
+                        let fps = camera_rate.record(now);
+                        if now >= next[i] {
+                            save_camera(jpeg, fps, now, state);
+                            next[i] = now + Duration::from_millis(TOPICS[i].2);
+                        }
+                    }
+                } else if now >= next[i] {
                     next[i] = now + Duration::from_millis(TOPICS[i].2);
                     receive_topic(i, &bytes[13..], now, state);
                 }
@@ -308,6 +398,7 @@ fn read_stock(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> 
     .map_err(|_| Reason::SdkReaderStartFailed)?;
     socket.get_mut().handshake_deadline = None;
     let mut next_camera = Instant::now();
+    let mut camera_rate = CameraRate::default();
     while !stop.load(Ordering::Relaxed) {
         let packet = match socket.read() {
             Ok(Message::Binary(data)) => data,
@@ -332,12 +423,12 @@ fn read_stock(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> 
             Some(super::stock_status::Frame::Status { percent }) => {
                 state.lock().unwrap().telemetry.stock_preview = Some(Received::new(percent, now));
             }
-            Some(super::stock_status::Frame::Jpeg(jpeg)) if now >= next_camera => {
-                let frame = CameraFrame {
-                    jpeg_base64: BASE64.encode(jpeg),
-                };
-                state.lock().unwrap().telemetry.bridge_camera = Some(Received::new(frame, now));
-                next_camera = now + Duration::from_millis(250);
+            Some(super::stock_status::Frame::Jpeg(jpeg)) => {
+                let fps = camera_rate.record(now);
+                if now >= next_camera {
+                    save_camera(&jpeg, fps, now, state);
+                    next_camera = now + Duration::from_millis(250);
+                }
             }
             _ => {}
         }
@@ -379,7 +470,6 @@ fn receive_topic(i: usize, payload: &[u8], now: Instant, state: &Mutex<ReaderSta
         0 => read!(decode_joint_state, bridge_joints),
         1 => read!(decode_low_state, bridge_low_state),
         2 => read!(decode_battery, battery),
-        3 => read!(decode_camera, bridge_camera),
         4 => read!(decode_odometry, bridge_odometry),
         _ => {}
     }
@@ -525,7 +615,7 @@ fn decode_odometry(bytes: &[u8]) -> Option<Odometry> {
     Some(Odometry { x, y, theta })
 }
 
-fn decode_camera(bytes: &[u8]) -> Option<CameraFrame> {
+fn decode_camera(bytes: &[u8]) -> Option<&[u8]> {
     let mut c = cdr(bytes)?;
     c.take(8, 4)?; // ROS timestamp
     c.string()?; // frame_id
@@ -543,9 +633,7 @@ fn decode_camera(bytes: &[u8]) -> Option<CameraFrame> {
     {
         return None;
     }
-    Some(CameraFrame {
-        jpeg_base64: BASE64.encode(jpeg),
-    })
+    Some(jpeg)
 }
 
 fn decode_joint_state(bytes: &[u8]) -> Option<BridgeJoints> {
@@ -591,6 +679,43 @@ fn decode_joint_state(bytes: &[u8]) -> Option<BridgeJoints> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_rate_measures_input_frames_and_resets_after_a_gap() {
+        let start = Instant::now();
+        let mut rate = CameraRate::default();
+        for ms in [0, 210] {
+            assert_eq!(rate.record(start + Duration::from_millis(ms)), None);
+        }
+        assert_eq!(rate.record(start + Duration::from_millis(400)), Some(5.));
+        assert_eq!(rate.record(start + Duration::from_millis(600)), Some(5.));
+        assert_eq!(rate.record(start + Duration::from_secs(4)), None);
+        assert_eq!(rate.record(start + Duration::from_millis(4500)), Some(2.));
+        let mut fast = CameraRate::default();
+        for ms in 0..300 {
+            fast.record(start + Duration::from_millis(ms));
+        }
+        assert_eq!(fast.0.len(), 256);
+    }
+    #[test]
+    fn only_a_marked_loopback_peer_can_supply_simulator_data() {
+        let local = Ipv4Addr::LOCALHOST;
+        let robot = Ipv4Addr::new(192, 168, 1, 21);
+        assert!(StudioReader::start(local).is_err());
+        let mut headers = tungstenite::http::HeaderMap::new();
+        assert!(!source_matches(local, &headers));
+        assert!(source_matches(robot, &headers));
+        let key = "x-pacmahs-source";
+        headers.insert(key, "k1-simulator-v1".parse().unwrap());
+        assert!(source_matches(local, &headers));
+        assert!(!source_matches(robot, &headers));
+        assert!(!source_matches(Ipv4Addr::new(127, 0, 0, 2), &headers));
+        headers.append(key, "k1-simulator-v1".parse().unwrap());
+        assert!(!source_matches(local, &headers));
+        headers.insert(key, "k1-simulator-v2".parse().unwrap());
+        assert!(!source_matches(local, &headers));
+    }
+
     fn align(bytes: &mut Vec<u8>, n: usize) {
         bytes.resize(bytes.len().next_multiple_of(n), 0);
     }
@@ -664,7 +789,7 @@ mod tests {
         num(&mut j, 4);
         j.extend([0xff, 0xd8, 0xff, 0xd9]);
         let mut c = [vec![0, 1, 0, 0], j].concat();
-        assert_eq!(decode_camera(&c).unwrap().jpeg_base64, "/9j/2Q==");
+        assert_eq!(decode_camera(&c).unwrap(), [0xff, 0xd8, 0xff, 0xd9]);
         *c.last_mut().unwrap() = 0;
         assert!(decode_camera(&c).is_none());
         assert!(decode_camera(&c[..10]).is_none());

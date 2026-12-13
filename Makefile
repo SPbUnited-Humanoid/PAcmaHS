@@ -1,5 +1,8 @@
 .DEFAULT_GOAL := help
 SHELL := /bin/sh
+export PACMAHS_BRAIN_IMAGE ?= pacmahs-k1:brain
+export PACMAHS_VISION_IMAGE ?= pacmahs-k1:vision
+export PACMAHS_SIM_IMAGE ?= pacmahs-k1:sim
 
 .PHONY: help doctor deps dev dev-ui format format-check check test-unit test-rust test-ui build run bundle install graph graph-update
 
@@ -20,6 +23,21 @@ help:
 	  '  test-ui       Проверить интерфейс в Playwright (Chromium или PACMAHS_BROWSER=webkit)' \
 	  '  graph         Построить локальную карту кода Graphify' \
 	  '  graph-update  Обновить локальную карту, если она нужна в этой ветке' \
+	  '' 'Симулятор Booster K1 (Linux-контейнеры Docker)' \
+	  '  sim-build     Собрать изолированный NUSim с MuJoCo' \
+	  '  sim-smoke     Сравнить физику с камерой и без неё, проверить JPEG' \
+	  '  sim           Запустить локальную телеметрию K1 без рендера' \
+	  '  sim-camera    Запустить локальную телеметрию и видео K1' \
+	  '  sim-test      Проверить WebSocket и штатный читатель с NUSim' \
+	  '  sim-panels    Проверить модули в Playwright на данных читателя' \
+	  '  sim-scenario  Повторять появление и потерю мяча с камерой' \
+	  '  sim-measure   Измерить частоты локальных потоков за 10 с модели' \
+	  '  sim-brain     Проверить решения RoboCup Demo и остановку игры' \
+	  '  sim-vision    Передать 40 кадров NUSim через vision в brain' \
+	  '  sim-movement  Проверить ходьбу, поворот, остановку и обрыв Move' \
+	  '  sim-odometry  Измерить ошибки одометрии в шести фазах' \
+	  '  sim-loop      Проверить цикл камера → brain → походка → MuJoCo' \
+	  '  sim-match     Показать тот же сценарий в PAcmaHS через локальный мост' \
 	  '' 'Сборка и установка' \
 	  '  build         Собрать бинарник в src-tauri/target/release/' \
 	  '  run           Открыть окно из готового бинарника без Vite' \
@@ -57,6 +75,53 @@ test-ui:
 build:
 	@npm run build
 
+.PHONY: sim-build sim-smoke sim sim-camera sim-test sim-panels sim-scenario sim-measure sim-brain sim-vision sim-vision-build sim-movement sim-loop sim-match sim-odometry
+sim-build:
+	docker build -t "$(PACMAHS_SIM_IMAGE)" sim/k1
+
+sim-smoke: sim-build
+	docker run --rm --network none --read-only --cap-drop ALL --entrypoint python "$(PACMAHS_SIM_IMAGE)" smoke.py
+
+sim: sim-build
+	node sim/k1/run.mjs
+
+sim-camera: sim-build
+	node sim/k1/run.mjs --camera
+
+sim-test: sim-build
+	npm run test:sim
+
+sim-panels: sim-build
+	node --test tests/k1-simulator.panels.mjs
+
+sim-scenario: sim-build
+	node sim/k1/run.mjs --camera --scenario
+
+sim-measure: sim-build
+	node sim/k1/run.mjs --measure
+
+sim-brain:
+	docker build --target fixtures -t "$(PACMAHS_BRAIN_IMAGE)" sim/k1/brain
+	MSYS_NO_PATHCONV=1 docker run --rm --init --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,size=64m "$(PACMAHS_BRAIN_IMAGE)"
+
+sim-vision-build:
+	docker build --target camera -t "$(PACMAHS_VISION_IMAGE)" sim/k1/brain
+
+sim-vision: sim-build sim-vision-build
+	docker run --rm --network none --read-only --cap-drop ALL "$(PACMAHS_SIM_IMAGE)" --camera --scenario --smoke | \
+	  MSYS_NO_PATHCONV=1 docker run --rm --init -i --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,size=64m "$(PACMAHS_VISION_IMAGE)" --vision
+
+sim-movement: sim-build
+	python3 sim/k1/check_movement.py "$(PACMAHS_SIM_IMAGE)"
+
+sim-odometry: sim-build
+	python3 sim/k1/check_odometry.py "$(PACMAHS_SIM_IMAGE)"
+
+sim-loop: sim-build sim-vision-build
+	python3 sim/k1/loop.py
+
+sim-match: sim-build sim-vision-build
+	bash -o pipefail -c 'python3 sim/k1/loop.py --stream | node sim/k1/watch.mjs'
 
 graph:
 	@graphify extract . --code-only --max-workers 4

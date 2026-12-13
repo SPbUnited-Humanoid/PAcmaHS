@@ -2,6 +2,7 @@ import { initializeAppearance } from "./ui/appearance";
 import { shellMarkup } from "./ui/shell";
 import { createPanelFrame } from "./ui/panel-frame";
 import "./workspace.css";
+import { dockAutoScroll } from "./dock-auto-scroll";
 import "./dock-rails.css";
 import { attachRails, landingSize, type SlotPlan } from "./dock-rails";
 import { bindBehaviorMap } from "./behavior-map";
@@ -37,6 +38,8 @@ import {
   type K1Profile,
   connectK1Profile,
   currentK1Snapshot,
+  canUseSimulator,
+  connectSimulator,
   switchFixture,
   valueOf,
   type K1Snapshot,
@@ -785,6 +788,21 @@ function uncertain(message: string): void {
 
 function showLiveStatus(next: K1Snapshot): void {
   const status = next.connection.status;
+  if (next.connection.source === "simulator") {
+    const reason = next.connection.reason;
+    sessionStatus(
+      status === "connected"
+        ? "Симулятор K1 · только чтение"
+        : status === "connecting"
+          ? "Ожидаем данные симулятора…"
+          : reason === "target_identity_unverified"
+            ? "Симулятор не подтверждён: проверь источник на порту 8765."
+            : reason === "sdk_reader_start_failed"
+              ? "Симулятор недоступен. Запусти make sim-camera и подключись снова."
+              : "Поток симулятора прерван. Подключись снова.",
+    );
+    return;
+  }
   const charge = valueOf(next.battery)?.percent;
   const reasons: Record<string, string> = {
     target_identity_unverified: "Источник K1 не подтверждён",
@@ -829,10 +847,12 @@ function remaining(received: number | undefined, ttl: number): number {
     : 0;
 }
 
+// A simulator has no hardware ID, including when a saved robot happens
+// to be named “Симулятор”. Never infer the source from a display label.
 function publishLive(
   next: K1Snapshot,
   epoch: number,
-  id: string,
+  id: string | null,
   label: string,
 ): boolean {
   clearTimeout(sampleExpiry);
@@ -843,19 +863,27 @@ function publishLive(
       applyLive(null);
       showLiveStatus(next);
       cancelLivePoll();
-      settleNewRobot(id, false);
+      if (id !== null) settleNewRobot(id, false);
     }
     return false;
   }
-  if (next.connection.source !== "stock_sdk" || next.profile?.id !== id) {
-    uncertain("Источник K1 не подтверждён. Показания скрыты.");
-    return false;
+  if (id === null) {
+    if (next.connection.source !== "simulator" || next.profile !== undefined) {
+      uncertain("Источник симулятора не подтверждён. Показания скрыты.");
+      return false;
+    }
+    liveLabel = label;
+  } else {
+    if (next.connection.source !== "stock_sdk" || next.profile?.id !== id) {
+      uncertain("Источник K1 не подтверждён. Показания скрыты.");
+      return false;
+    }
+    // Prefer the authority actually used to start the reader, not an old profile list.
+    liveLabel =
+      next.profile.label === listedLabels.get(id)
+        ? label
+        : id + " · " + next.profile.label;
   }
-  // Prefer the authority actually used to start the reader, not an old profile list.
-  liveLabel =
-    next.profile.label === listedLabels.get(id)
-      ? label
-      : id + " · " + next.profile.label;
   disconnect.hidden = false;
   if (next.connection.status === "connecting") {
     applyLive(null);
@@ -936,7 +964,7 @@ function publishLive(
 
 async function pollLive(
   epoch: number,
-  id: string,
+  id: string | null,
   label: string,
 ): Promise<void> {
   if (epoch !== liveEpoch) return;
@@ -968,19 +996,25 @@ function k1ErrorText(error: unknown): string {
   return "Не удалось подключиться к K1.";
 }
 
-async function startK1(id: string, ssh?: K1SshRequest) {
-  if (!id || demoButton.disabled) return;
-  const label = profile.selectedOptions[0]?.text ?? id;
+async function startK1(id: string | null, ssh?: K1SshRequest) {
+  if (id === "" || demoButton.disabled || (id === null && ssh)) return;
+  const label =
+    id === null ? "Симулятор K1" : (profile.selectedOptions[0]?.text ?? id);
   leaveDisplayedSource();
   const epoch = liveEpoch;
   sessionStatus(
-    ssh ? "Подключаюсь к K1 по SSH…" : "Ожидаем данные выбранного K1…",
+    id === null
+      ? "Ожидаем данные симулятора…"
+      : ssh
+        ? "Подключаюсь к K1 по SSH…"
+        : "Ожидаем данные выбранного K1…",
   );
   if (sshDialog.open) sshError.textContent = "";
   if (newTarget === id) setNewBusy(true);
   updateConnectBusy(true);
   try {
-    const next = await connectK1Profile(id, ssh);
+    const next =
+      id === null ? await connectSimulator() : await connectK1Profile(id, ssh);
     if (epoch !== liveEpoch) return;
     if (
       ssh &&
@@ -998,6 +1032,10 @@ async function startK1(id: string, ssh?: K1SshRequest) {
     }
   } catch (error) {
     if (epoch !== liveEpoch) return;
+    if (id === null) {
+      uncertain("Не удалось подключиться к симулятору.");
+      return;
+    }
     const message = k1ErrorText(error);
     if (
       ssh &&
@@ -1044,6 +1082,18 @@ sshForm.addEventListener("submit", (event) => {
     username: sshUser.value.trim(),
     password,
   });
+});
+
+const simulatorButton = element<HTMLButtonElement>("k1-simulator");
+const simulatorDialog = element<HTMLDialogElement>("simulator-dialog");
+simulatorButton.hidden = !canUseSimulator();
+simulatorButton.addEventListener("click", () => {
+  if (demoButton.disabled) return;
+  simulatorDialog.returnValue = "cancel";
+  simulatorDialog.showModal();
+});
+simulatorDialog.addEventListener("close", () => {
+  if (simulatorDialog.returnValue === "connect") void startK1(null);
 });
 
 disconnect.addEventListener("click", () => void setDemo(false));
@@ -1177,6 +1227,8 @@ function beginDockDrag(
     viewport.clientWidth,
     viewport.clientHeight,
   );
+  const autoScroll = dockAutoScroll(viewport, view);
+  let trackedScrollTop = viewport.scrollTop;
   const maxWidth = canvas.clientWidth;
   const maxHeight = canvas.clientHeight;
   const sourceScroll = snapshotDockScroll(card);
@@ -1317,6 +1369,8 @@ function beginDockDrag(
     );
   };
   const cleanup = () => {
+    autoScroll.stop();
+    viewport.removeEventListener("scroll", syncDockScroll);
     if (cancelDockDrag === abort) cancelDockDrag = undefined;
     document.removeEventListener("keydown", keydown, true);
     window.removeEventListener("blur", abort);
@@ -1351,6 +1405,17 @@ function beginDockDrag(
   };
   let lastX = start.clientX;
   let lastY = start.clientY;
+  const syncDockScroll = () => {
+    const top = viewport.scrollTop;
+    const delta = top - trackedScrollTop;
+    trackedScrollTop = top;
+    if (!delta || !ghost || outside(lastX, lastY)) return;
+    // The pointer is stationary, but visible panel boundaries pass under it.
+    // Reuse the same painted-rail hit test as an equivalent pointer movement.
+    const from = Math.max(view.top, Math.min(view.bottom - 1, lastY - delta));
+    const plan = rails?.crossed(lastX, from, lastX, lastY);
+    if (plan) shift(plan);
+  };
   const move = (event: PointerEvent) => {
     if (event.pointerId !== pointer) return;
     const x = event.clientX;
@@ -1368,12 +1433,14 @@ function beginDockDrag(
     rails?.focus(x, y);
     lastX = x;
     lastY = y;
+    autoScroll.move(x, y);
   };
   const cancel = (event: PointerEvent) => {
     if (event.pointerId === pointer) abort();
   };
   const finish = (event: PointerEvent) => {
     if (event.pointerId !== pointer) return;
+    syncDockScroll();
     if (!ghost || !projected || outside(event.clientX, event.clientY)) {
       abort();
       return;
@@ -1427,6 +1494,7 @@ function beginDockDrag(
   document.addEventListener("keydown", keydown, true);
   window.addEventListener("blur", abort);
   window.addEventListener("resize", abort);
+  viewport.addEventListener("scroll", syncDockScroll, { passive: true });
   canvas.addEventListener("pointermove", move);
   canvas.addEventListener("pointerup", finish);
   canvas.addEventListener("pointercancel", cancel);

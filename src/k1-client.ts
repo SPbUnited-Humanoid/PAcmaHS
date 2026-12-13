@@ -27,7 +27,7 @@ export type K1Snapshot = {
   stockPreviewAtMs?: number;
   credentialWarning?: string;
   joints: Readout<JointReading[]>;
-  camera: Readout<{ jpegBase64: string }>;
+  camera: Readout<{ jpegBase64: string; fps?: number | null }>;
   odometry: Readout<{ x: number; y: number; theta: number }>;
   temperatures: Readout<{ index: number; celsius: number }[]>;
   battery: Readout<{
@@ -61,6 +61,10 @@ export async function switchFixture(
     throw new Error("K1 demo fixture unavailable");
   return snapshot;
 }
+
+export const canUseSimulator = isTauri;
+export const connectSimulator = (): Promise<K1Snapshot> =>
+  invoke("k1_connect", { request: { source: "simulator" } });
 
 export type K1Profile = {
   id: string;
