@@ -28,20 +28,26 @@ static void test_world(World& world) {
     }
     const auto odom = observe();
     if (mju_norm3(odom.data()) < 1e-8) throw std::runtime_error("Odometry fixture did not integrate");
-    for (int count : {5, 4, 5, 1, 3}) {
+    const auto change = [&](const nlohmann::json& request, std::size_t count) {
         const auto before = world.core().capture_states();
-        const auto result = world.execute({{"type", "setRobotCount"}, {"count", count}});
+        const auto result = world.execute(request);
         const auto after = world.core().capture_states();
         const auto& active = before.robots.front();
         const auto& kept = after.robots.front();
-        if (result["robots"].size() != static_cast<std::size_t>(count) ||
+        if (result["robots"].size() != count ||
             active.step_count != kept.step_count || active.sim_time != kept.sim_time ||
             active.base.x != kept.base.x || active.base.y != kept.base.y ||
             active.base.quat != kept.base.quat || active.base.lin_vel != kept.base.lin_vel ||
             before.ball_centre != after.ball_centre || observe() != odom)
             throw std::runtime_error("Changing the roster disturbed the active K1 or its odometry");
-    }
-    std::cout << "Roster 1-5-4-5-1-3: preserved nonzero odometry " << nlohmann::json(odom) << std::endl;
+    };
+    for (int count = 2; count <= 6; ++count)
+        change({{"type", "addRobot"}, {"team", count <= 3 ? "blue" : "red"}, {"mode", "static"}}, count);
+    change({{"type", "removeRobot"}, {"id", "red-2"}}, 5);
+    change({{"type", "addRobot"}, {"team", "red"}, {"mode", "static"}}, 6);
+    for (int i = 3; i >= 1; --i)
+        change({{"type", "removeRobot"}, {"id", "red-" + std::to_string(i)}}, i + 2);
+    std::cout << "Expanded and reduced 3v3 roster: preserved nonzero odometry " << nlohmann::json(odom) << std::endl;
     auto& sim = world.core();
     for (int i = 0; i < 250; ++i) sim.step_once();
     for (const int id : {1, 3}) {
@@ -50,7 +56,9 @@ static void test_world(World& world) {
         const auto before = sim.capture_states();
         const auto& fallen = before.robots[id - 1];
         const double x = id, y = 1.25;
-        world.execute({{"type", "moveRobot"}, {"id", std::to_string(id)}, {"x", x}, {"y", y}});
+        const auto name = "blue-" + std::to_string(id);
+        const auto drag = world.execute({{"type", "moveRobot"}, {"id", name}, {"x", x}, {"y", y}});
+        if (!drag["robots"][id - 1]["fallen"]) throw std::runtime_error("Missing physical fall flag");
         const auto moved = sim.capture_states().robots[id - 1];
         if (moved.base.x != x || moved.base.y != y || moved.base.z >= .4 ||
             moved.base.z != fallen.base.z || moved.base.quat != fallen.base.quat)
@@ -58,7 +66,8 @@ static void test_world(World& world) {
         for (std::size_t i = 0; i < moved.joints.size(); ++i)
             if (moved.joints[i].q != fallen.joints[i].q || moved.joints[i].dq != 0)
                 throw std::runtime_error("Dragging changed joint angles or retained momentum");
-        world.execute({{"type", "resetRobot"}, {"id", std::to_string(id)}});
+        const auto reset = world.execute({{"type", "resetRobot"}, {"id", name}});
+        if (reset["robots"][id - 1]["fallen"]) throw std::runtime_error("Stale physical fall flag");
         const auto after = sim.capture_states();
         const auto& robot = after.robots[id - 1];
         if (robot.base.x != x || robot.base.y != y || robot.base.z < .5 ||
@@ -77,6 +86,69 @@ static void test_world(World& world) {
             throw std::runtime_error("Reset robot did not hold the ready posture");
     }
     std::cout << "Active and passive K1: fallen pose retained on drag, scoped upright reset OK" << std::endl;
+}
+
+// Exercise the actual six policies and MuJoCo dynamics, not just snapshot
+// editing. The same positive body-frame vx must drive red and blue in
+// opposite field directions without moving a teammate assigned zero.
+static void test_agents(World& world) {
+    using Json = nlohmann::json;
+    auto& sim = world.core();
+    const auto roster = world.execute({{"type", "configureMatch"}, {"format", "teams"},
+                                       {"working", "all"}})["robots"];
+    if (roster.size() != 6) throw std::runtime_error("Expected a complete 3v3 roster");
+    const auto command = [&](int slot, uint64_t tick, double vx) {
+        const auto& robot = roster[slot];
+        return Json{{"kind", "pacmahs-sim-control"}, {"id", robot["id"]},
+                    {"generation", robot["generation"]}, {"tick", tick},
+                    {"codeStatus", "running"}, {"vx", vx}, {"vy", 0.}, {"vyaw", 0.}};
+    };
+    double previous = sim.capture_states().robots.front().sim_time;
+    for (uint64_t t = 1; t <= 170; ++t) {
+        if (t > 1 && t % 2 == 1) {
+            for (int i = 0; i < 6; ++i) {
+                if (!world.control(command(i, t - 1, t > 50 && i != 1 ? .45 : 0.), t))
+                    throw std::runtime_error("Rejected valid controller output");
+            }
+        }
+        world.advance_agents(t);
+        for (int i = 0; i < 20; ++i) sim.step_once();
+        const auto frame = sim.capture_states();
+        if (frame.robots.front().sim_time <= previous)
+            throw std::runtime_error("World clock did not advance");
+        previous = frame.robots.front().sim_time;
+        for (const auto& robot : frame.robots)
+            if (robot.sim_time != previous) throw std::runtime_error("K1 clocks diverged");
+    }
+    const auto final = world.tick(sim.capture_states(), 170)["robots"];
+    for (int i = 0; i < 6; ++i) {
+        const auto dx = final[i]["x"].get<double>() - roster[i]["x"].get<double>();
+        if (final[i]["fallen"] || (i == 1 ? std::abs(dx) > .05 : (i < 3 ? dx : -dx) < .3))
+            throw std::runtime_error("Wrong K1 displacement: " + final[i].dump());
+    }
+
+    auto output = command(0, 170, .45);
+    if (world.control(output, 170) || world.control(output, 186) ||
+        world.control(command(0, 170, 1.7), 171) || !world.control(output, 171) ||
+        world.control(output, 171))
+        throw std::runtime_error("Future, stale, invalid or replayed agent tick accepted");
+    auto crash = command(0, 170, 0.);
+    crash["codeStatus"] = "crashed";
+    if (!world.control(crash, 171) || world.control(command(0, 172, .45), 173))
+        throw std::runtime_error("Controller crash did not latch");
+    for (const auto mode : {"static", "active"}) {
+        world.execute({{"type", "setRobotMode"}, {"id", "blue-1"}, {"mode", mode}});
+        if (world.control(command(0, 172, .45), 173))
+            throw std::runtime_error("Retired agent controlled a reused slot");
+    }
+    for (const auto id : {"blue-1", "blue-2", "blue-3"})
+        world.execute({{"type", "removeRobot"}, {"id", id}});
+    if (world.source() != 4) throw std::runtime_error("Telemetry source did not switch to red-1");
+    const auto duel = world.execute({{"type", "configureMatch"}, {"format", "duel"}, {"working", "one"}});
+    if (world.source() != 1 || duel["robots"].size() != 2 || duel["robots"][1]["id"] != "red-1" ||
+        duel["robots"][1]["mode"] != "static" || duel["robots"][0]["mode"] != "active")
+        throw std::runtime_error("Wrong duel lineup");
+    std::cout << "3v3: independent policies, shared clock, mailbox guards and source changes OK" << std::endl;
 }
 
 int main(int argc, char** argv) try {
@@ -106,6 +178,7 @@ int main(int argc, char** argv) try {
     World world(config, camera, control || world_test);
     if (world_test) {
         test_world(world);
+        test_agents(world);
         return 0;
     }
     std::unique_ptr<WorldInput> input;
@@ -126,7 +199,8 @@ int main(int argc, char** argv) try {
     auto deadline = std::chrono::steady_clock::now();
     const uint64_t ticks = odometry_test ? 650 : smoke ? (scenario ? 400 : 50) : 0;
     for (uint64_t tick = 1; ticks == 0 || tick <= ticks; ++tick) {
-        if (input && !input->poll(world)) return 0;
+        if (input && !input->poll(world, tick)) return 0;
+        if (control) world.advance_agents(tick);
         auto& sim = world.core();
         const auto* model = sim.model();
         // Test fixture only. In the closed loop, the robot can leave its spawn
@@ -154,7 +228,8 @@ int main(int argc, char** argv) try {
         if (walker) walker->move(move);
         for (int i = 0; i < 20; ++i) sim.step_once();
         const auto batch = sim.capture_states();
-        const auto& robot = batch.robots.at(0);
+        if (control && tick % 2 == 0) std::cout << world.tick(batch, tick).dump() << '\n';
+        const auto& robot = batch.robots.at(world.source() - 1);
         const auto& base = robot.base;
         const auto& imu = robot.imu;
         if ((!control && batch.robots.size() != 1) || !batch.ball_valid || !robot.head.valid ||

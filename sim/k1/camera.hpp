@@ -27,8 +27,7 @@ public:
         if (!gl.valid()) throw std::runtime_error("EGL offscreen context unavailable");
         mjv_defaultCamera(&camera);
         camera.type = mjCAMERA_FIXED;
-        camera.fixedcamid = mj_name2id(model, mjOBJ_CAMERA, "head");
-        if (camera.fixedcamid < 0) throw std::runtime_error("missing K1 head camera");
+        select(model, "");
         mjv_defaultOption(&options);
         mjv_defaultScene(&scene);
         mjv_makeScene(model, &scene, 2000);
@@ -40,6 +39,11 @@ public:
     ~HeadCamera() {
         mjr_freeContext(&renderer);
         mjv_freeScene(&scene);
+    }
+
+    void select(const mjModel* model, const std::string& prefix) {
+        camera.fixedcamid = mj_name2id(model, mjOBJ_CAMERA, (prefix + "head").c_str());
+        if (camera.fixedcamid < 0) throw std::runtime_error("missing K1 head camera");
     }
 
     void set_hidden(int root, bool hidden) {
