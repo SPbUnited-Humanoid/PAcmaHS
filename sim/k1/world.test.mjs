@@ -129,17 +129,34 @@ test(
       lastImage = now;
     });
     let clock = 0n;
+    let announced;
     async function nextFrame() {
       const seen = new Set();
       while (true) {
         const {
           value: [packet, binary],
         } = await packets.next();
-        assert.equal(
-          binary,
-          true,
-          "World coordinates leaked onto telemetry channel",
-        );
+        if (!binary) {
+          const message = JSON.parse(packet);
+          const source = message.source;
+          assert.match(source?.id, /^(blue|red)-[1-3]$/);
+          assert.ok(
+            Number.isSafeInteger(source.epoch) &&
+              source.epoch > (announced?.epoch ?? 0),
+          );
+          assert.deepEqual(
+            message,
+            {
+              op: "pacmahsSource",
+              source: { id: source.id, epoch: source.epoch },
+            },
+            "additional world data leaked onto telemetry channel",
+          );
+          seen.clear();
+          announced = source;
+          continue;
+        }
+        assert.ok(announced, "the player marker must precede telemetry");
         const channel = packet.readUInt32LE(1);
         const time = packet.readBigUInt64LE(5);
         assert.ok(time >= clock, "Simulation time went backwards");
@@ -154,6 +171,7 @@ test(
     }
     await nextFrame();
     const initial = await send({ type: "snapshot" });
+    assert.deepEqual(announced, initial.telemetrySource);
     assert.deepEqual(initial.field, { length: 14, width: 9 });
     assert.deepEqual(initial.robotCount, { min: 1, max: 6 });
     assert.deepEqual(
@@ -278,7 +296,10 @@ test(
       ["red-3"],
     );
     await send({ type: "moveBall", x: 0, y: 0 });
-    await nextFrame();
+    do {
+      await nextFrame();
+    } while (announced.id !== "red-3");
+    assert.deepEqual(announced, remaining.telemetrySource);
     const disconnected = once(client, "close");
     client.send(JSON.stringify({ type: "moveBall", x: 1, y: 1 }));
     assert.equal((await disconnected)[0], 1008);

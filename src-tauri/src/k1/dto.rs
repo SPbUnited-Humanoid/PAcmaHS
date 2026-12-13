@@ -165,11 +165,19 @@ impl From<Battery> for BatteryDisplay {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SimulatorPlayer {
+    pub id: String,
+    pub epoch: u64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct K1Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<super::RobotChoice>,
     pub connection: Connection,
+    #[serde(rename = "simulatorPlayer", skip_serializing_if = "Option::is_none")]
+    pub simulator_player: Option<SimulatorPlayer>,
     #[serde(rename = "stockPreviewAtMs", skip_serializing_if = "Option::is_none")]
     pub stock_preview_at_ms: Option<u64>,
     #[serde(rename = "credentialWarning", skip_serializing_if = "Option::is_none")]
@@ -189,6 +197,7 @@ impl K1Snapshot {
         let reason = connection.reason.unwrap_or(Reason::WaitingForLowState);
         Self {
             profile: None,
+            simulator_player: None,
             stock_preview_at_ms: None,
             credential_warning: None,
             connection,

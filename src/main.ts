@@ -730,11 +730,30 @@ function cancelLivePoll(): void {
 }
 
 function applyLive(next: K1Snapshot | null): void {
+  const simulated =
+    next?.connection.source === "simulator" && next.profile === undefined;
+  if (next && simulated && !simulator.acceptsTelemetry(next.simulatorPlayer)) {
+    const unavailable = {
+      status: "unavailable",
+      reason: "waiting_for_simulator_player",
+    } as const;
+    next = {
+      ...next,
+      camera: unavailable,
+      joints: unavailable,
+      head: { feedback: unavailable },
+      imu: unavailable,
+      odometry: unavailable,
+      battery: unavailable,
+      temperatures: unavailable,
+    };
+  }
   snapshot = next;
   simulator.telemetry(
-    next?.connection.status === "connected" &&
-      next.connection.source === "simulator" &&
-      next.profile === undefined,
+    !!next &&
+      simulated &&
+      (next.connection.status === "connected" ||
+        (next.connection.status === "connecting" && !!next.simulatorPlayer)),
   );
   updateBridgeForm();
   const now = Date.now();
@@ -904,7 +923,7 @@ function publishLive(
   }
   disconnect.hidden = false;
   if (next.connection.status === "connecting") {
-    applyLive(null);
+    applyLive(id === null && next.simulatorPlayer ? next : null);
     showLiveStatus(next);
     sampleExpiry = window.setTimeout(() => {
       if (epoch === liveEpoch)
@@ -1114,6 +1133,7 @@ const simulator = bindSimulator({
   idle: () => !demo && disconnect.hidden && !liveLabel,
   connect: () => startK1(null),
   clear: leaveDisplayedSource,
+  refreshTelemetry: () => applyLive(snapshot),
   status: sessionStatus,
   palette: setSimulator,
   dashboard: () => switchPage("dashboard", true),

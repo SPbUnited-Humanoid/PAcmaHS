@@ -53,6 +53,7 @@ class World {
     std::array<Slot, max_count + 1> slots_{};
     uint64_t generation_ = 0;
     int source_ = 1;
+    uint64_t source_epoch_ = 1;
     std::unique_ptr<Core> core_;
     std::unique_ptr<ContactOdometry> odometry_;
     std::unique_ptr<HeadCamera> head_;
@@ -98,6 +99,7 @@ class World {
         if (!next) throw std::logic_error("No K1 in the simulation");
         if (next != source_) {
             source_ = next;
+            ++source_epoch_;
             reset_odometry();
             if (head_) head_->select(core_->model(), k1sim::robot_prefix(source_ - 1));
         }
@@ -212,6 +214,7 @@ class World {
             set_slot(id, present, active);
             if (was_present && !present) place_robot(id, parking(id), 0);
         }
+        if (source_ != 1) ++source_epoch_;
         source_ = 1;
         if (head_) head_->select(core_->model(), "");
         update_source();
@@ -235,6 +238,7 @@ class World {
 
     Json snapshot() {
         auto result = observations(core_->capture_states());
+        result["telemetrySource"] = telemetry_source();
         result["field"] = {{"length", 14}, {"width", 9}};
         result["robotCount"] = {{"min", 1}, {"max", max_count}};
         for (const auto& preset : formations)
@@ -296,6 +300,9 @@ public:
     ContactOdometry& odometry() { return *odometry_; }
     HeadCamera* head() { return head_.get(); }
     int source() const { return source_; }
+    Json telemetry_source() const {
+        return {{"id", name(source_)}, {"epoch", source_epoch_}};
+    }
 
     static double yaw_of(const auto& quat) {
         const auto& [w, x, y, z] = quat;

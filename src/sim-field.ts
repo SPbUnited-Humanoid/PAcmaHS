@@ -1,4 +1,8 @@
-import type { MatchConfig } from "./sim-match";
+import {
+  simulatorPlayerLabel,
+  type MatchConfig,
+  type SimulatorPlayer,
+} from "./sim-match";
 import "./sim-field.css";
 
 type Point = { x: number; y: number };
@@ -23,9 +27,7 @@ const codeLabels = {
   crashed: "Сбой кода",
 };
 const perTeam = 3;
-function robotName(id: string) {
-  return (id.startsWith("blue-") ? "Синий №" : "Красный №") + id.slice(-1);
-}
+const robotName = simulatorPlayerLabel;
 
 function describe(r: Robot) {
   return [
@@ -43,6 +45,7 @@ export type WorldSnapshot = {
   robots: Robot[];
   ball: Point;
   robotCount: { min: number; max: number };
+  telemetrySource?: SimulatorPlayer;
   presets: { id: string; label: string }[];
 };
 

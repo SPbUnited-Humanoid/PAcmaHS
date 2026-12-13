@@ -1,3 +1,4 @@
+use super::dto::SimulatorPlayer;
 use super::{
     Battery, CameraFrame, ImuReading, Odometry, Reason,
     sdk::ReaderState,
@@ -39,6 +40,31 @@ impl CameraRate {
         let span = now.saturating_duration_since(*self.0.front()?);
         (span >= Duration::from_millis(350)).then(|| (self.0.len() - 1) as f64 / span.as_secs_f64())
     }
+}
+
+fn adopt_simulator_player(
+    state: &mut ReaderState,
+    source: SimulatorPlayer,
+    now: Instant,
+) -> Result<bool, Reason> {
+    let valid_id = matches!(
+        source.id.as_str(),
+        "blue-1" | "blue-2" | "blue-3" | "red-1" | "red-2" | "red-3"
+    );
+    if !valid_id || !(1..=(1u64 << 53) - 1).contains(&source.epoch) {
+        return Err(Reason::SdkReaderOutputInvalid);
+    }
+    if let Some((current, _)) = &state.simulator_player {
+        if current == &source {
+            return Ok(false);
+        }
+        if current.epoch >= source.epoch {
+            return Err(Reason::SdkReaderOutputInvalid);
+        }
+    }
+    state.telemetry = Telemetry::default();
+    state.simulator_player = Some((source, now));
+    Ok(true)
 }
 
 fn save_camera(jpeg: &[u8], fps: Option<f64>, now: Instant, state: &Mutex<ReaderState>) {
@@ -275,6 +301,14 @@ fn read_bridge(
                                     .into(),
                             ))
                             .map_err(|_| Reason::SdkReaderExited)?;
+                    }
+                } else if host == Ipv4Addr::LOCALHOST && v["op"] == "pacmahsSource" {
+                    let source = serde_json::from_value(v["source"].clone())
+                        .map_err(|_| Reason::SdkReaderOutputInvalid)?;
+                    let now = Instant::now();
+                    if adopt_simulator_player(&mut state.lock().unwrap(), source, now)? {
+                        camera_rate = CameraRate::default();
+                        next.fill(now);
                     }
                 } else if v["op"] == "unadvertise" {
                     let mut state = state.lock().unwrap();
@@ -697,6 +731,61 @@ mod tests {
         }
         assert_eq!(fast.0.len(), 256);
     }
+    #[test]
+    fn new_simulator_player_invalidates_every_previous_channel() {
+        let now = Instant::now();
+        let mut state = ReaderState {
+            telemetry: Telemetry::demo(now).unwrap(),
+            ..Default::default()
+        };
+        let from = SimulatorPlayer {
+            id: "blue-1".into(),
+            epoch: 1,
+        };
+        let to = SimulatorPlayer {
+            id: "red-1".into(),
+            epoch: 2,
+        };
+        assert_eq!(
+            adopt_simulator_player(&mut state, from.clone(), now),
+            Ok(true)
+        );
+        state.telemetry = Telemetry::demo(now).unwrap();
+        state.telemetry.bridge_camera = Some(Received::new(
+            CameraFrame {
+                jpeg_base64: "former frame".to_owned(),
+                fps: Some(5.),
+            },
+            now,
+        ));
+        state.telemetry.bridge_odometry = Some(Received::new(
+            Odometry {
+                x: 1.,
+                y: 2.,
+                theta: 3.,
+            },
+            now,
+        ));
+        assert_eq!(
+            adopt_simulator_player(&mut state, from.clone(), now),
+            Ok(false)
+        );
+        assert!(state.telemetry.bridge_camera.is_some());
+        assert_eq!(
+            adopt_simulator_player(&mut state, to.clone(), now),
+            Ok(true)
+        );
+        assert_eq!(state.simulator_player, Some((to, now)));
+        assert!(state.telemetry.bridge_camera.is_none());
+        assert!(state.telemetry.bridge_odometry.is_none());
+        assert!(state.telemetry.low_state.is_none());
+        assert!(state.telemetry.battery.is_none());
+        assert_eq!(
+            adopt_simulator_player(&mut state, from, now),
+            Err(Reason::SdkReaderOutputInvalid)
+        );
+    }
+
     #[test]
     fn only_a_marked_loopback_peer_can_supply_simulator_data() {
         let local = Ipv4Addr::LOCALHOST;

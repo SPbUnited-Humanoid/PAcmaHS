@@ -275,6 +275,7 @@ int main(int argc, char** argv) try {
             sample["q"].push_back(joint.q);
             sample["dq"].push_back(joint.dq);
         }
+        if (control) sample["telemetrySource"] = world.telemetry_source();
         if (world.head() && tick % 10 == 0) sample["jpeg"] = world.head()->capture(model, sim.data());
         lock.unlock();
         std::cout << sample.dump() << std::endl;

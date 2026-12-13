@@ -21,7 +21,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 const ASSETS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sim_assets.rs"));
-const IMAGE: &str = "pacmahs-k1:desktop-control-v3";
+const IMAGE: &str = "pacmahs-k1:desktop-control-v4";
 const TICK: Duration = Duration::from_millis(40);
 const DOCKER_ERROR: &str =
     "Не удалось связаться с локальным Docker. Запусти Docker в режиме Linux-контейнеров.";

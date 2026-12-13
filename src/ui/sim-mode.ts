@@ -5,7 +5,7 @@ import {
   type SimFieldHandle,
   type WorldSnapshot,
 } from "../sim-field";
-import type { MatchConfig } from "../sim-match";
+import type { MatchConfig, SimulatorPlayer } from "../sim-match";
 import "./sim-mode.css";
 
 type Status = {
@@ -20,6 +20,7 @@ type Session = {
   idle(): boolean;
   connect(): Promise<void>;
   clear(): void;
+  refreshTelemetry(): void;
   status(message: string): void;
   palette(active: boolean): void;
   dashboard(): void;
@@ -163,6 +164,7 @@ export function bindSimulator(session: Session) {
   let field: SimFieldHandle | undefined;
   let needsBuild = false;
   let fresh = false;
+  let expectedPlayer: SimulatorPlayer | undefined;
   let expanded = false;
   const dashboard = document.getElementById("dashboard")!;
   const dashboardTab = document.querySelector<HTMLButtonElement>(
@@ -212,7 +214,20 @@ export function bindSimulator(session: Session) {
           (panel.hidden && request.type === "snapshot")
         )
           return Promise.reject(new Error("Стенд отключён."));
-        return invoke<WorldSnapshot>("k1_sim_request", { request });
+        return invoke<WorldSnapshot>("k1_sim_request", { request }).then(
+          (world) => {
+            const source = world.telemetrySource;
+            if (
+              current === generation &&
+              source &&
+              (!expectedPlayer || source.epoch > expectedPlayer.epoch)
+            ) {
+              expectedPlayer = source;
+              session.refreshTelemetry();
+            }
+            return world;
+          },
+        );
       });
     }
   }
@@ -229,6 +244,7 @@ export function bindSimulator(session: Session) {
 
   function setPhase(next: typeof phase) {
     phase = next;
+    if (next === "idle" || next === "starting") expectedPlayer = undefined;
     if (next === "idle") delete document.body.dataset.simSession;
     else document.body.dataset.simSession = next;
     launch.hidden = !session.available || next !== "idle";
@@ -390,6 +406,15 @@ export function bindSimulator(session: Session) {
   return {
     telemetry,
     refreshField,
+    acceptsTelemetry(source: SimulatorPlayer | undefined) {
+      return (
+        !expectedPlayer ||
+        (!!source &&
+          (source.epoch > expectedPlayer.epoch ||
+            (source.epoch === expectedPlayer.epoch &&
+              source.id === expectedPlayer.id)))
+      );
+    },
     showWorkspace() {
       if (narrow.matches) expanded = false;
     },

@@ -18,9 +18,14 @@ async function openDialog(t, scenario = "") {
       .createElement("canvas")
       .toDataURL("image/jpeg")
       .split(",")[1];
+    if (scenario === "sourceSwitch") {
+      window.fieldPlayer = { id: "blue-1", epoch: 1 };
+      window.readingPlayer = { id: "blue-1", epoch: 1 };
+    }
     const telemetry = () => ({
+      simulatorPlayer: window.readingPlayer,
       connection: {
-        status: "connected",
+        status: window.transitioning ? "connecting" : "connected",
         source: window.foreign ? "stock_sdk" : "simulator",
       },
       joints: {
@@ -33,7 +38,8 @@ async function openDialog(t, scenario = "") {
       head: { feedback: missing },
       battery: missing,
       camera:
-        scenario === "sizes"
+        (scenario === "sizes" || scenario === "sourceSwitch") &&
+        !window.transitioning
           ? {
               status: "available",
               sample: {
@@ -126,6 +132,7 @@ async function openDialog(t, scenario = "") {
             ball: { x: 1, y: 0 },
             robotCount: { min: 1, max: 6 },
             presets: [{ id: "kickoff", label: "Старт" }],
+            telemetrySource: window.fieldPlayer,
           };
           if (scenario === "state") {
             world.presets.push({ id: "defense", label: "Защита" });
@@ -602,6 +609,33 @@ test("field, feedback and live data stay reachable at 800×600, 480×520 and des
       );
     }
   }
+});
+
+test("switching the field source hides the former camera and readings until the new player arrives", async (t) => {
+  const page = await open(t, "sourceSwitch");
+  await run(page);
+  const old = page.getByRole("img", { name: "Камера: Синий №1" });
+  await old.waitFor();
+  await page.evaluate(() => (window.fieldPlayer = { id: "red-1", epoch: 2 }));
+  await old.waitFor({ state: "detached" });
+  await page
+    .getByText("sim_joint", { exact: true })
+    .waitFor({ state: "hidden" });
+  await page.evaluate(() => {
+    window.readingPlayer = { id: "red-1", epoch: 2 };
+    window.transitioning = true;
+  });
+  await page
+    .locator("#state")
+    .filter({ hasText: "Ожидаем данные симулятора" })
+    .waitFor();
+  assert.equal(await page.locator("#simulator-panel").isVisible(), true);
+  assert.equal(await page.locator(".live-camera").count(), 0);
+  await page.evaluate(() => (window.transitioning = false));
+  await page.getByRole("img", { name: "Камера: Красный №1" }).waitFor();
+  await page.getByText("sim_joint", { exact: true }).waitFor();
+  await page.locator("#simulator-stop").click();
+  await stopped(page);
 });
 
 test("native layout actions reveal the workspace without losing the compact field selection", async (t) => {

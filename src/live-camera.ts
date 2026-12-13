@@ -1,5 +1,6 @@
 import "./live-camera.css";
 import type { K1Snapshot } from "./k1-client";
+import { simulatorPlayerLabel } from "./sim-match";
 
 // Match the native CompressedImage limit; the bridge never supplies a URL.
 const maxBase64Length = 4 * Math.ceil((512 * 1024) / 3);
@@ -42,14 +43,24 @@ export function renderLiveCamera(
     fps?.remove();
     fps = undefined;
   }
-  if (current?.getAttribute("src") === src) return;
+  const alt = snapshot?.simulatorPlayer
+    ? "Камера: " + simulatorPlayerLabel(snapshot.simulatorPlayer.id)
+    : "Кадр с камеры K1";
+  if (current?.getAttribute("src") === src) {
+    current.alt = alt;
+    return;
+  }
   const image = current ?? new Image();
   if (!current) {
     image.className = "live-camera";
-    image.alt = "Кадр с камеры K1";
+    image.alt = alt;
     image.draggable = false;
     image.hidden = true;
     fallback.before(image);
+  }
+  if (image.alt !== alt) {
+    image.alt = alt;
+    image.hidden = true;
   }
   image.onload = () => (image.hidden = false);
   image.onerror = () => {

@@ -304,7 +304,7 @@ fn missing_image_requires_consent_before_build() {
     fs::write(&docker, r#"#!/bin/sh
 case "$1" in
   image) exit 0 ;;
-  build) test "$2" = "-t" && test "$3" = "pacmahs-k1:desktop-control-v3" && test -f Dockerfile && touch built ;;
+  build) test "$2" = "-t" && test "$3" = "pacmahs-k1:desktop-control-v4" && test -f Dockerfile && touch built ;;
   *) exit 2 ;;
 esac
 "#).unwrap();
@@ -330,7 +330,7 @@ esac
 }
 
 #[tokio::test]
-#[ignore = "Requires Docker with the managed desktop-control-v3 image and loopback port 8765 free"]
+#[ignore = "Requires Docker with the managed desktop-control-v4 image and loopback port 8765 free"]
 async fn managed_telemetry_and_world() {
     use pacmahs::k1::{ConnectRequest, K1Core, Readout};
     let sim = Simulator::default();
@@ -390,6 +390,41 @@ async fn managed_telemetry_and_world() {
         .await
         .unwrap();
     assert!((world["robots"][1]["x"].as_f64().unwrap() - 5.0).abs() < 0.02);
+    let before = core.snapshot();
+    let blue = before.simulator_player.expect("managed player marker");
+    assert_eq!(blue.id, "blue-1");
+    let Readout::Available { sample: blue_frame } = before.camera else {
+        panic!("no camera before changing player");
+    };
+    let world = sim
+        .request(Request::RemoveRobot {
+            id: "blue-1".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(world["telemetrySource"]["id"], "red-1");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let switched = core.snapshot();
+        if let Some(player) = switched.simulator_player
+            && player.id == "red-1"
+        {
+            assert!(player.epoch > blue.epoch);
+            if let Readout::Available { sample } = switched.camera {
+                assert_ne!(
+                    sample.value.jpeg_base64, blue_frame.value.jpeg_base64,
+                    "the new player must never inherit the old JPEG"
+                );
+                assert!(matches!(switched.joints, Readout::Available { .. }));
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no live camera for the new player"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
     core.disconnect();
     // Simulate Docker becoming unavailable only to our cleanup verifier.
     // The launcher and the user's Docker daemon stay untouched.

@@ -326,12 +326,19 @@ fn bridge_snapshot(
     now: Instant,
 ) -> K1Snapshot {
     let snapshot_for = |status, reason| {
-        K1Snapshot::new(Connection {
+        let mut snapshot = K1Snapshot::new(Connection {
             status,
             source: Some(source),
             reason,
             sdk_target: None,
-        })
+        });
+        if matches!(source, Source::Simulator) {
+            snapshot.simulator_player = state
+                .simulator_player
+                .as_ref()
+                .map(|(player, _)| player.clone());
+        }
+        snapshot
     };
     if let Some(reason) = state.stopped {
         return snapshot_for(ConnectionStatus::Disconnected, Some(reason));
@@ -372,7 +379,11 @@ fn bridge_snapshot(
         return snapshot;
     }
     let Some(joints) = &state.telemetry.bridge_joints else {
-        return if now.duration_since(started) < FIRST_SAMPLE_TIMEOUT {
+        let since = state
+            .simulator_player
+            .as_ref()
+            .map_or(started, |(_, at)| *at);
+        return if now.duration_since(since) < FIRST_SAMPLE_TIMEOUT {
             snapshot_for(
                 ConnectionStatus::Connecting,
                 Some(Reason::WaitingForLowState),
@@ -739,6 +750,7 @@ mod tests {
         let now = Instant::now();
         let state = ReaderState {
             telemetry: Telemetry::demo(now).unwrap(),
+            simulator_player: None,
             stopped: Some(Reason::SdkReaderExited),
         };
         let snapshot = stock_snapshot(target(), now, &state, now);

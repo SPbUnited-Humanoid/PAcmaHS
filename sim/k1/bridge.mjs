@@ -44,7 +44,7 @@ export async function bridge({ port = 8765, camera }) {
   );
   server.on("connection", (socket) => {
     const subscriptions = new Map();
-    peers.set(socket, subscriptions);
+    peers.set(socket, { subscriptions, source: null });
     socket.on("close", () => peers.delete(socket));
     socket.on("error", () => socket.terminate());
     socket.on("message", (bytes, binary) => {
@@ -66,13 +66,21 @@ export async function bridge({ port = 8765, camera }) {
       if (sample.ns <= previous) return;
       const data = encode(sample);
       previous = sample.ns;
-      for (const [client, subscriptions] of peers) {
+      for (const [client, peer] of peers) {
         if (client.readyState !== WebSocket.OPEN) continue;
         if (client.bufferedAmount > 512 * 1024) {
           client.terminate();
           continue;
         }
-        for (const [id, channel] of subscriptions) {
+        // WebSocket preserves message order. Invalidate retained values before
+        // sending any topic for the new player; legacy external feeds have no marker.
+        const source = sample.telemetrySource;
+        const key = source && source.id + ":" + source.epoch;
+        if (key && key !== peer.source) {
+          client.send(JSON.stringify({ op: "pacmahsSource", source }));
+          peer.source = key;
+        }
+        for (const [id, channel] of peer.subscriptions) {
           const body = data.get(channel);
           if (!body) continue;
           const header = Buffer.alloc(13);

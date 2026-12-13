@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { SimulatorPlayer } from "./sim-match";
 
 type Readout<T> =
   | { status: "unavailable"; reason: string }
@@ -25,6 +26,7 @@ export type K1Snapshot = {
   };
   profile?: { id: string; label: string };
   stockPreviewAtMs?: number;
+  simulatorPlayer?: SimulatorPlayer;
   credentialWarning?: string;
   joints: Readout<JointReading[]>;
   camera: Readout<{ jpegBase64: string; fps?: number | null }>;
