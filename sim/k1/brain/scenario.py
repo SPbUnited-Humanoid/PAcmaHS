@@ -1,4 +1,4 @@
-"""Run unmodified RoboCup Demo nodes in an isolated ROS graph with no motion subscriber."""
+"""Run unmodified RoboCup Demo nodes in an isolated ROS graph."""
 from contextlib import contextmanager, ExitStack
 import json
 from pathlib import Path
@@ -48,7 +48,7 @@ def packet(number, state, free_kick_stop=False):
                          state, set_play, 1, TEAM, 300, 0)
     teams = b"".join(struct.pack("<6BHH", team, color, 2, 1, 0, 0, 0, 1000)
                      + bytes(3 * 20) for color, team in enumerate([TEAM, TEAM + 1]))
-    assert len(header + teams) == 158
+    assert len(header + teams) == 158, f"GameController: expected 158 bytes; got {len(header + teams)}"
     return header + teams
 
 
@@ -81,7 +81,8 @@ class Scenario:
         self.velocities.clear()
 
     def check_stop(self):
-        assert len(self.velocities) >= 5 and all(v == (0, 0, 0) for v in self.velocities[-5:])
+        if len(self.velocities) < 5 or any(v != (0, 0, 0) for v in self.velocities[-5:]):
+            raise AssertionError(f"brain GC={self.states[-1:]}: expected 5 zero Moves; got {self.velocities[-5:]}")
 
     def observe(self, state, visible, duration, stop=False):
         self.reset_observations()
@@ -104,18 +105,19 @@ class Scenario:
                 rclpy.spin_once(self.node, timeout_sec=0.005)
         print(f"GC={self.states[-1:]} ball={visible} decisions={sorted(set(self.decisions))} "
               f"moves={len(self.velocities)} last={self.velocities[-1:]}", flush=True)
-        assert self.states and self.states[-1] == (state, int(stop), int(stop)), "no matching GameController packet"
+        expected = (state, int(stop), int(stop))
+        if self.states[-1:] != [expected]:
+            raise AssertionError(f"GameController: expected {expected}; received {self.states[-3:]}")
 
     def run(self):
         self.detections = self.node.create_publisher(Detections, "/booster_soccer/detection", 1)
-        self.observe(PLAY, True, 3)
-        assert self.decisions[-1:] == ["striker-chase"]
-        assert any(vx > 0 for vx, _, _ in self.velocities)
-        self.observe(PLAY, False, 3)
-        assert self.decisions[-1:] == ["striker-find"]
-        self.observe(PLAY, True, 1)
-        assert self.decisions[-1:] == ["striker-chase"]
-        assert any(vx > 0 for vx, _, _ in self.velocities)
+        for phase, visible, duration in (("approach", True, 3), ("hidden", False, 3), ("return", True, 1)):
+            self.observe(PLAY, visible, duration)
+            expected = "striker-chase" if visible else "striker-find"
+            if self.decisions[-1:] != [expected]:
+                raise AssertionError(f"brain {phase}: expected {expected}; got {self.decisions[-3:]}")
+            if visible and not any(vx > 0 for vx, _, _ in self.velocities):
+                raise AssertionError(f"brain {phase}: expected forward Move; got {self.velocities[-3:]}")
         self.observe(PLAY, True, 1, stop=True)
         self.check_stop()
         self.observe(END, True, 1)
@@ -132,11 +134,19 @@ if __name__ == "__main__":
     with ExitStack() as stack:
         node = rclpy.create_node("sim_test")
         gc = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
-        camera_test = sys.argv[1:] == ["--vision"]
+        mode = sys.argv[1:]
+        if mode not in ([], ["--vision"], ["--loop"]):
+            raise SystemExit("expected --vision or --loop")
+        camera_test = bool(mode)
+        live = mode == ["--loop"]
         config = "src/vision/config/vision.yaml"
         if camera_test:
             from camera import CameraTest
-            camera = CameraTest(node, sys.stdin)
+            if live:
+                from live import LiveTest
+                camera = LiveTest(node, sys.stdin)
+            else:
+                camera = CameraTest(node, sys.stdin)
             config = camera.configure(config)
         receiver = stack.enter_context(process("game_controller"))
         brain = stack.enter_context(process("brain", "--ros-args",

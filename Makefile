@@ -1,5 +1,8 @@
 .DEFAULT_GOAL := help
 SHELL := /bin/sh
+export PACMAHS_BRAIN_IMAGE ?= pacmahs-k1:brain
+export PACMAHS_VISION_IMAGE ?= pacmahs-k1:vision
+export PACMAHS_SIM_IMAGE ?= pacmahs-k1:sim
 
 .PHONY: help doctor deps dev dev-ui format format-check check test-unit test-rust test-ui build run bundle install graph graph-update
 
@@ -31,6 +34,9 @@ help:
 	  '  sim-measure   Измерить частоты локальных потоков за 10 с модели' \
 	  '  sim-brain     Проверить решения RoboCup Demo и остановку игры' \
 	  '  sim-vision    Передать 40 кадров NUSim через vision в brain' \
+	  '  sim-movement  Проверить ходьбу, поворот, остановку и обрыв Move' \
+	  '  sim-loop      Проверить цикл камера → brain → походка → MuJoCo' \
+	  '  sim-match     Показать тот же сценарий в PAcmaHS через локальный мост' \
 	  '' 'Сборка и установка' \
 	  '  build         Собрать бинарник в src-tauri/target/release/' \
 	  '  run           Открыть окно из готового бинарника без Vite' \
@@ -68,12 +74,12 @@ test-ui:
 build:
 	@npm run build
 
-.PHONY: sim-build sim-smoke sim sim-camera sim-test sim-panels sim-scenario sim-measure sim-brain sim-vision
+.PHONY: sim-build sim-smoke sim sim-camera sim-test sim-panels sim-scenario sim-measure sim-brain sim-vision sim-vision-build sim-movement sim-loop sim-match
 sim-build:
-	docker build -t pacmahs-k1:sim sim/k1
+	docker build -t "$(PACMAHS_SIM_IMAGE)" sim/k1
 
 sim-smoke: sim-build
-	docker run --rm --network none --read-only --cap-drop ALL --entrypoint python pacmahs-k1:sim smoke.py
+	docker run --rm --network none --read-only --cap-drop ALL --entrypoint python "$(PACMAHS_SIM_IMAGE)" smoke.py
 
 sim: sim-build
 	node sim/k1/run.mjs
@@ -94,13 +100,24 @@ sim-measure: sim-build
 	node sim/k1/run.mjs --measure
 
 sim-brain:
-	docker build --target fixtures -t pacmahs-k1:brain sim/k1/brain
-	MSYS_NO_PATHCONV=1 docker run --rm --init --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,size=64m pacmahs-k1:brain
+	docker build --target fixtures -t "$(PACMAHS_BRAIN_IMAGE)" sim/k1/brain
+	MSYS_NO_PATHCONV=1 docker run --rm --init --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,size=64m "$(PACMAHS_BRAIN_IMAGE)"
 
-sim-vision: sim-build
-	docker build --target camera -t pacmahs-k1:vision sim/k1/brain
-	docker run --rm --network none --read-only --cap-drop ALL pacmahs-k1:sim --camera --scenario --smoke | \
-	  MSYS_NO_PATHCONV=1 docker run --rm --init -i --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,size=64m pacmahs-k1:vision --vision
+sim-vision-build:
+	docker build --target camera -t "$(PACMAHS_VISION_IMAGE)" sim/k1/brain
+
+sim-vision: sim-build sim-vision-build
+	docker run --rm --network none --read-only --cap-drop ALL "$(PACMAHS_SIM_IMAGE)" --camera --scenario --smoke | \
+	  MSYS_NO_PATHCONV=1 docker run --rm --init -i --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,size=64m "$(PACMAHS_VISION_IMAGE)" --vision
+
+sim-movement: sim-build
+	python3 sim/k1/check_movement.py "$(PACMAHS_SIM_IMAGE)"
+
+sim-loop: sim-build sim-vision-build
+	python3 sim/k1/loop.py
+
+sim-match: sim-build sim-vision-build
+	bash -o pipefail -c 'python3 sim/k1/loop.py --stream | node sim/k1/watch.mjs'
 
 graph:
 	@graphify extract . --code-only --max-workers 4

@@ -4,3 +4,5 @@
 !requirements.txt
 !sources.py
 !smoke.py
+!walk.hpp
+!walk_weights.py

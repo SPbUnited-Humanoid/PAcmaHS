@@ -44,7 +44,7 @@ RUN source /opt/ros/humble/setup.bash && source install/setup.bash && \
     colcon build --packages-select vision --cmake-args -DNO_CUDA=ON -DBUILD_TESTING=OFF
 
 RUN chmod 644 src/vision/model/*.onnx
-COPY scenario.py camera.py ./
+COPY scenario.py camera.py live.py ./
 ENV HOME=/tmp ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=73
 USER 65534:65534
 ENTRYPOINT ["bash", "-ec", "source /opt/ros/humble/setup.bash && source install/setup.bash && exec python3 scenario.py \"$@\"", "k1-test"]

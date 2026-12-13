@@ -9,18 +9,20 @@
 #include "module/SdkBridge/src/OdometryModel.hpp"
 #include "module/Simulation/src/SimCore.hpp"
 #include "shared/util/Config.hpp"
+#include "walk.hpp"
 
 using k1sim::module::sdkbridge::OdometryModel;
 using namespace std::chrono_literals;
 
 int main(int argc, char** argv) try {
-    bool smoke = false, camera = false, scenario = false;
+    bool smoke = false, camera = false, scenario = false, loop = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--smoke") smoke = true;
         else if (arg == "--camera") camera = true;
         else if (arg == "--scenario") scenario = true;
-        else throw std::invalid_argument("expected --camera, --scenario or --smoke");
+        else if (arg == "--loop") loop = true;
+        else throw std::invalid_argument("expected --camera, --scenario, --smoke or --loop");
     }
 
     k1sim::SimCore::Config config;
@@ -36,6 +38,14 @@ int main(int argc, char** argv) try {
         mj_name2id(model, mjOBJ_BODY, "goal_neg_x") < 0) {
         throw std::runtime_error("unexpected K1 scene");
     }
+    if (loop && smoke) throw std::invalid_argument("--loop requires real-time pacing");
+    std::unique_ptr<MoveInput> move_input;
+    std::shared_ptr<BoosterWalk> walker;
+    if (loop) {
+        move_input = std::make_unique<MoveInput>();
+        walker = std::make_shared<BoosterWalk>(sim.model_map());
+        sim.set_robot_controller(1, walker);
+    }
     auto params = OdometryModel::load_config(k1sim::config::load("odometry.yaml"));
     params.seed = 42;
     params.from_start = true;
@@ -44,25 +54,51 @@ int main(int argc, char** argv) try {
     std::unique_ptr<HeadCamera> head;
     if (camera) head = std::make_unique<HeadCamera>(model);
 
+    const auto yaw_of = [](const auto& quat) {
+        const auto& [w, x, y, z] = quat;
+        return std::atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
+    };
     auto deadline = std::chrono::steady_clock::now();
     for (uint64_t tick = 1; !smoke || tick <= (scenario ? 400 : 50); ++tick) {
-        // A fixed test fixture. Never consume a position or a command from a client.
-        if (scenario && tick % 400 == 101) sim.relocate_ball(-2, 0);
-        if (scenario && tick % 400 == 251) sim.relocate_ball(1.38, 0);
+        // Test fixture only. In the closed loop, the robot can leave its spawn
+        // point. Hide/restore the ball relative to the robot, never move the
+        // robot or provide ground truth to its controller or detector.
+        if (scenario && (tick % 400 == 101 || tick % 400 == 251)) {
+            const bool hidden = tick % 400 == 101;
+            if (loop) {
+                const auto before_relocation = sim.capture_states();
+                const auto& base = before_relocation.robots.at(0).base;
+                const auto yaw = yaw_of(base.quat);
+                const double dist = hidden ? -2.0 : 1.8;
+                sim.relocate_ball(base.x + dist * std::cos(yaw), base.y + dist * std::sin(yaw));
+            } else {
+                sim.relocate_ball(hidden ? -2.0 : 1.38, 0);
+            }
+        }
+        const auto move = move_input ? move_input->next() : MoveInput::Velocity{};
+        if (walker) walker->move(move);
         for (int i = 0; i < 20; ++i) sim.step_once();
         const auto batch = sim.capture_states();
         const auto& robot = batch.robots.at(0);
         const auto& base = robot.base;
         const auto& imu = robot.imu;
         if (batch.robots.size() != 1 || !batch.ball_valid || !robot.head.valid ||
-            base.z < 0.50 || base.z > 0.60) {
+            (!loop && (base.z < 0.50 || base.z > 0.60))) {
             throw std::runtime_error("expected one standing K1 and a ball");
         }
         // Use the base orientation just like NUSim's StatePublisher. IMU is a separate sensor.
-        const auto& [w, x, y, z] = base.quat;
-        const double yaw = std::atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
+        const double yaw = yaw_of(base.quat);
         const auto& odom = odometry.update(robot.sim_time, base.x, base.y, yaw,
                                            base.lin_vel[0], base.lin_vel[1], base.ang_vel[2]);
+        if (loop) {
+            // Diagnostics on a separate stream. Telemetry and the actor never consume this pose.
+            std::cerr << nlohmann::json{
+                {"ns", robot.step_count * 1000000ULL},
+                {"pose", {base.x, base.y, yaw}},
+                {"move", move},
+                {"odom", {odom.x, odom.y, odom.yaw}},
+            }.dump() << '\n';
+        }
         if (smoke && scenario) {
             if (tick == 1) origin = {base.x, base.y, yaw};
             if (tick == 400) {

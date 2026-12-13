@@ -15,15 +15,9 @@ from vision_interface.msg import Detections
 FX = 224 / math.tan(math.radians(95.7) / 2)
 
 
-class CameraTest:
-    def __init__(self, node, source):
+class CameraFeed:
+    def __init__(self, node):
         self.node = node
-        self.samples = [json.loads(line) for line in source]
-        assert len(self.samples) == 400 and sum("jpeg" in s for s in self.samples) == 40
-        for i, sample in enumerate(self.samples, 1):
-            assert sample["ns"] == 20_000_000 * i
-            assert not (sample.keys() - {"ns", "head_pos", "head_quat", "rpy", "gyro",
-                                         "acc", "q", "dq", "odom", "jpeg"})
         self.head = node.create_publisher(Pose, "/head_pose", 10)
         self.info = node.create_publisher(CameraInfo, "/boostercamera/head/rgb/camera_info", 1)
         self.image = node.create_publisher(CompressedImage, "/sim/rgb/compressed", 1)
@@ -66,6 +60,21 @@ class CameraTest:
             self.info.publish(info)
             self.image.publish(msg)
 
+class CameraTest(CameraFeed):
+    def __init__(self, node, source):
+        super().__init__(node)
+        self.samples = [json.loads(line) for line in source]
+        frames = sum("jpeg" in s for s in self.samples)
+        if len(self.samples) != 400 or frames != 40:
+            raise AssertionError(f"MuJoCo: expected 400 samples and 40 JPEGs; got {len(self.samples)} and {frames}")
+        for i, sample in enumerate(self.samples, 1):
+            if sample["ns"] != 20_000_000 * i:
+                raise AssertionError(f"MuJoCo sample {i}: expected {20_000_000 * i} ns; got {sample['ns']}")
+            extra = (sample.keys() - {"ns", "head_pos", "head_quat", "rpy", "gyro",
+                                         "acc", "q", "dq", "odom", "jpeg"})
+            if extra:
+                raise AssertionError(f"MuJoCo sample {i}: unexpected non-sensor keys {extra}")
+
     def run(self, scenario, vision, play, end_state):
         deadline = time.monotonic() + 15
         while not self.image.get_subscription_count() or not self.head.get_subscription_count():
@@ -85,17 +94,24 @@ class CameraTest:
                 end = time.monotonic() + 0.02
                 while time.monotonic() < end:
                     rclpy.spin_once(self.node, timeout_sec=0.002)
-            assert all(p.poll() is None for p in [vision, *scenario.processes])
-            assert self.received, "no detections from vision"
-            assert scenario.states[-1:] == [(state, 0, 0)], "GameController did not reach expected state"
+            phase = f"samples {start + 1}..{finish}"
+            for proc in [vision, *scenario.processes]:
+                if proc.poll() is not None:
+                    raise RuntimeError(f"{phase}: {proc.args[0]} exited ({proc.returncode})")
+            if not self.received:
+                raise AssertionError(f"vision {phase}: expected detections, received none")
+            if scenario.states[-1:] != [(state, 0, 0)]:
+                raise AssertionError(f"GC {phase}: expected {(state, 0, 0)}; received {scenario.states[-1:]}")
             scores = [max((obj.confidence for obj in msg.detected_objects if obj.label == "Ball"),
                           default=0) for msg in self.received]
             print(f"vision: {len(scores)} results, Ball >=50% in {sum(s >= 50 for s in scores)}, "
                   f"last decision={scenario.decisions[-1:]}, last Move={scenario.velocities[-1:]}", flush=True)
             if expected:
-                assert scenario.decisions[-1:] == [expected]
-                assert (max(scores[-3:]) >= 50) == (expected == "striker-chase")
-                if expected == "striker-chase":
-                    assert any(vx > 0 for vx, _, _ in scenario.velocities)
+                chase = expected == "striker-chase"
+                if scenario.decisions[-1:] != [expected] or (max(scores[-3:]) >= 50) != chase:
+                    raise AssertionError(f"vision/brain {phase}: expected {expected} and Ball>=50% {chase}; "
+                                         f"got {scenario.decisions[-3:]}, {scores[-3:]}")
+                if chase and not any(vx > 0 for vx, _, _ in scenario.velocities):
+                    raise AssertionError(f"brain {phase}: expected forward Move; got {scenario.velocities[-3:]}")
             else:
                 scenario.check_stop()

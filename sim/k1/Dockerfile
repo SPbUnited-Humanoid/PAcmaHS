@@ -13,7 +13,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes --target=/deps -r requirements.txt
 COPY sources.py .
 RUN python sources.py
-COPY main.cpp camera.hpp ./
+COPY walk_weights.py .
+RUN python walk_weights.py
+COPY main.cpp camera.hpp walk.hpp ./
 RUN g++ -std=c++20 -O2 -pthread -DK1SIM_SOURCE_DIR='"/sim"' -Iupstream -I/deps/mujoco/include \
     main.cpp upstream/module/Simulation/src/SimCore.cpp upstream/module/SdkBridge/src/OdometryModel.cpp \
     /deps/mujoco/libmujoco.so.3.10.0 -lyaml-cpp -lEGL -ljpeg -lcrypto -o k1
@@ -27,7 +29,7 @@ COPY --from=build /sim/upstream/models/k1/LICENSE.booster_assets /sim/upstream/m
 COPY --from=build /deps/mujoco-3.10.0.dist-info/licenses/ licenses/mujoco/
 COPY --from=build /sim/upstream/config/gains.yaml /sim/upstream/config/odometry.yaml config/
 COPY --from=build /sim/licenses/ licenses/
-COPY --from=build /sim/k1 .
+COPY --from=build /sim/k1 /sim/walk_weights.f32 ./
 COPY smoke.py .
 ENV EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
 USER 65534:65534

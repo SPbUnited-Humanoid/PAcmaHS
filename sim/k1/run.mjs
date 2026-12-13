@@ -12,6 +12,9 @@ if (args.some((arg) => !["--camera", "--scenario"].includes(arg)))
     "Usage: node sim/k1/run.mjs [--camera] [--scenario] | --measure",
   );
 const camera = args.includes("--camera");
+const image = process.env.PACMAHS_SIM_IMAGE || "pacmahs-k1:sim";
+if (!/^[a-z0-9][a-z0-9._/-]*:[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(image))
+  throw new Error("PACMAHS_SIM_IMAGE must name a tagged local image");
 const server = await bridge({ camera });
 const name = "pacmahs-sim-" + randomUUID();
 const sim = spawn(
@@ -27,7 +30,7 @@ const sim = spawn(
     "ALL",
     "--name",
     name,
-    "pacmahs-k1:sim",
+    image,
     ...args,
   ],
   { stdio: ["ignore", "pipe", "inherit"] },
