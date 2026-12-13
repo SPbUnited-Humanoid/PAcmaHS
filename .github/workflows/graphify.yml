@@ -49,3 +49,11 @@ jobs:
             graphify-out/SOURCE_COMMIT.txt
           if-no-files-found: error
           retention-days: 30
+
+  failure-summary:
+    needs: [graph]
+    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/failure-summary.yml

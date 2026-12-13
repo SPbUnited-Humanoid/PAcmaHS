@@ -23,3 +23,11 @@ jobs:
         with:
           persist-credentials: false
       - run: ./scripts/installers/windows.ps1 check
+
+  failure-summary:
+    needs: [check, windows-setup-script]
+    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/failure-summary.yml

@@ -333,3 +333,11 @@ jobs:
             exit 1
           fi
           printf '[GitHub Release %s](%s) at `%s`\n' "$tag" "$url" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  failure-summary:
+    needs: [prepare, desktop, publish]
+    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/failure-summary.yml
