@@ -22,6 +22,7 @@
   },
   "bundle": {
     "active": false,
+    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
     "resources": {
       "../src/motors/assets/Booster-LICENSE.txt": "third-party/Booster-LICENSE.txt",
       "../src/motors/assets/NUSim-LICENSE.txt": "third-party/NUSim-LICENSE.txt",
