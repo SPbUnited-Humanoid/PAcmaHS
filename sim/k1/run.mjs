@@ -39,7 +39,10 @@ const sim = spawn(
     image,
     ...args,
   ],
-  { stdio: [managed ? "pipe" : "ignore", "pipe", "inherit"] },
+  {
+    windowsHide: true,
+    stdio: [managed ? "pipe" : "ignore", "pipe", "inherit"],
+  },
 );
 let launchError;
 sim.on("error", (error) => {
@@ -54,10 +57,10 @@ function stopContainer() {
   if (sim.exitCode !== null || sim.signalCode !== null) return;
   if (ready || (managed && initialized)) {
     // Terminating docker.exe alone can leave a running container on Windows.
-    spawn("docker", ["stop", "-t", "2", name], { stdio: "ignore" }).on(
-      "error",
-      () => sim.kill("SIGTERM"),
-    );
+    spawn("docker", ["stop", "-t", "2", name], {
+      stdio: "ignore",
+      windowsHide: true,
+    }).on("error", () => sim.kill("SIGTERM"));
   } else {
     sim.kill("SIGTERM");
   }
