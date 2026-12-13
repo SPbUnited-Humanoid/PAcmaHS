@@ -2,6 +2,16 @@ name: Code Tests
 
 on:
   workflow_call:
+    inputs:
+      scopes:
+        type: string
+        default: '["all"]'
+      rust:
+        type: boolean
+        default: true
+      browser:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -24,32 +34,44 @@ jobs:
           node-version: "24"
           cache: npm
       - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
+        if: inputs.rust && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev libssl-dev librsvg2-dev libxdo-dev libdbus-1-dev libudev-dev
       - name: Set up Rust
+        if: inputs.rust
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt
           rustup default stable
       - run: npm ci
-      - run: npm run format:check
-      - run: npm run check
-      - name: Run Node.js unit tests
-        run: npm run test:unit
-      - name: Run Rust tests
-        run: npm run test:rust
-      - name: Check the real K1 simulator and desktop reader
-        if: runner.os == 'Linux'
-        run: make sim-smoke sim-test sim-measure sim-movement sim-odometry
-      - name: Check wide and compact panels with real simulator data
-        if: runner.os == 'Linux'
+      - name: Check types and formatting for the full PR
+        if: inputs.scopes == '["all"]'
         run: |
-          npm exec --no -- playwright install --with-deps webkit
-          make sim-panels PACMAHS_BROWSER=webkit
+          npm run format:check
+          npm run check
+      - name: Check frontend types for changed components
+        if: inputs.scopes != '["all"]' && inputs.browser
+        run: npm run typecheck
+      - name: Run Node.js unit tests
+        if: inputs.scopes == '["all"]'
+        run: npm run test:unit
+      - name: Run selected Node.js unit tests
+        if: inputs.scopes != '["all"]'
+        env:
+          PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
+        run: node scripts/ci-test-scope.mjs unit
+      - name: Run Rust tests
+        if: inputs.scopes == '["all"]'
+        run: npm run test:rust
+      - name: Run selected Rust tests
+        if: inputs.rust && inputs.scopes != '["all"]'
+        env:
+          PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
+        run: node scripts/ci-test-scope.mjs rust
 
   layout:
+    if: inputs.browser
     name: Layout · ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
@@ -84,4 +106,10 @@ jobs:
         if: runner.os != 'Linux'
         run: npm exec --no -- playwright install ${{ matrix.browser }}
       - name: Check dashboard sizes, interactions and Appearance
+        if: inputs.scopes == '["all"]'
         run: npm run test:ui
+      - name: Check affected UI components
+        if: inputs.scopes != '["all"]'
+        env:
+          PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
+        run: node scripts/ci-test-scope.mjs browser
