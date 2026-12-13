@@ -52,6 +52,14 @@ jobs:
             tests+=(sim/k1/matches.test.mjs)
           fi
           node --test --test-concurrency=1 "${tests[@]}"
+      - name: Run the embedded native launcher against the built image
+        if: hashFiles('src-tauri/src/k1_sim/tests.rs') != ''
+        run: |
+          image="$(sed -n 's/^const IMAGE: &str = "\([^"]*\)";$/\1/p' src-tauri/src/k1_sim/runtime.rs)"
+          test -n "$image"
+          docker image tag pacmahs-k1:sim "$image"
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin pacmahs \
+            k1_sim::runtime::tests::managed_telemetry_and_world -- --ignored --exact
 
   failure-summary:
     needs: [scenarios]
