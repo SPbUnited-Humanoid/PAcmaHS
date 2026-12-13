@@ -105,8 +105,68 @@ export function changedScopes(paths) {
   return sections.filter((scope) => relevant.has(scope));
 }
 
+const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+export function selectVerifiedBase(after, successful, run = git) {
+  if (!sha.test(after ?? "")) return null;
+  const ancestor = (candidate) => {
+    if (!sha.test(candidate ?? "") || candidate === after) return false;
+    try {
+      run(["merge-base", "--is-ancestor", candidate, after]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (Array.isArray(successful)) {
+    const checked = successful.find(ancestor);
+    if (checked) return checked;
+    try {
+      // A branch with no successful run still needs every change from dev,
+      // not just the tip of an earlier cancelled or pending push.
+      const fork = run(["merge-base", "refs/remotes/origin/dev", after]).trim();
+      return ancestor(fork) ? fork : null;
+    } catch {
+      return null;
+    }
+  }
+  return null; // No usable CI history: do not skip any suite.
+}
+
+async function successfulPushes(env = process.env) {
+  const { GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_REF_NAME, GH_TOKEN } = env;
+  if (!GITHUB_API_URL || !GITHUB_REPOSITORY || !GITHUB_REF_NAME || !GH_TOKEN)
+    return null;
+  try {
+    const endpoint = new URL(
+      GITHUB_API_URL.replace(/\/$/, "") +
+        "/repos/" +
+        GITHUB_REPOSITORY +
+        "/actions/workflows/push-check.yml/runs",
+    );
+    endpoint.search = new URLSearchParams({
+      branch: GITHUB_REF_NAME,
+      event: "push",
+      status: "success",
+      per_page: "50",
+    });
+    const response = await fetch(endpoint, {
+      headers: { Authorization: "Bearer " + GH_TOKEN },
+      redirect: "error",
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return null;
+    const result = await response.json();
+    if (!Array.isArray(result.workflow_runs)) return null;
+    return result.workflow_runs
+      .filter((run) => run.conclusion === "success" && run.event === "push")
+      .map((run) => run.head_sha);
+  } catch {
+    return null;
+  }
+}
+
 export function pushPaths(before, after, run = git) {
-  const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
   if (!sha.test(before ?? "") || !sha.test(after ?? "")) return null;
   try {
     const base = /^0+$/.test(before)
@@ -212,7 +272,9 @@ function runTests(kind, scopes) {
 
 if (import.meta.main) {
   if (process.argv[2] === "plan") {
-    const paths = pushPaths(process.env.PUSH_BEFORE, process.env.PUSH_AFTER);
+    const after = process.env.PUSH_AFTER;
+    const verifiedBase = selectVerifiedBase(after, await successfulPushes());
+    const paths = verifiedBase ? pushPaths(verifiedBase, after) : null;
     const plan = dispatch(paths === null ? [all] : changedScopes(paths));
     const reason =
       paths === null ? " (could not establish an exact comparison)" : "";

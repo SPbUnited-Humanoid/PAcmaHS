@@ -15,6 +15,9 @@ jobs:
   scope:
     if: "!github.event.deleted"
     name: Select affected components
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -36,7 +39,7 @@ jobs:
       - name: Plan checks from the Git diff
         id: plan
         env:
-          PUSH_BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
           PUSH_AFTER: ${{ github.sha }}
         run: node scripts/ci-test-scope.mjs plan
 
