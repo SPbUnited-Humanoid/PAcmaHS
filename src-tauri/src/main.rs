@@ -366,6 +366,7 @@ fn main() {
             dualsense_snapshot,
             app_update::check_app_update,
             app_update::download_app_update,
+            app_update::cancel_app_update_download,
             app_update::install_app_update,
             app_update::open_update_notes
         ])
