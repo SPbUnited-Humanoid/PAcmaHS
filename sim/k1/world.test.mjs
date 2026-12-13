@@ -12,6 +12,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { channels } from "./cdr.mjs";
+import { launchController, supervise } from "./controllers.mjs";
 
 function launch(t, match = { format: "solo", working: "one" }) {
   const name = "pacmahs-sim-" + randomUUID();
@@ -96,7 +97,7 @@ test(
         if (robot.mode === "static") assert.equal(robot.codeStatus, "inactive");
         else
           assert.ok(
-            ["starting", "running"].includes(robot.codeStatus),
+            ["starting", "running", "delayed"].includes(robot.codeStatus),
             JSON.stringify(robot),
           );
       }
@@ -295,5 +296,80 @@ test(
     child.stdin.end();
     assert.deepEqual(await closed, [0, null]);
     assert.equal((await lines.next()).done, true);
+  },
+);
+
+test(
+  "a controller slower than 25 Hz still moves its own K1 in MuJoCo",
+  { timeout: 30000 },
+  async (t) => {
+    const child = spawn(
+      "docker",
+      [
+        "run",
+        "--pull=never",
+        "--network",
+        "none",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--rm",
+        "--init",
+        "-i",
+        process.env.PACMAHS_SIM_IMAGE ?? "pacmahs-k1:sim",
+        "--control",
+      ],
+      { stdio: ["pipe", "pipe", "inherit"] },
+    );
+    const done = once(child, "close");
+    const send = (o) => child.stdin.write(JSON.stringify(o) + "\n");
+    const workers = supervise(send, {
+      launch(id) {
+        const proc = launchController();
+        const deliver = proc.send.bind(proc);
+        if (id === "blue-1")
+          proc.send = (msg, cb) => {
+            if (msg.tick < 50) return deliver(msg, cb);
+            setTimeout(() => {
+              if (proc.connected) deliver(msg, cb);
+            }, 60);
+          };
+        return proc;
+      },
+    });
+    t.after(async () => {
+      await workers.stop();
+      child.stdin.end();
+      await done;
+    });
+    let active = false,
+      before;
+    for await (const line of createInterface({ input: child.stdout })) {
+      const data = JSON.parse(line);
+      if (data.kind === "pacmahs-sim-ready")
+        send({
+          id: 1,
+          request: { type: "configureMatch", format: "duel", working: "all" },
+        });
+      if (data.kind === "pacmahs-sim-response") {
+        assert.ok(data.snapshot);
+        active = true;
+      }
+      if (data.kind !== "pacmahs-sim-tick" || !active) continue;
+      workers.tick(data);
+      if (data.tick === 110) before = data.robots;
+      if (data.tick === 180) {
+        for (const robot of data.robots) {
+          const dx = robot.x - before.find((r) => r.id === robot.id).x;
+          t.diagnostic(robot.id + " displacement " + dx + " m");
+          assert.ok(
+            (robot.id === "blue-1" ? dx : -dx) > 0.12,
+            robot.id + " displacement " + dx + " m",
+          );
+        }
+        return;
+      }
+    }
+    assert.fail("match ended early");
   },
 );

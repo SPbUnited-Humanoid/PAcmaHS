@@ -226,3 +226,41 @@ test("shutdown joins active processes and ignores subsequent ticks", async (t) =
   workers.tick(frame(4, [blue]));
   assert.equal(child, first);
 });
+
+test("bounded lag keeps the original observation clock and reports a stalled player", (t) => {
+  const { workers, controls, messages, answer } = stub(t);
+  const tick = (n) => workers.tick(frame(n, [blue]));
+  const status = () => workers.snapshot(frame(1, [blue])).robots[0].codeStatus;
+  tick(2);
+  for (let n = 4; n <= 52; n += 2) {
+    tick(n);
+    const sent = messages.at(-1);
+    answer(sent);
+    assert.equal(controls.at(-1).tick, n - 2);
+    assert.equal(controls.at(-1).vx, 0.4);
+  }
+  assert.equal(status(), "running");
+  const before = controls.length;
+  for (let n = 54; n <= 72; n += 2) tick(n);
+  assert.equal(status(), "delayed");
+  answer(messages.at(-1));
+  assert.equal(controls.length, before);
+  answer(messages.at(-1));
+  assert.equal(controls.at(-1).tick, 72);
+  assert.equal(status(), "running");
+});
+
+test("even a timely reply cannot move a robot across a fall or a new generation", (t) => {
+  const { workers, controls, messages, answer } = stub(t);
+  workers.tick(frame(2, [blue]));
+  workers.tick(frame(4, [{ ...blue, fallen: true }]));
+  workers.tick(frame(6, [blue]));
+  answer(messages[0]);
+  assert.ok(controls.every((p) => p.vx === 0));
+  workers.tick(frame(8, [{ ...blue, generation: 7 }]));
+  answer(messages[1]);
+  assert.ok(controls.every((p) => p.vx === 0));
+  answer(messages[2]);
+  assert.equal(controls.at(-1).generation, 7);
+  assert.equal(controls.at(-1).vx, 0.4);
+});

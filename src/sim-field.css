@@ -236,6 +236,7 @@
   color: var(--disconnected);
   font-weight: 600;
 }
+.sim-code[data-status="delayed"],
 .sim-pose.fallen {
   color: var(--warning);
   font-weight: 600;

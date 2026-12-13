@@ -11,7 +11,7 @@ type Robot = Point & {
   team: Team;
   mode: Mode;
   fallen: boolean;
-  codeStatus: "inactive" | "starting" | "running" | "crashed";
+  codeStatus: "inactive" | "starting" | "running" | "delayed" | "crashed";
 };
 
 const modeLabels = { active: "Рабочий", static: "Статичный" };
@@ -19,6 +19,7 @@ const codeLabels = {
   inactive: "Код отключён",
   starting: "Код: запуск",
   running: "Код запущен",
+  delayed: "Задержка кода",
   crashed: "Сбой кода",
 };
 const perTeam = 3;

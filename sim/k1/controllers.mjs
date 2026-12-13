@@ -36,6 +36,8 @@ function validRoster(robots) {
   );
 }
 
+// world.hpp accepts at most 15 ticks of lag, including the next physics step.
+const maxLag = 15;
 const idle = { vx: 0, vy: 0, vyaw: 0 };
 function validReply(reply, sent) {
   return (
@@ -62,12 +64,12 @@ export function supervise(
     lastTick = 0,
     lastTime = -1;
 
-  function write(slot, movement = idle) {
+  function write(slot, movement = idle, observation = slot.latest) {
     if (stopped || !slot.latest || slots.get(slot.id) !== slot) return;
     const {
       tick,
       robot: { generation },
-    } = slot.latest;
+    } = observation;
     const { vx, vy, vyaw } = movement;
     publish({
       kind: "pacmahs-sim-control",
@@ -142,11 +144,19 @@ export function supervise(
       clearTimeout(slot.timer);
       const sent = slot.sent;
       slot.sent = null;
-      // Neither stamping an old result with a newer time nor transferring a
-      // reply across reset, replacement, or a later physics frame is allowed.
-      if (slot.latest !== sent) return dispatch(slot);
-      slot.status = "running";
-      write(slot, sent.robot.fallen ? idle : reply);
+      // Preserve the clock that physics will validate. Keep only the newest
+      // queued input, without starving slower but still timely controllers.
+      if (
+        slot.latest &&
+        sent.robot.generation === slot.generation &&
+        sent.tick >= slot.lastFall &&
+        slot.latest.tick - sent.tick < maxLag
+      ) {
+        slot.status = "running";
+        slot.progress = sent.tick;
+        write(slot, sent.robot.fallen ? idle : reply, sent);
+      }
+      if (slot.latest && slot.latest !== sent) dispatch(slot);
     });
   }
 
@@ -200,6 +210,11 @@ export function supervise(
           slot = { id, generation, status: "starting" };
           slots.set(id, slot);
         }
+        if (!slot.latest) {
+          slot.progress = tick;
+          slot.lastFall = 0;
+        }
+        if (fallen) slot.lastFall = tick;
         slot.latest = {
           tick,
           simTime,
@@ -210,6 +225,7 @@ export function supervise(
           write(slot);
           continue;
         }
+        if (tick - slot.progress >= maxLag) slot.status = "delayed";
         if (!slot.proc) start(slot);
         if (slot.status === "starting" || fallen) write(slot);
         dispatch(slot);
