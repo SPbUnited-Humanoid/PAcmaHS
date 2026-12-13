@@ -76,3 +76,22 @@ export const graphitePresentation = {
   "--ui-panel-icon": "none",
   "--ui-panel-dots": "inline",
 } as const satisfies ThemePresentation;
+
+export const spbunitedPresentation = {
+  ...modernPresentation,
+  "--ui-tab-padding": "13px",
+  "--ui-menu-item-padding": "8px 10px",
+  "--ui-panel-radius": "5px",
+  "--ui-swatch-radius": "7px",
+  "--ui-control-radius": "5px",
+  "--ui-panel-header-height": "32px",
+  "--ui-dialog-shadow": "0 15px 48px var(--drag-shadow)",
+  "--ui-dialog-width": "432px",
+  "--ui-sim-dialog-width": "462px",
+  "--ui-motor-rail-ideal": "18cqw",
+  "--ui-motor-row-padding": "5px 8px",
+  "--ui-motor-card-gap": "5px",
+  "--ui-tab-indicator-width": "2px",
+  "--ui-active-tab-fill": "var(--tab-active)",
+  "--ui-stick-frame": "0 0 1px",
+} as const satisfies ThemePresentation;

@@ -105,6 +105,7 @@ main {
 .console-bar {
   padding: 0 10px;
   background: var(--chrome);
+  background-image: var(--console-gradient, none);
   border-bottom: 1px solid var(--line);
   justify-content: space-between;
 }

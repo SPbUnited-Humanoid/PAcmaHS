@@ -935,3 +935,22 @@ async function showSimulator(page) {
   await openSources(page);
   await page.locator("#k1-simulator").click();
 }
+
+test("the simulator temporarily removes SPbUnited chrome gradients", async (t) => {
+  const page = await openDialog(t, "demo");
+  const chrome = page.locator(".console-bar");
+  const gradient = () =>
+    chrome.evaluate((el) => getComputedStyle(el).backgroundImage);
+  await page.locator("#appearance-open").click();
+  await page.locator("#appearance-theme").selectOption("spbunited");
+  await page.locator("#appearance-close").click();
+  const original = await gradient();
+  assert.match(original, /linear-gradient/);
+  await showSimulator(page);
+  await page.locator("#simulator-start").click();
+  await run(page);
+  assert.equal(await gradient(), "none");
+  await page.locator("#simulator-stop").click();
+  await stopped(page);
+  assert.equal(await gradient(), original);
+});
