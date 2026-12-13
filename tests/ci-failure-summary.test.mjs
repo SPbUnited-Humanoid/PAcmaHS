@@ -85,6 +85,9 @@ test("every top-level workflow calls the shared failure reporter only after a fa
     graphify: "graph",
     "installer-preview": "package",
     "k1-windows-reader": "loopback",
+    "k1-soccer": "scenarios",
+    "push-check":
+      "scope, check, simulator, reader, installer, windows-setup-script",
   })) {
     const source = readFileSync(
       new URL("../.github/workflows/" + file + ".yml", import.meta.url),
