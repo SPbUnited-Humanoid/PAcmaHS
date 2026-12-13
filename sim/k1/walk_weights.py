@@ -1,20 +1,11 @@
 """Extract the pinned actor's float32 tensors without executing any TorchScript or pickle."""
-from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from urllib.request import urlopen
+from download import download
 from zipfile import ZipFile
 
 BASE = "https://raw.githubusercontent.com/BoosterRobotics/booster_deploy/7bb1462e2ac742eba5c01659b815e2e99fbe617f/"
 COUNTS = [690 * 512, 512, 512 * 256, 256, 256 * 128, 128, 128 * 20, 20]
-
-
-def download(url, digest):
-    with urlopen(url, timeout=30) as response:
-        payload = response.read()
-    if sha256(payload).hexdigest() != digest:
-        raise ValueError(f"{url}: unexpected SHA-256")
-    return payload
 
 
 pt = download(BASE + "tasks/locomotion/robots/k1/models/k1_walk.pt",

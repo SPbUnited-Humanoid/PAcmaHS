@@ -90,6 +90,8 @@ async function openDialog(t, scenario = "") {
               message: "Image missing",
               needsBuild: true,
             };
+          if (scenario === "build" && prepared && window.buildProgress)
+            return { phase: "starting", buildProgress: window.buildProgress };
           if (scenario === "pending")
             return new Promise(
               (resolve) =>
@@ -440,6 +442,10 @@ test("image preparation is opt-in and explicitly cancellable", async (t) => {
     await page.locator("#simulator-dialog").innerText(),
     /интернет/i,
   );
+  assert.match(
+    await page.locator("#simulator-build").innerText(),
+    /ориентировочно.*МБ/,
+  );
   assert.equal(
     await choice(page, "Рабочие роботы", "Все синие").getAttribute(
       "aria-pressed",
@@ -461,9 +467,121 @@ test("image preparation is opt-in and explicitly cancellable", async (t) => {
     { matchConfig },
     { prepare: true, matchConfig },
   ]);
-  await page.locator("#simulator-stop").click();
+  const dialog = page.locator("#simulator-download-dialog");
+  const bar = dialog.locator("#simulator-download-progress");
+  const total = dialog.locator("#simulator-download-overall");
+  const percent = dialog.locator("#simulator-download-percent");
+  const overallDetail = dialog.locator("#simulator-download-overall-detail");
+  await dialog.waitFor();
+  assert.equal(await bar.getAttribute("value"), null);
+  assert.equal(await percent.textContent({ timeout: 1_000 }), "0%");
+  assert.equal(await total.getAttribute("value"), "0");
+  assert.match(await overallDetail.textContent(), /0 МБ из ≈ 210 МБ/);
+  const position = await dialog.boundingBox();
+  await page.evaluate(() => {
+    window.buildProgress = {
+      stage: "engine",
+      downloadedBytes: 12_500_000,
+      totalBytes: 25_000_000,
+      overallDownloadedBytes: 112_500_000,
+      overallTotalBytes: 175_000_000,
+    };
+  });
+  await page.waitForFunction(
+    () => document.querySelector("#simulator-download-progress").value === 50,
+  );
+  assert.match(await dialog.innerText(), /12,5 МБ из 25 МБ/);
+  assert.match(await overallDetail.textContent(), /112,5 МБ из ≈ 175 МБ/);
+  const mid = await total.evaluate((el) => el.value);
+  assert.ok(mid > 0 && mid < 90);
+  assert.equal(await percent.textContent(), `${mid}%`);
+  assert.ok((await percent.boundingBox()).x > (await total.boundingBox()).x);
+  await page.evaluate(() => {
+    window.buildProgress.downloadedBytes = 2_500_000;
+  });
+  await page.waitForFunction(
+    () => document.querySelector("#simulator-download-progress").value === 10,
+  );
+  assert.equal(await total.evaluate((el) => el.value), mid);
+  assert.equal((await dialog.boundingBox()).height, position.height);
+  await page.evaluate(() => {
+    window.buildProgress = {
+      stage: "compiling",
+      overallDownloadedBytes: 176_000_000,
+      overallTotalBytes: 176_000_000,
+    };
+  });
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#simulator-download-stage")
+      .textContent.includes("Собираем"),
+  );
+  assert.equal(await bar.getAttribute("value"), null);
+  assert.ok((await total.evaluate((el) => el.value)) > mid);
+  assert.match(await overallDetail.textContent(), /176 МБ из 176 МБ/);
+  await page.evaluate(() => {
+    window.buildProgress = { stage: "launching" };
+  });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector("#simulator-download-progress")
+        .getAttribute("value") === null &&
+      document.querySelector("#simulator-download-percent").textContent ===
+        "99%",
+  );
+  await page.locator("#simulator-download-cancel").click();
+  await dialog.waitFor({ state: "hidden" });
   await stopped(page);
   assert.ok(!(await commands(page)).includes("k1_connect"));
+});
+test("total preparation reaches 100% only when simulator is ready", async (t) => {
+  const page = await openDialog(t, "build");
+  await page.locator("#simulator-start").click();
+  await page.locator("#simulator-prepare").click();
+  const progress = page.locator("#simulator-download-percent");
+  const detail = page.locator("#simulator-download-overall-detail");
+  const count = 132_800_000;
+  await page.evaluate((overallDownloadedBytes) => {
+    window.buildProgress = {
+      stage: "saving",
+      overallDownloadedBytes,
+      overallTotalBytes: overallDownloadedBytes,
+    };
+  }, count);
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#simulator-download-overall-detail")
+      .textContent.includes("132,8"),
+  );
+  assert.equal(await progress.textContent(), "95%");
+  await page.evaluate((overallDownloadedBytes) => {
+    window.buildProgress = {
+      stage: "launching",
+      overallDownloadedBytes,
+      overallTotalBytes: overallDownloadedBytes,
+    };
+  }, count);
+
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#simulator-download-percent").textContent ===
+      "99%",
+  );
+  await page.evaluate(() => {
+    window.buildProgress = undefined;
+    window.phase = "running";
+  });
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#simulator-download-percent").textContent ===
+      "100%",
+  );
+  assert.equal(await progress.textContent(), "100%");
+  assert.equal(await detail.textContent(), "Скачано: 132,8 МБ из 132,8 МБ");
+  await page.locator("#simulator-download-dialog").waitFor({ state: "hidden" });
+  await page.locator("#simulator-stop").click();
+  await stopped(page);
 });
 test("cancelled startup ignores delayed running and never reconnects", async (t) => {
   const page = await open(t, "pending");

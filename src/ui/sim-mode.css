@@ -119,3 +119,47 @@
     margin-bottom: 8px;
   }
 }
+#simulator-download-dialog {
+  width: min(406px, 95vw);
+}
+#simulator-download-stage {
+  margin-bottom: 8px;
+  min-height: 1.4em;
+}
+#simulator-download-progress {
+  display: block;
+  width: 100%;
+  height: 12px;
+  accent-color: var(--accent);
+}
+#simulator-download-detail {
+  margin-top: 8px;
+  min-height: 1.4em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#simulator-download-overall-label {
+  margin-bottom: 4px;
+  color: var(--muted);
+}
+.simulator-overall-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4ch;
+  align-items: center;
+  gap: 8px;
+}
+#simulator-download-overall-detail {
+  margin: 4px 0 16px;
+  min-height: 1.4em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#simulator-download-overall {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--accent);
+}
+#simulator-download-percent {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

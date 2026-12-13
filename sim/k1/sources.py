@@ -1,25 +1,16 @@
 """Fetch only at build time. Fail closed if upstream inputs or the K1 mapping change."""
-import hashlib
 from io import BytesIO
 import math
 from pathlib import Path
 import re
 import tarfile
-from urllib.request import urlopen
+from download import download
 import xml.etree.ElementTree as ET
 
 NUSIM = "e0ad41850a0f01b5435cf8920892fbe5c577dca9"
 BOOSTER = "12a97516f57469078707afb587a5f84c1cb110d1"
 ROOT = Path("upstream")
 MODEL = ROOT / "models/k1"
-
-
-def download(url, digest):
-    with urlopen(url, timeout=90) as response:
-        data = response.read()
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError(f"Unexpected digest for {url}")
-    return data
 
 
 def extract():

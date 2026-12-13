@@ -31,12 +31,20 @@ pub struct PanelEntry {
 }
 
 pub fn install(app: &mut App) -> tauri::Result<()> {
+    let version = app.package_info().version.to_string();
+    let version_line = MenuItem::with_id(
+        app,
+        "app-version",
+        format!("Версия {version}"),
+        false,
+        None::<&str>,
+    )?;
     let about = PredefinedMenuItem::about(
         app,
         Some("О PAcmaHS"),
         Some(AboutMetadata {
             name: Some("PAcmaHS".into()),
-            version: Some(app.package_info().version.to_string()),
+            version: Some(version),
             ..Default::default()
         }),
     )?;
@@ -49,8 +57,20 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
     )?;
     let appearance = action(app.handle(), "appearance", "Оформление…", true)?;
     let quit = MenuItem::with_id(app, "app-quit", "Выход", true, Some("CmdOrCtrl+Q"))?;
-    let product =
-        Submenu::with_items(app, "PAcmaHS", true, &[&about, &appearance, &update, &quit])?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let product = Submenu::with_items(
+        app,
+        "PAcmaHS",
+        true,
+        &[
+            &version_line,
+            &about,
+            &separator,
+            &appearance,
+            &update,
+            &quit,
+        ],
+    )?;
     let robot = Submenu::new(app, "Робот", true)?;
     robot.append(&action(app.handle(), "connection", "Подключение…", true)?)?;
     let demo = CheckMenuItem::with_id(
