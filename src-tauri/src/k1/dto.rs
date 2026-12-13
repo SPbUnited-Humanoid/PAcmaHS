@@ -54,6 +54,7 @@ pub enum Reason {
     InvalidHostIpv4,
     InvalidDomainId,
     TargetIdentityUnverified,
+    SerialMismatch,
     SdkReaderNotConfigured,
     SdkReaderStartFailed,
     SdkReaderExited,

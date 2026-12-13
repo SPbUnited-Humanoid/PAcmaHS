@@ -386,7 +386,15 @@ const savedStatus = element("k1-saved-status");
 const savedSave = element<HTMLButtonElement>("k1-saved-save");
 const savedDelete = element<HTMLButtonElement>("k1-saved-delete");
 const deleteWarning = element("k1-delete-warning");
-const serialRead = new Map<string, number>();
+let serialRead:
+  | {
+      id: string;
+      epoch: number;
+      pending: boolean;
+      verified: boolean;
+      retryAt: number;
+    }
+  | undefined;
 let savedBusy = false;
 let savedRobots: K1Profile[] = [];
 let newTarget: string | undefined;
@@ -552,22 +560,62 @@ savedForm.addEventListener("submit", async (event) => {
     refreshSavedForm(id);
   }
 });
+const serialMismatchMessage =
+  "По этому адресу отвечает K1 с другим серийным номером. Подключение прекращено.";
 function loadSerial(id: string) {
-  const robot = savedRobots.find((p) => p.id === id);
-  if (!robot?.canPrepareBridges || serialRead.get(id) === liveEpoch) return;
-  serialRead.set(id, liveEpoch);
+  if (!savedRobots.some((p) => p.id === id && p.canPrepareBridges)) return;
+  if (serialRead?.id !== id || serialRead.epoch !== liveEpoch)
+    serialRead = {
+      id,
+      epoch: liveEpoch,
+      pending: false,
+      verified: false,
+      retryAt: 0,
+    };
+  const attempt = serialRead;
+  if (
+    attempt.pending ||
+    attempt.verified ||
+    attempt.retryAt > performance.now()
+  )
+    return;
+  attempt.pending = true;
+  const stillCurrent = () =>
+    serialRead === attempt &&
+    attempt.epoch === liveEpoch &&
+    snapshot?.profile?.id === id &&
+    savedRobots.some((p) => p.id === id);
   void readK1Serial(id)
-    .then((value) => {
-      if (!value || !savedRobots.some((p) => p.id === id)) return;
+    .then((result) => {
+      if (!stillCurrent()) return;
+      if (result?.status === "deferred") return; // Retry during the next live poll.
+      if (result?.status === "mismatch") {
+        // The native side disconnected only the matching generation.
+        leaveDisplayedSource();
+        sessionStatus(serialMismatchMessage);
+        settleNewRobot(id, false, serialMismatchMessage);
+        notice(serialMismatchMessage);
+        return;
+      }
+      if (result?.status !== "verified") {
+        attempt.retryAt = performance.now() + 5_000;
+        return;
+      }
+      attempt.verified = true;
       setProfileList(
         savedRobots.map((p) =>
-          p.id === id ? { ...p, serialNumber: value } : p,
+          p.id === id ? { ...p, serialNumber: result.serial } : p,
         ),
         profile.value,
       );
     })
     .catch((error) => {
+      if (!stillCurrent()) return;
+      attempt.retryAt = performance.now() + 5_000;
       if (typeof error === "string") notice(error);
+    })
+    .finally(() => {
+      attempt.pending = false;
     });
 }
 function setNewBusy(busy: boolean) {
@@ -716,6 +764,7 @@ function cancelLivePoll(): void {
   repaintHistory("battery");
   repaintHistory("temperatures");
   liveEpoch++;
+  serialRead = undefined;
   clearTimeout(liveTimer);
   clearTimeout(sampleExpiry);
   liveLabel = null;
@@ -806,6 +855,7 @@ function showLiveStatus(next: K1Snapshot): void {
   const charge = valueOf(next.battery)?.percent;
   const reasons: Record<string, string> = {
     target_identity_unverified: "Источник K1 не подтверждён",
+    serial_mismatch: serialMismatchMessage,
     sdk_reader_not_configured: "В сборке нет подписчика K1",
     sdk_reader_start_failed: "Не удалось запустить подписчик K1",
     sdk_reader_exited: "Подписчик K1 завершился",
@@ -819,7 +869,12 @@ function showLiveStatus(next: K1Snapshot): void {
         (next.stockPreviewAtMs === undefined
           ? " · только чтение"
           : " · камера и заряд") +
-        (charge === undefined ? "" : ` · заряд ${charge}%`)
+        (charge === undefined ? "" : ` · заряд ${charge}%`) +
+        (next.profile &&
+        bridgeProfiles.has(next.profile.id) &&
+        !(serialRead?.id === next.profile.id && serialRead.verified)
+          ? " · серийный номер не подтверждён"
+          : "")
       : status === "connecting"
         ? "Ожидаем данные выбранного K1…"
         : (next.connection.reason && reasons[next.connection.reason]) ||
