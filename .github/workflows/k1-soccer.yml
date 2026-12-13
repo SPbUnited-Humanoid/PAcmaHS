@@ -28,9 +28,8 @@ jobs:
           node-version: "24"
       - run: npm ci
       - run: make sim-brain
-      - run: make sim-vision
-      - name: Verify the closed vision, decision and locomotion loop
-        run: make sim-loop
+      - name: Verify field physics, vision and the closed soccer loop
+        run: make sim-smoke sim-vision sim-loop
       - name: Verify field editing and managed simulator cleanup
         env:
           PACMAHS_SIM_IMAGE: pacmahs-k1:sim
