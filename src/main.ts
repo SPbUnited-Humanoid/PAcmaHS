@@ -2,6 +2,7 @@ import { initializeAppearance } from "./ui/appearance";
 import { shellMarkup } from "./ui/shell";
 import { createPanelFrame } from "./ui/panel-frame";
 import "./workspace.css";
+import { dockAutoScroll } from "./dock-auto-scroll";
 import "./dock-rails.css";
 import { attachRails, landingSize, type SlotPlan } from "./dock-rails";
 import { bindBehaviorMap } from "./behavior-map";
@@ -1226,6 +1227,8 @@ function beginDockDrag(
     viewport.clientWidth,
     viewport.clientHeight,
   );
+  const autoScroll = dockAutoScroll(viewport, view);
+  let trackedScrollTop = viewport.scrollTop;
   const maxWidth = canvas.clientWidth;
   const maxHeight = canvas.clientHeight;
   const sourceScroll = snapshotDockScroll(card);
@@ -1366,6 +1369,8 @@ function beginDockDrag(
     );
   };
   const cleanup = () => {
+    autoScroll.stop();
+    viewport.removeEventListener("scroll", syncDockScroll);
     if (cancelDockDrag === abort) cancelDockDrag = undefined;
     document.removeEventListener("keydown", keydown, true);
     window.removeEventListener("blur", abort);
@@ -1400,6 +1405,17 @@ function beginDockDrag(
   };
   let lastX = start.clientX;
   let lastY = start.clientY;
+  const syncDockScroll = () => {
+    const top = viewport.scrollTop;
+    const delta = top - trackedScrollTop;
+    trackedScrollTop = top;
+    if (!delta || !ghost || outside(lastX, lastY)) return;
+    // The pointer is stationary, but visible panel boundaries pass under it.
+    // Reuse the same painted-rail hit test as an equivalent pointer movement.
+    const from = Math.max(view.top, Math.min(view.bottom - 1, lastY - delta));
+    const plan = rails?.crossed(lastX, from, lastX, lastY);
+    if (plan) shift(plan);
+  };
   const move = (event: PointerEvent) => {
     if (event.pointerId !== pointer) return;
     const x = event.clientX;
@@ -1417,12 +1433,14 @@ function beginDockDrag(
     rails?.focus(x, y);
     lastX = x;
     lastY = y;
+    autoScroll.move(x, y);
   };
   const cancel = (event: PointerEvent) => {
     if (event.pointerId === pointer) abort();
   };
   const finish = (event: PointerEvent) => {
     if (event.pointerId !== pointer) return;
+    syncDockScroll();
     if (!ghost || !projected || outside(event.clientX, event.clientY)) {
       abort();
       return;
@@ -1476,6 +1494,7 @@ function beginDockDrag(
   document.addEventListener("keydown", keydown, true);
   window.addEventListener("blur", abort);
   window.addEventListener("resize", abort);
+  viewport.addEventListener("scroll", syncDockScroll, { passive: true });
   canvas.addEventListener("pointermove", move);
   canvas.addEventListener("pointerup", finish);
   canvas.addEventListener("pointercancel", cancel);
