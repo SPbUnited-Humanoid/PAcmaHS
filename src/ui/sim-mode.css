@@ -1,3 +1,50 @@
+#simulator-dialog {
+  width: min(406px, 95vw);
+}
+#simulator-dialog form > p {
+  margin: 0 0 14px;
+}
+#simulator-match {
+  display: block;
+  margin-bottom: 16px;
+}
+#simulator-match p {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  padding: 0;
+  font-weight: 500;
+}
+#simulator-match p:not(:first-child) {
+  margin-top: 12px;
+}
+#sim-worker-count {
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+#simulator-match button {
+  flex: 1;
+  min-height: 32px;
+}
+#simulator-match button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+#simulator-match button:focus-visible {
+  outline-color: var(--fg);
+  outline-offset: 1px;
+}
+#simulator-match button:disabled {
+  opacity: 1;
+  color: var(--fg);
+  background: var(--input);
+  border-color: var(--line);
+}
+#simulator-match small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
 #simulator-dialog section {
   margin-top: 16px;
   border-top: 1px solid var(--line);

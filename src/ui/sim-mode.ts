@@ -5,6 +5,7 @@ import {
   type SimFieldHandle,
   type WorldSnapshot,
 } from "../sim-field";
+import type { MatchConfig } from "../sim-match";
 import "./sim-mode.css";
 
 type Status = {
@@ -32,6 +33,91 @@ function errorText(error: unknown) {
       : "Нет ответа от службы симулятора.";
 }
 
+const formats = [
+  { title: "Один", total: 1, choices: [{ format: "solo", working: "one" }] },
+  {
+    title: "1 на 1",
+    total: 2,
+    choices: [
+      { format: "duel", working: "one" },
+      { format: "duel", working: "all" },
+    ],
+  },
+  {
+    title: "3 на 3",
+    total: 6,
+    choices: [
+      { format: "teams", working: "one" },
+      { format: "teams", working: "team" },
+      { format: "teams", working: "all" },
+    ],
+  },
+] as const satisfies readonly {
+  title: string;
+  total: number;
+  choices: readonly MatchConfig[];
+}[];
+
+function bindMatchPicker(dialog: HTMLDialogElement) {
+  const formatGroup = dialog.querySelector<HTMLElement>("#sim-formats")!;
+  const workerGroup = dialog.querySelector<HTMLElement>("#sim-workers")!;
+  const count = dialog.querySelector<HTMLOutputElement>("#sim-worker-count")!;
+  let selected: MatchConfig = formats[0].choices[0];
+
+  function buttons<T>(
+    group: HTMLElement,
+    values: readonly T[],
+    label: (value: T) => string,
+    select: (value: T) => void,
+  ) {
+    const choices = values.map((value, i) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label(value);
+      button.disabled = values.length === 1;
+      button.setAttribute("aria-pressed", String(i === 0));
+      button.addEventListener("click", () => {
+        if (button.getAttribute("aria-pressed") === "true") return;
+        for (const other of choices)
+          other.setAttribute("aria-pressed", String(other === button));
+        select(value);
+      });
+      return button;
+    });
+    group.replaceChildren(...choices);
+    select(values[0]);
+  }
+
+  // Changing format always begins with one controller. A retry or the image
+  // preparation prompt reuses the visible choice, never a second default.
+  buttons(
+    formatGroup,
+    formats,
+    ({ title }) => title,
+    ({ total, choices }) => {
+      buttons<MatchConfig>(
+        workerGroup,
+        choices,
+        ({ working }) =>
+          working === "one"
+            ? "Синий №1"
+            : working === "team"
+              ? "Все синие"
+              : total === 2
+                ? "Оба"
+                : "Все шесть",
+        (match) => {
+          selected = match;
+          const active =
+            match.working === "one" ? 1 : match.working === "team" ? 3 : total;
+          count.value = active + " из " + total;
+        },
+      );
+    },
+  );
+  return () => selected;
+}
+
 // The external loopback reader is deliberately separate: its process is never
 // ours to stop, and receiving telemetry alone never grants field write access.
 export function bindSimulator(session: Session) {
@@ -45,6 +131,8 @@ export function bindSimulator(session: Session) {
     document.querySelector<HTMLDialogElement>("#simulator-dialog")!;
   const label = document.querySelector<HTMLElement>(".sidebar .side-label")!;
   const defaultLabel = label.textContent;
+  const matchPicker = dialog.querySelector<HTMLElement>("#simulator-match")!;
+  const selectedMatch = bindMatchPicker(dialog);
 
   let phase: "idle" | "starting" | "running" | "stopping" | "unconfirmed" =
     "idle";
@@ -147,6 +235,7 @@ export function bindSimulator(session: Session) {
     )
       return;
     const idle = session.idle();
+    matchPicker.hidden = !idle;
     dialog.querySelector<HTMLElement>("#simulator-busy")!.hidden = idle;
     dialog.querySelector<HTMLElement>("#simulator-intro")!.hidden =
       !idle || needsBuild;
@@ -156,6 +245,9 @@ export function bindSimulator(session: Session) {
     button("simulator-prepare").hidden = !idle || !needsBuild;
     dialog.returnValue = "cancel";
     dialog.showModal();
+    // The usual launch button is hidden in the build prompt. Keep keyboard
+    // focus off a different format, and require explicit consent to download.
+    if (idle && needsBuild) button("simulator-cancel").focus();
   }
 
   async function shutdown(reason?: string) {
@@ -242,7 +334,10 @@ export function bindSimulator(session: Session) {
     session.status(
       prepare ? "Готовим образ симулятора…" : "Запускаем симулятор…",
     );
-    starting = invoke<Status>("k1_sim_start", prepare ? { prepare } : {});
+    starting = invoke<Status>("k1_sim_start", {
+      matchConfig: selectedMatch(),
+      ...(prepare ? { prepare } : {}),
+    });
     void observe(++generation, starting);
   });
   stop.addEventListener("click", () => void shutdown());

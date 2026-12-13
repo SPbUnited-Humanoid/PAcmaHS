@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { workspaceBrowser } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
-async function open(t, scenario = "") {
+async function openDialog(t, scenario = "") {
   const page = await fixture.browser.newPage({
     viewport: { width: 1360, height: 840 },
   });
@@ -47,6 +47,7 @@ async function open(t, scenario = "") {
       odometry: missing,
     });
     let prepared = false;
+    let match;
     const callbacks = [];
     window.__TAURI_INTERNALS__ = {
       transformCallback: (handler) => callbacks.push(handler) - 1,
@@ -66,8 +67,10 @@ async function open(t, scenario = "") {
         if (!method.startsWith("k1_")) return null;
         window.calls.push([method, args]);
         if (method === "k1_sim_start") {
-          if (scenario === "rejected") throw new Error("Docker unavailable");
+          if (scenario === "rejected" && !window.retry)
+            throw new Error("Docker unavailable");
           prepared = args?.prepare === true;
+          match = args.matchConfig;
           return { phase: "starting" };
         }
         if (method === "k1_sim_status") {
@@ -94,15 +97,37 @@ async function open(t, scenario = "") {
         if (method === "k1_connect" || method === "k1_get_snapshot")
           return telemetry();
         if (method === "k1_sim_request") {
+          const size =
+            match.format === "teams" ? 6 : match.format === "duel" ? 2 : 1;
+          const robots = Array.from({ length: size }, (_, i) => {
+            const blue = i < size / 2;
+            const team = blue ? "blue" : "red";
+            const n = (i % Math.ceil(size / 2)) + 1;
+            const working =
+              i === 0 ||
+              match.working === "all" ||
+              (blue && match.working === "team");
+            return {
+              id: team + "-" + n,
+              team,
+              active: i === 0,
+              mode: working ? "active" : "static",
+              codeStatus: working ? "running" : "inactive",
+              generation: 1,
+              fallen: false,
+              x: blue ? -1 : 2,
+              y: (blue ? 0 : 1) + (n - 1),
+              yaw: 0,
+            };
+          });
           const world = {
             field: { length: 14, width: 9 },
-            robots: [{ id: "1", x: -1, y: 0, yaw: 0, active: true }],
+            robots,
             ball: { x: 1, y: 0 },
-            robotCount: { min: 1, max: 5 },
+            robotCount: { min: 1, max: 6 },
             presets: [{ id: "kickoff", label: "Старт" }],
           };
           if (scenario === "state") {
-            world.robots.push({ id: "2", x: 2, y: 1, yaw: 0, active: false });
             world.presets.push({ id: "defense", label: "Защита" });
             if (args.request.type === window.hold)
               return new Promise((resolve) => {
@@ -129,6 +154,11 @@ async function open(t, scenario = "") {
   }, scenario);
   await page.goto(fixture.url);
   await page.locator("#k1-simulator").click();
+  return page;
+}
+async function open(t, scenario = "") {
+  const page = await openDialog(t, scenario);
+  if (scenario === "state") await choice(page, "Формат", "1 на 1").click();
   await page
     .locator(
       scenario === "external" ? "#simulator-connect" : "#simulator-start",
@@ -147,6 +177,113 @@ const stopped = async (page) => {
   assert.equal(await page.locator("#simulator-panel").isVisible(), false);
   assert.equal(await page.locator("html[data-simulator]").count(), 0);
 };
+const launches = (page) =>
+  page.evaluate(() =>
+    window.calls.filter(([m]) => m === "k1_sim_start").map(([, args]) => args),
+  );
+const choice = (page, group, name) =>
+  page
+    .getByRole("group", { name: group, exact: true })
+    .getByRole("button", { name, exact: true });
+
+test("only the chosen match is started, with all six valid controller combinations", async (t) => {
+  const page = await openDialog(t);
+  const dialog = page.locator("#simulator-dialog");
+  const format = (name) => choice(page, "Формат", name);
+  const workers = (name) => choice(page, "Рабочие роботы", name);
+  const expected = [];
+  for (const [label, mode, options, size] of [
+    ["Один", "solo", [["Синий №1", "one", 1]], [480, 520]],
+    [
+      "1 на 1",
+      "duel",
+      [
+        ["Синий №1", "one", 1],
+        ["Оба", "all", 2],
+      ],
+      [800, 600],
+    ],
+    [
+      "3 на 3",
+      "teams",
+      [
+        ["Синий №1", "one", 1],
+        ["Все синие", "team", 3],
+        ["Все шесть", "all", 6],
+      ],
+      [1360, 820],
+    ],
+  ]) {
+    const [width, height] = size;
+    await page.setViewportSize({ width, height });
+    for (const [name, working, count] of options) {
+      if (expected.length) await page.locator("#k1-simulator").click();
+      await format(label).click();
+      assert.equal(await format(label).getAttribute("aria-pressed"), "true");
+      assert.deepEqual(
+        await dialog
+          .getByRole("group", { name: "Рабочие роботы" })
+          .getByRole("button")
+          .allTextContents(),
+        options.map(([name]) => name),
+      );
+      if (options.length > 1) await workers(name).click();
+      assert.equal(await workers(name).getAttribute("aria-pressed"), "true");
+      assert.equal(
+        await dialog.locator("output").textContent(),
+        count + " из " + options.at(-1)[2],
+      );
+      assert.deepEqual(await launches(page), expected);
+      assert.equal(
+        await dialog.evaluate(
+          (el) =>
+            el.scrollWidth <= el.clientWidth &&
+            el.scrollHeight <= el.clientHeight,
+        ),
+        true,
+      );
+      await page.locator("#simulator-start").click();
+      await run(page);
+      expected.push({ matchConfig: { format: mode, working } });
+      assert.deepEqual(await launches(page), expected);
+      await page.locator("#simulator-panel .sim-field-pitch").waitFor();
+      assert.equal(
+        await page
+          .locator('#simulator-panel [data-entity]:not([data-entity="ball"])')
+          .count(),
+        options.at(-1)[2],
+      );
+      await page.locator("#simulator-stop").click();
+      await stopped(page);
+    }
+  }
+  assert.ok(!(await commands(page)).includes("k1_connect_pinned"));
+  assert.equal(
+    await page.evaluate(() =>
+      window.calls.some(
+        ([m, a]) => m === "k1_sim_request" && a.request.type !== "snapshot",
+      ),
+    ),
+    false,
+  );
+});
+
+test("changing format clears an incompatible choice, and Escape starts nothing", async (t) => {
+  const page = await openDialog(t);
+  await choice(page, "Формат", "3 на 3").click();
+  await choice(page, "Рабочие роботы", "Все синие").press("Space");
+  await choice(page, "Формат", "1 на 1").press("Enter");
+  assert.equal(
+    await choice(page, "Рабочие роботы", "Синий №1").getAttribute(
+      "aria-pressed",
+    ),
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await page.locator("#simulator-dialog").waitFor({ state: "hidden" });
+  assert.deepEqual(await commands(page), []);
+});
+
 test("managed K1 starts only on request, uses a temporary palette and stops both services", async (t) => {
   const page = await open(t);
   const surfaces = () =>
@@ -167,7 +304,7 @@ test("managed K1 starts only on request, uses a temporary palette and stops both
       ([m, a]) =>
         m === "k1_sim_request" &&
         a.request.type === "resetRobot" &&
-        a.request.id === "1",
+        a.request.id === "blue-1",
     ),
   );
   await page.locator('[data-page="behavior-map"]').click();
@@ -218,16 +355,37 @@ test("managed K1 starts only on request, uses a temporary palette and stops both
   assert.ok(!(await commands(page)).includes("k1_connect_pinned"));
 });
 test("image preparation is opt-in and explicitly cancellable", async (t) => {
-  const page = await open(t, "build");
+  const page = await openDialog(t, "build");
+  await page.setViewportSize({ width: 480, height: 520 });
+  await choice(page, "Формат", "3 на 3").click();
+  await choice(page, "Рабочие роботы", "Все синие").click();
+  await page.locator("#simulator-start").click();
   await page.locator("#simulator-prepare").waitFor();
   assert.match(
     await page.locator("#simulator-dialog").innerText(),
     /интернет/i,
   );
+  assert.equal(
+    await choice(page, "Рабочие роботы", "Все синие").getAttribute(
+      "aria-pressed",
+    ),
+    "true",
+  );
+  assert.equal(
+    await page
+      .locator("#simulator-dialog")
+      .evaluate((el) => el.scrollHeight <= el.clientHeight),
+    true,
+  );
   await page.locator("#simulator-prepare").click();
   await page.waitForFunction(() =>
     window.calls.some(([m, a]) => m === "k1_sim_start" && a?.prepare === true),
   );
+  const matchConfig = { format: "teams", working: "team" };
+  assert.deepEqual(await launches(page), [
+    { matchConfig },
+    { prepare: true, matchConfig },
+  ]);
   await page.locator("#simulator-stop").click();
   await stopped(page);
   assert.ok(!(await commands(page)).includes("k1_connect"));
@@ -285,18 +443,38 @@ test("an external read-only source uses the palette but owns no process or field
   const page = await open(t, "external");
   await page.locator("html[data-simulator]").waitFor();
   assert.equal(await page.locator("#simulator-panel").isVisible(), false);
+  await page.locator("#k1-simulator").click();
+  await page.locator("#simulator-busy").waitFor();
+  assert.equal(await page.locator("#simulator-match").isVisible(), false);
+  assert.equal(await page.locator("#simulator-start").isVisible(), false);
+  await page.locator("#simulator-cancel").click();
   await page.locator("#k1-stop").click();
   await stopped(page);
   assert.ok(!(await commands(page)).some((m) => m.startsWith("k1_sim_")));
 });
 test("launch rejection rolls back without attaching to an existing endpoint", async (t) => {
-  const page = await open(t, "rejected");
+  const page = await openDialog(t, "rejected");
+  await choice(page, "Формат", "1 на 1").click();
+  await choice(page, "Рабочие роботы", "Оба").click();
+  await page.locator("#simulator-start").click();
   await page
     .locator("#state")
     .filter({ hasText: "Docker unavailable" })
     .waitFor();
   await stopped(page);
   assert.deepEqual(await commands(page), ["k1_sim_start", "k1_sim_stop"]);
+  await page.evaluate(() => (window.retry = true));
+  await page.locator("#k1-simulator").click();
+  assert.equal(
+    await choice(page, "Рабочие роботы", "Оба").getAttribute("aria-pressed"),
+    "true",
+  );
+  await page.locator("#simulator-start").click();
+  await run(page);
+  const matchConfig = { format: "duel", working: "all" };
+  assert.deepEqual(await launches(page), [{ matchConfig }, { matchConfig }]);
+  await page.locator("#simulator-stop").click();
+  await stopped(page);
 });
 test("a late reader is disconnected without repopulating a stopped field", async (t) => {
   const page = await open(t, "lateReader");
@@ -402,11 +580,11 @@ test("the field pauses, retaining selections and accepted edits during tab chang
   const fieldToggle = page.locator("#simulator-field-toggle");
   const map = page.locator('[data-page="behavior-map"]');
   const workspace = page.locator('[data-page="dashboard"]');
-  const marker = page.locator('[data-entity="2"]');
-  await object.selectOption("2");
+  const marker = page.locator('[data-entity="red-1"]');
+  await object.selectOption("red-1");
   await preset.selectOption("defense");
   const checkChoice = async () => {
-    assert.equal(await object.inputValue(), "2");
+    assert.equal(await object.inputValue(), "red-1");
     assert.equal(await preset.inputValue(), "defense");
   };
   const hold = async (type) =>
@@ -461,8 +639,8 @@ test("the field pauses, retaining selections and accepted edits during tab chang
   await workspace.click();
   await checkChoice();
   assert.deepEqual(await edits(), [
-    { type: "resetRobot", id: "2" },
-    { type: "moveRobot", id: "2", x: 2.1, y: 1 },
+    { type: "resetRobot", id: "red-1" },
+    { type: "moveRobot", id: "red-1", x: 2.1, y: 1 },
   ]);
   await page.locator("#simulator-stop").click();
   await stopped(page);
@@ -470,6 +648,6 @@ test("the field pauses, retaining selections and accepted edits during tab chang
   await page.locator("#k1-simulator").click();
   await page.locator("#simulator-start").click();
   await marker.waitFor();
-  assert.equal(await object.inputValue(), "1");
+  assert.equal(await object.inputValue(), "blue-1");
   assert.equal(await preset.inputValue(), "kickoff");
 });
