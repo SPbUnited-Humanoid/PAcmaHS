@@ -7,6 +7,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
+    collections::VecDeque,
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     sync::{
@@ -20,6 +21,33 @@ use tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig}
 
 const PROTOCOL: &str = "ros.websocket.v1";
 const SOCKET_TIMEOUT: Duration = Duration::from_millis(300);
+const CAMERA_SLOT: usize = 3;
+
+#[derive(Default)]
+struct CameraRate(VecDeque<Instant>);
+
+impl CameraRate {
+    fn record(&mut self, now: Instant) -> Option<f64> {
+        // Count validated frames from the bridge, not IPC polls or retained JPEGs.
+        // Bound both the interval and memory for high-rate or stalled sources.
+        while self.0.front().is_some_and(|first| {
+            now.saturating_duration_since(*first) > Duration::from_secs(2) || self.0.len() >= 256
+        }) {
+            self.0.pop_front();
+        }
+        self.0.push_back(now);
+        let span = now.saturating_duration_since(*self.0.front()?);
+        (span >= Duration::from_millis(350)).then(|| (self.0.len() - 1) as f64 / span.as_secs_f64())
+    }
+}
+
+fn save_camera(jpeg: &[u8], fps: Option<f64>, now: Instant, state: &Mutex<ReaderState>) {
+    let frame = CameraFrame {
+        jpeg_base64: BASE64.encode(jpeg),
+        fps,
+    };
+    state.lock().unwrap().telemetry.bridge_camera = Some(Received::new(frame, now));
+}
 
 pub(super) struct StudioReader {
     state: Arc<Mutex<ReaderState>>,
@@ -206,6 +234,7 @@ fn read_bridge(
     }
     socket.get_mut().handshake_deadline = None;
     let mut matched = [None; TOPICS.len()];
+    let mut camera_rate = CameraRate::default();
     let mut next = [Instant::now(); TOPICS.len()];
     while !stop.load(Ordering::Relaxed) {
         match socket.read() {
@@ -259,6 +288,9 @@ fn read_bridge(
                                 return Err(Reason::SdkReaderExited);
                             }
                             *slot = None;
+                            if i == CAMERA_SLOT {
+                                camera_rate = CameraRate::default();
+                            }
                             clear_topic(i, &mut state.telemetry);
                         }
                     }
@@ -269,7 +301,15 @@ fn read_bridge(
                     continue;
                 };
                 let now = Instant::now();
-                if now >= next[i] {
+                if i == CAMERA_SLOT {
+                    if let Some(jpeg) = decode_camera(&bytes[13..]) {
+                        let fps = camera_rate.record(now);
+                        if now >= next[i] {
+                            save_camera(jpeg, fps, now, state);
+                            next[i] = now + Duration::from_millis(TOPICS[i].2);
+                        }
+                    }
+                } else if now >= next[i] {
                     next[i] = now + Duration::from_millis(TOPICS[i].2);
                     receive_topic(i, &bytes[13..], now, state);
                 }
@@ -358,6 +398,7 @@ fn read_stock(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> 
     .map_err(|_| Reason::SdkReaderStartFailed)?;
     socket.get_mut().handshake_deadline = None;
     let mut next_camera = Instant::now();
+    let mut camera_rate = CameraRate::default();
     while !stop.load(Ordering::Relaxed) {
         let packet = match socket.read() {
             Ok(Message::Binary(data)) => data,
@@ -382,12 +423,12 @@ fn read_stock(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> 
             Some(super::stock_status::Frame::Status { percent }) => {
                 state.lock().unwrap().telemetry.stock_preview = Some(Received::new(percent, now));
             }
-            Some(super::stock_status::Frame::Jpeg(jpeg)) if now >= next_camera => {
-                let frame = CameraFrame {
-                    jpeg_base64: BASE64.encode(jpeg),
-                };
-                state.lock().unwrap().telemetry.bridge_camera = Some(Received::new(frame, now));
-                next_camera = now + Duration::from_millis(250);
+            Some(super::stock_status::Frame::Jpeg(jpeg)) => {
+                let fps = camera_rate.record(now);
+                if now >= next_camera {
+                    save_camera(&jpeg, fps, now, state);
+                    next_camera = now + Duration::from_millis(250);
+                }
             }
             _ => {}
         }
@@ -429,7 +470,6 @@ fn receive_topic(i: usize, payload: &[u8], now: Instant, state: &Mutex<ReaderSta
         0 => read!(decode_joint_state, bridge_joints),
         1 => read!(decode_low_state, bridge_low_state),
         2 => read!(decode_battery, battery),
-        3 => read!(decode_camera, bridge_camera),
         4 => read!(decode_odometry, bridge_odometry),
         _ => {}
     }
@@ -575,7 +615,7 @@ fn decode_odometry(bytes: &[u8]) -> Option<Odometry> {
     Some(Odometry { x, y, theta })
 }
 
-fn decode_camera(bytes: &[u8]) -> Option<CameraFrame> {
+fn decode_camera(bytes: &[u8]) -> Option<&[u8]> {
     let mut c = cdr(bytes)?;
     c.take(8, 4)?; // ROS timestamp
     c.string()?; // frame_id
@@ -593,9 +633,7 @@ fn decode_camera(bytes: &[u8]) -> Option<CameraFrame> {
     {
         return None;
     }
-    Some(CameraFrame {
-        jpeg_base64: BASE64.encode(jpeg),
-    })
+    Some(jpeg)
 }
 
 fn decode_joint_state(bytes: &[u8]) -> Option<BridgeJoints> {
@@ -641,6 +679,24 @@ fn decode_joint_state(bytes: &[u8]) -> Option<BridgeJoints> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_rate_measures_input_frames_and_resets_after_a_gap() {
+        let start = Instant::now();
+        let mut rate = CameraRate::default();
+        for ms in [0, 210] {
+            assert_eq!(rate.record(start + Duration::from_millis(ms)), None);
+        }
+        assert_eq!(rate.record(start + Duration::from_millis(400)), Some(5.));
+        assert_eq!(rate.record(start + Duration::from_millis(600)), Some(5.));
+        assert_eq!(rate.record(start + Duration::from_secs(4)), None);
+        assert_eq!(rate.record(start + Duration::from_millis(4500)), Some(2.));
+        let mut fast = CameraRate::default();
+        for ms in 0..300 {
+            fast.record(start + Duration::from_millis(ms));
+        }
+        assert_eq!(fast.0.len(), 256);
+    }
     #[test]
     fn only_a_marked_loopback_peer_can_supply_simulator_data() {
         let local = Ipv4Addr::LOCALHOST;
@@ -733,7 +789,7 @@ mod tests {
         num(&mut j, 4);
         j.extend([0xff, 0xd8, 0xff, 0xd9]);
         let mut c = [vec![0, 1, 0, 0], j].concat();
-        assert_eq!(decode_camera(&c).unwrap().jpeg_base64, "/9j/2Q==");
+        assert_eq!(decode_camera(&c).unwrap(), [0xff, 0xd8, 0xff, 0xd9]);
         *c.last_mut().unwrap() = 0;
         assert!(decode_camera(&c).is_none());
         assert!(decode_camera(&c[..10]).is_none());

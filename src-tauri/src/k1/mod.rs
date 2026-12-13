@@ -630,6 +630,7 @@ mod tests {
         state.telemetry.bridge_camera = Some(Received::new(
             CameraFrame {
                 jpeg_base64: "/9j/2Q==".into(),
+                fps: None,
             },
             stale,
         ));

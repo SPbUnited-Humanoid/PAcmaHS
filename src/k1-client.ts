@@ -27,7 +27,7 @@ export type K1Snapshot = {
   stockPreviewAtMs?: number;
   credentialWarning?: string;
   joints: Readout<JointReading[]>;
-  camera: Readout<{ jpegBase64: string }>;
+  camera: Readout<{ jpegBase64: string; fps?: number | null }>;
   odometry: Readout<{ x: number; y: number; theta: number }>;
   temperatures: Readout<{ index: number; celsius: number }[]>;
   battery: Readout<{

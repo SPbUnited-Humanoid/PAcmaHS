@@ -32,6 +32,7 @@ async function withPreview(run, stock = false) {
         foreign = false,
         celsius,
         statusAge = 0,
+        fps,
       } = {}) => ({
         connection: { status: "connected", source: "stock_sdk" },
         profile: foreign ? { ...profile, id: "red" } : profile,
@@ -52,6 +53,7 @@ async function withPreview(run, stock = false) {
             ? missing
             : sample(
                 {
+                  fps,
                   jpegBase64: broken
                     ? "/9j/2Q=="
                     : window.pictures[picture].split(",")[1],
@@ -144,6 +146,37 @@ test("the selected K1's JPEG updates in place, survives remount and clears on di
     await page.locator('[data-page="dashboard"]').click();
     await page.locator(camera + " .offline").waitFor();
     assert.equal(await page.locator(frame).count(), 0);
+  }));
+
+test("camera shows input FPS for identical JPEGs and clears it when video drops", () =>
+  withPreview(async (page, bounds) => {
+    const badge = page.locator(camera + " .live-camera-fps");
+    await checkFrame(page, 0);
+    assert.equal(await badge.count(), 0);
+    await reply(page, { fps: 5 });
+    await badge.filter({ hasText: /^5 FPS$/ }).waitFor();
+    assert.equal(await page.locator(camera + " .offline").isVisible(), false);
+    assert.deepEqual(await page.locator(camera).boundingBox(), bounds);
+    await page.setViewportSize({ width: 480, height: 520 });
+    await reply(page, { fps: 12.4 });
+    await badge.filter({ hasText: /^12.4 FPS$/ }).waitFor();
+    assert.equal(
+      await badge.evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        const p = el.parentElement.getBoundingClientRect();
+        return b.top >= p.top && b.right <= p.right;
+      }),
+      true,
+    );
+    await reply(page, { picture: null, fps: 60 });
+    await badge.waitFor({ state: "detached" });
+    await reply(page, { picture: 1 });
+    await checkFrame(page, 1);
+    assert.equal(await badge.count(), 0);
+    await reply(page, { picture: 1, fps: 3.8 });
+    await badge.filter({ hasText: /^3.8 FPS$/ }).waitFor();
+    await reply(page, { broken: true, fps: 3.8 });
+    await badge.waitFor({ state: "detached" });
   }));
 
 test("lost, undecodable or expired frames clear independently of fresh joints even during a blocked poll", () =>

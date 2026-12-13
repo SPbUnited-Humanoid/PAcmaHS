@@ -11,6 +11,7 @@ export function renderLiveCamera(
   const fallback = panel?.querySelector(".panel-content > .offline");
   if (!fallback) return; // Panel closed or showing its separate demo illustration.
   const current = panel?.querySelector<HTMLImageElement>(".live-camera");
+  const badge = panel?.querySelector<HTMLElement>(".live-camera-fps");
   const camera = snapshot?.camera;
   const jpeg =
     snapshot?.connection.status === "connected" &&
@@ -24,9 +25,23 @@ export function renderLiveCamera(
     !/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(jpeg)
   ) {
     current?.remove();
+    badge?.remove();
     return;
   }
   const src = "data:image/jpeg;base64," + jpeg;
+  const rate = camera?.status === "available" ? camera.sample.value.fps : null;
+  let fps = badge;
+  if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) {
+    fps ??= document.createElement("span");
+    fps.className = "live-camera-fps";
+    fps.title = "Кадров в секунду, полученных из видеопотока";
+    const label = rate.toFixed(1).replace(/\.0$/, "") + " FPS";
+    if (fps.textContent !== label) fps.textContent = label;
+    if (!badge) (current ?? fallback).before(fps);
+  } else {
+    fps?.remove();
+    fps = undefined;
+  }
   if (current?.getAttribute("src") === src) return;
   const image = current ?? new Image();
   if (!current) {
@@ -37,6 +52,9 @@ export function renderLiveCamera(
     fallback.before(image);
   }
   image.onload = () => (image.hidden = false);
-  image.onerror = () => image.remove();
+  image.onerror = () => {
+    image.remove();
+    panel?.querySelector(".live-camera-fps")?.remove();
+  };
   image.src = src;
 }

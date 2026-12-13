@@ -138,6 +138,7 @@ pub struct JointTemperature {
 #[serde(rename_all = "camelCase")]
 pub struct CameraFrame {
     pub jpeg_base64: String,
+    pub fps: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

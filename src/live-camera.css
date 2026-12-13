@@ -5,6 +5,31 @@
   object-fit: contain;
 }
 
-.live-camera:not([hidden]) + .offline {
+.live-camera:not([hidden]) ~ .offline {
   display: none;
+}
+
+.panel-content:has(> .live-camera-fps) {
+  position: relative;
+}
+
+.live-camera-fps {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 7px;
+  inset-inline-end: 7px;
+  padding: 3px 6px;
+  border-radius: 3px;
+  background: var(--camera-tag);
+  color: var(--camera-tag-text);
+  font-size: 11px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.panel-content:has(> .live-camera:not([hidden])) > .live-camera-fps {
+  display: block;
 }
