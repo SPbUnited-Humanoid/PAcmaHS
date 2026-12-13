@@ -51,6 +51,7 @@ import {
   compactRatios,
   contains,
   gap,
+  hiddenInSimulator,
   isPanel,
   minimum,
   panel,
@@ -59,6 +60,7 @@ import {
   remove,
   resizePosition,
   split,
+  simulatorLayout,
   type Layout,
   type Panel,
   type Split,
@@ -93,6 +95,30 @@ const freshWorkspace = (): Workspace => ({
 const workspacePersistence = createWorkspacePersistence();
 let workspace = freshWorkspace();
 let selection = "";
+let outsideSimulator: { workspace: Workspace; selection: string } | undefined;
+let editableField = false;
+function setSimulatorWorkspace(active: boolean, editable: boolean) {
+  if (active && !outsideSimulator) {
+    outsideSimulator = { workspace, selection };
+    editableField = editable;
+    workspace = {
+      ...workspace,
+      active: simulatorLayout(structuredClone(workspace.active), editable),
+    };
+    delete workspace.compact;
+    draw();
+  } else if (!active && outsideSimulator) {
+    ({ workspace, selection } = outsideSimulator);
+    outsideSimulator = undefined;
+    editableField = false;
+    draw();
+  }
+}
+
+function panelUnavailable(id: Panel): boolean {
+  if (id === "simulator") return !editableField;
+  return !!outsideSimulator && hiddenInSimulator.includes(id);
+}
 let demo = false;
 let snapshot: K1Snapshot | null = null;
 const liveBatteryHistory = new BatteryHistory();
@@ -152,6 +178,7 @@ try {
 syncRecovery();
 element("repair-storage").addEventListener("click", async () => {
   if (
+    outsideSimulator ||
     !storageBlocked ||
     !(await confirmChange(
       "Сохранить текущую сетку вместо нечитаемых данных? Исходный файл останется в резервных копиях.",
@@ -186,6 +213,7 @@ element("export-raw").addEventListener("click", () => {
 
 element("reload-workspace").addEventListener("click", async () => {
   if (
+    outsideSimulator ||
     !storageConflict ||
     !(await confirmChange(
       "Открыть последнюю сохранённую раскладку? Несохранённые изменения этого окна будут потеряны.",
@@ -207,6 +235,10 @@ element("reload-workspace").addEventListener("click", async () => {
 });
 
 function persist(message?: string): void {
+  if (outsideSimulator) {
+    if (message) notice(message);
+    return;
+  }
   if (storageConflict) {
     showStorageConflict();
     return;
@@ -272,10 +304,10 @@ const nativeLayouts = createLayoutMenu((action) => {
     void setDemo(!demo).finally(() => syncControls(true));
   } else if (action.startsWith("add:")) {
     const id = action.slice(4);
-    if (!isPanel(id)) return;
+    if (!isPanel(id) || panelUnavailable(id)) return;
     switchPage("dashboard");
     addPanel(id);
-  } else if (action === "import") {
+  } else if (action === "import" && !outsideSimulator) {
     switchPage("dashboard");
     element<HTMLDialogElement>("import-dialog").showModal();
   } else if (
@@ -306,6 +338,12 @@ const nativeLayouts = createLayoutMenu((action) => {
   }
 });
 
+function offeredPanels(): Panel[] {
+  return (Object.keys(panels) as Panel[]).filter(
+    (id) => id !== "simulator" || editableField,
+  );
+}
+
 function syncControls(forceMenu = false): void {
   picker.replaceChildren(
     new Option("Текущая", ""),
@@ -333,10 +371,12 @@ function syncControls(forceMenu = false): void {
         })),
       ],
       hasSavedSelection: selection.startsWith("s:"),
-      panels: (Object.keys(panels) as Panel[]).map((id) => ({
+      transient: !!outsideSimulator,
+      panels: offeredPanels().map((id) => ({
         id,
         label: panels[id].title,
         opened: contains(workspace.active, id),
+        unavailable: panelUnavailable(id),
       })),
       demo,
     },
@@ -344,14 +384,28 @@ function syncControls(forceMenu = false): void {
   );
   for (const id of ["update", "delete"])
     element(id).hidden = !selection.startsWith("s:");
-  const missing = (Object.keys(panels) as Panel[]).filter(
+  for (const id of [
+    "save",
+    "update",
+    "delete",
+    "import",
+    "repair-storage",
+    "reload-workspace",
+  ])
+    element<HTMLButtonElement>(id).disabled = !!outsideSimulator;
+  const missing = offeredPanels().filter(
     (id) => !contains(workspace.active, id),
   );
   adder.replaceChildren(
     new Option(missing.length ? "+ Добавить панель" : "Все панели открыты", ""),
   );
   adder.disabled = !missing.length;
-  for (const id of missing) adder.add(new Option(panels[id].title, id));
+  for (const id of missing) {
+    const unavailable = panelUnavailable(id);
+    const option = new Option((unavailable ? "× " : "") + panels[id].title, id);
+    option.disabled = unavailable;
+    adder.add(option);
+  }
 }
 
 const profile = element<HTMLSelectElement>("k1-profile");
@@ -1136,19 +1190,19 @@ const simulator = bindSimulator({
   refreshTelemetry: () => applyLive(snapshot),
   status: sessionStatus,
   palette: setSimulator,
-  dashboard: () => switchPage("dashboard", true),
+  dashboard: () => switchPage("dashboard"),
+  workspace: setSimulatorWorkspace,
 });
 
 disconnect.addEventListener("click", () => void setDemo(false));
 
-function switchPage(page: string, fromSimulator = false): void {
+function switchPage(page: string): void {
   cancelDockDrag?.();
   if (page === "connection") {
     showNewRobotDialog();
     return;
   }
   if (page === "behavior-map") bindBehaviorMap(element(page));
-  if (page === "dashboard" && !fromSimulator) simulator.showWorkspace();
   for (const id of ["dashboard", "behavior-map"])
     element(id).hidden = id !== page;
   for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -1555,6 +1609,8 @@ function renderPanel(id: Panel): HTMLElement {
     panels[id].title,
     panelContent(id, demo, statusTab, snapshot),
   );
+  if (id === "simulator")
+    card.querySelector(".panel-content")!.append(simulator.panel);
   if (id === "camera") renderLiveCamera(card, snapshot);
   if (id === "motors")
     motorsView.set(
@@ -1687,6 +1743,7 @@ function draw(): void {
     canvas.style.minHeight = "";
     canvas.textContent =
       "Нет открытых панелей. Добавь панель или выбери готовую раскладку.";
+    simulator.refreshField();
     return;
   }
   if (compact && compactSource !== workspace.active) {
@@ -1697,6 +1754,7 @@ function draw(): void {
   mountDockLayout(visible, compact);
   for (const [id, card] of panelElements)
     if (!canvas.contains(card)) panelElements.delete(id);
+  simulator.refreshField();
 }
 
 function mountDockLayout(
@@ -1746,9 +1804,12 @@ function selectLayout(value: string): void {
     selection = value;
     workspace.selectedName =
       kind === "s" ? workspace.saved[Number(index)].name : undefined;
-    workspace.active = structuredClone(source.tree);
+    const selectedTree = structuredClone(source.tree);
+    workspace.active = outsideSimulator
+      ? simulatorLayout(selectedTree, contains(workspace.active, "simulator"))
+      : selectedTree;
     workspace.compact =
-      kind === "s"
+      kind === "s" && !outsideSimulator
         ? workspace.saved[Number(index)]?.compact?.slice()
         : undefined;
     draw();
@@ -1757,11 +1818,11 @@ function selectLayout(value: string): void {
 }
 picker.addEventListener("change", () => selectLayout(picker.value));
 function addPanel(id: Panel): void {
-  if (contains(workspace.active, id)) return;
+  if (panelUnavailable(id) || contains(workspace.active, id)) return;
   const next = panel(id);
   delete workspace.compact;
   workspace.active = workspace.active
-    ? split("column", 0.7, workspace.active, next)
+    ? split(id === "simulator" ? "row" : "column", 0.7, workspace.active, next)
     : next;
   draw();
   persist("Панель добавлена");
@@ -1833,7 +1894,7 @@ async function writeExport(contents: string, recovery = false): Promise<void> {
   }
 }
 element("export").addEventListener("click", () =>
-  writeExport(serialize(workspace)),
+  writeExport(serialize(outsideSimulator?.workspace ?? workspace)),
 );
 const input = element<HTMLInputElement>("file");
 element("import").addEventListener("click", () => input.click());
@@ -1844,6 +1905,7 @@ element("choose-import").addEventListener("click", () => {
 input.addEventListener("change", async () => {
   const entry = input.files?.[0];
   input.value = "";
+  if (outsideSimulator) return;
   if (!entry || entry.size > 200_000) {
     if (entry) notice("Файл раскладок слишком большой.");
     return;
@@ -1856,6 +1918,7 @@ input.addEventListener("change", async () => {
       ))
     )
       return;
+    if (outsideSimulator) return;
     if (!workspacePersistence.save(imported, storageBlocked)) {
       showStorageConflict();
       return;

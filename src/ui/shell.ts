@@ -18,7 +18,6 @@ export const shellMarkup = `
         </form>
         <button id="k1-stop" type="button" hidden>Отключиться</button>
         <button id="k1-simulator" type="button" aria-haspopup="dialog" aria-controls="simulator-dialog" hidden>Симулятор</button>
-        <button id="simulator-field-toggle" type="button" aria-controls="simulator-panel" aria-expanded="false" hidden>Показать поле</button>
         <button id="simulator-stop" type="button" hidden>Выключить</button>
         <button id="preview" type="button">Открыть демо</button>
       </div>
@@ -41,7 +40,6 @@ export const shellMarkup = `
           <input type="file" id="file" accept=".json,application/json" hidden />
         </header>
         <div class="canvas" id="canvas"><div id="dock"></div></div>
-        <aside id="simulator-panel" aria-label="Управление симулятором K1" hidden></aside>
       </section>
 
       ${behaviorMapPage}

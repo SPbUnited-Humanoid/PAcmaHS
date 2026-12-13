@@ -95,38 +95,10 @@
 [data-simulator] .sidebar .side-label {
   color: var(--accent);
 }
-#simulator-field-toggle[aria-expanded="true"] {
-  border-color: var(--accent-border);
-}
-#dashboard:not([data-field-page]):has(> #simulator-panel:not([hidden])) {
-  grid-template-columns: minmax(0, 1fr) clamp(248px, 25vw, 360px);
-  column-gap: 5px;
-}
-#dashboard > .toolbar {
-  grid-column: 1/-1;
-}
 #simulator-panel {
-  grid-area: 2/2;
+  flex: 1;
   min-height: 0;
   min-width: 0;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  overflow: hidden;
-}
-/* 800 × 600 fits the camera and status stack beside a 246px field.
-   At smaller widths show the same field on its own labelled tab. */
-#dashboard:has(> #simulator-panel:not([hidden])) > .canvas {
-  padding-block: 0;
-}
-#dashboard[data-field-page] {
-  grid-template-columns: minmax(0, 1fr);
-}
-#dashboard[data-field-page] > .canvas {
-  display: none;
-}
-#dashboard[data-field-page] > #simulator-panel {
-  grid-column: 1;
 }
 
 @media (max-width: 535px) {

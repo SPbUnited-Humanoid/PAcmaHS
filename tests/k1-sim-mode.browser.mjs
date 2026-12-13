@@ -70,6 +70,10 @@ async function openDialog(t, scenario = "") {
             readerAvailable: true,
             profiles: [{ id: "physical", label: "K1" }],
           };
+        if (method === "sync_layout_menu") {
+          window.layoutModel = args;
+          return null;
+        }
         if (!method.startsWith("k1_")) return null;
         window.calls.push([method, args]);
         if (method === "k1_sim_start") {
@@ -199,6 +203,77 @@ const choice = (page, group, name) =>
   page
     .getByRole("group", { name: group, exact: true })
     .getByRole("button", { name, exact: true });
+
+test("simulator docks its field and restores the exact former layout", async (t) => {
+  const page = await openDialog(t);
+  const dock = page.locator("#dock");
+  const layout = () =>
+    dock
+      .locator("[data-panel]")
+      .evaluateAll((cards) => cards.map((card) => card.dataset.panel));
+  const native = (payload) =>
+    page.evaluate((payload) => window.onLayout({ payload }), payload);
+  await page.locator("#simulator-cancel").click();
+  await native("add:motors");
+  await dock.locator('[data-panel="motors"]').waitFor();
+  const original = await layout();
+  const stored = await page.evaluate(() => JSON.stringify(localStorage));
+  await page.locator("#k1-simulator").click();
+  await page.locator("#simulator-start").click();
+  await run(page);
+  assert.deepEqual(await layout(), [
+    ...original.filter(
+      (id) => !["battery", "temperatures", "motors"].includes(id),
+    ),
+    "simulator",
+  ]);
+  const field = dock.locator('[data-panel="simulator"]');
+  assert.ok(
+    (await field.boundingBox()).x >
+      (await dock.locator('[data-panel="camera"]').boundingBox()).x,
+  );
+  await page.waitForFunction(
+    () =>
+      window.layoutModel.panels.find((p) => p.id === "battery")?.unavailable,
+  );
+  for (const id of ["battery", "temperatures", "motors"]) {
+    const option = page.locator('#add option[value="' + id + '"]');
+    assert.equal(await option.isDisabled(), true);
+    assert.match(await option.textContent(), /^× /);
+    await native("add:" + id);
+  }
+  const width = (await field.boundingBox()).width;
+  await dock.locator(":scope > .split > .gutter").press("ArrowLeft");
+  assert.ok((await field.boundingBox()).width > width);
+  const header = await field.locator(".panel-header").boundingBox();
+  const joints = dock.locator('[data-panel="joints"]');
+  const target = await joints.boundingBox();
+  await page.mouse.move(header.x + header.width / 2, header.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(
+    target.x + target.width / 2,
+    target.y + target.height - 18,
+    { steps: 12 },
+  );
+  await dock.locator('[data-dock-slot="simulator"]').waitFor();
+  await page.mouse.up();
+  await page.waitForFunction(() =>
+    document
+      .querySelector('[data-panel="simulator"]')
+      ?.parentElement.querySelector(':scope > [data-panel="joints"]'),
+  );
+  await field.getByRole("button", { name: /Закрыть панель/ }).click();
+  await field.waitFor({ state: "detached" });
+  await native("add:simulator");
+  await field.waitFor();
+  await native("select:p:3");
+  assert.deepEqual(await layout(), ["joints", "simulator"]);
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), stored);
+  await page.locator("#simulator-stop").click();
+  await stopped(page);
+  assert.deepEqual(await layout(), original);
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), stored);
+});
 
 test("only the chosen match is started, with all six valid controller combinations", async (t) => {
   const page = await openDialog(t);
@@ -343,21 +418,7 @@ test("managed K1 starts only on request, uses a temporary palette and stops both
   await page.locator('[data-accent-choice="amber"]').click();
   await page.locator("#appearance-close").click();
   assert.equal(await page.locator("html").getAttribute("data-accent"), "teal");
-  for (const width of [1360, 520, 820]) {
-    await page.setViewportSize({ width, height: 620 });
-    const box = await page.locator("#simulator-panel").boundingBox();
-    assert.ok(
-      box.width >= 246 &&
-        box.x + box.width <= width &&
-        box.y + box.height <= 620,
-      JSON.stringify(box),
-    );
-    assert.equal(await page.locator("#simulator-stop").isVisible(), true);
-  }
-  await page.locator("#simulator-field-toggle").click();
-  assert.equal(await page.locator("#simulator-panel").isVisible(), false);
-  await page.locator("#simulator-field-toggle").click();
-  await page.locator("#simulator-panel").waitFor();
+  assert.equal(await page.locator("#simulator-panel").isVisible(), true);
   await page.locator("#simulator-stop").click();
   await stopped(page);
   assert.equal(await surfaces(), bg);
@@ -538,29 +599,14 @@ test("page teardown removes session colors and reload does not start a process",
   assert.deepEqual(await commands(page), []);
 });
 
-test("field, feedback and live data stay reachable at 800×600, 480×520 and desktop size", async (t) => {
+test("the docked field and its controls remain reachable from compact to desktop", async (t) => {
   const page = await open(t, "sizes");
   await run(page);
   const field = page.locator("#simulator-panel");
   const camera = page.locator(".live-camera");
   const joints = page.getByText("sim_joint", { exact: true });
-  const apply = page.getByRole("button", { name: "Применить расстановку" });
-  const info = field
-    .getByRole("alert")
-    .filter({ hasText: "Симулятор не ответил вовремя." });
-  const visibleIn = async (target, parent) => {
-    assert.ok(await target.isVisible(), target.toString());
-    const box = await target.boundingBox(),
-      view = await parent.boundingBox();
-    assert.ok(
-      box.x >= view.x - 1 &&
-        box.y >= view.y - 1 &&
-        box.x + box.width <= view.x + view.width + 1 &&
-        box.y + box.height <= view.y + view.height + 1,
-      JSON.stringify({ target: target.toString(), box, view }),
-    );
-  };
-  await camera.waitFor();
+  const apply = field.getByRole("button", { name: "Применить расстановку" });
+  const canvas = page.locator("#canvas");
   for (const [width, height] of [
     [800, 600],
     [480, 520],
@@ -568,46 +614,28 @@ test("field, feedback and live data stay reachable at 800×600, 480×520 and des
     [1360, 820],
   ]) {
     await page.setViewportSize({ width, height });
-    await page.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
-    );
-    await visibleIn(field, page.locator("body"));
-    await visibleIn(
-      page.getByRole("button", { name: "Выключить стенд" }),
-      page.locator(".sidebar"),
-    );
-    await visibleIn(apply, field);
+    await joints.scrollIntoViewIfNeeded();
+    assert.ok(await joints.isVisible());
+    await camera.scrollIntoViewIfNeeded();
+    assert.ok(await camera.isVisible());
     await apply.click();
-    await info.waitFor();
-    await visibleIn(info, field);
-    assert.equal(
-      await page.locator(".sim-field").evaluate((el) => el.scrollTop),
-      0,
+    await field
+      .getByRole("alert")
+      .filter({ hasText: "Симулятор не ответил вовремя." })
+      .waitFor();
+    assert.ok(
+      await page.getByRole("button", { name: "Выключить стенд" }).isVisible(),
     );
-    if (width < 800) {
-      await page.locator('[data-page="dashboard"]').click();
-      assert.equal(await field.isVisible(), false);
-    }
-    const canvas = page.locator("#canvas");
-    await visibleIn(joints, canvas);
-    if (width >= 800) {
-      await visibleIn(camera, canvas);
-      assert.equal(await canvas.evaluate((el) => el.scrollLeft), 0);
-    } else {
-      await camera.scrollIntoViewIfNeeded();
-      await visibleIn(camera, canvas);
-      await page.getByRole("button", { name: "Поле", exact: true }).click();
-      await field.waitFor();
-      assert.equal(
-        await page
-          .locator("#simulator-field-toggle")
-          .getAttribute("aria-current"),
-        "page",
-      );
-    }
+    const [box, viewport] = await Promise.all([
+      field.boundingBox(),
+      canvas.boundingBox(),
+    ]);
+    assert.ok(
+      box.width >= 268 &&
+        box.x >= viewport.x - 1 &&
+        box.x + box.width <= viewport.x + viewport.width + 1,
+      JSON.stringify({ box, viewport }),
+    );
   }
 });
 
@@ -638,40 +666,14 @@ test("switching the field source hides the former camera and readings until the 
   await stopped(page);
 });
 
-test("native layout actions reveal the workspace without losing the compact field selection", async (t) => {
-  const page = await open(t, "state");
-  await run(page);
-  await page.setViewportSize({ width: 480, height: 520 });
-  const field = page.locator("#simulator-panel");
-  const fieldToggle = page.locator("#simulator-field-toggle");
-  const object = page.getByRole("combobox", { name: "Объект на поле" });
-  await object.selectOption("red-1");
-  const canvas = page.locator("#canvas");
-  for (const action of ["select:p:0", "add:motors"]) {
-    assert.equal(await field.isVisible(), true);
-    await page.evaluate((payload) => window.onLayout({ payload }), action);
-    await field.waitFor({ state: "hidden" });
-    assert.ok((await canvas.boundingBox()).width > 0);
-    assert.equal(
-      await page
-        .locator('[data-page="dashboard"]')
-        .getAttribute("aria-current"),
-      "page",
-    );
-    await fieldToggle.click();
-    await field.waitFor();
-    assert.equal(await object.inputValue(), "red-1");
-  }
-  await page.locator("#simulator-stop").click();
-  await stopped(page);
-});
-
 test("the field pauses, retaining selections and accepted edits during tab changes", async (t) => {
   const page = await open(t, "state");
   await run(page);
   const object = page.getByRole("combobox", { name: "Объект на поле" });
   const preset = page.getByRole("combobox", { name: "Расстановка" });
-  const fieldToggle = page.locator("#simulator-field-toggle");
+  const closeField = page.locator('[data-panel="simulator"] .close');
+  const reopenField = () =>
+    page.evaluate(() => window.onLayout({ payload: "add:simulator" }));
   const map = page.locator('[data-page="behavior-map"]');
   const workspace = page.locator('[data-page="dashboard"]');
   const marker = page.locator('[data-entity="red-1"]');
@@ -710,7 +712,7 @@ test("the field pauses, retaining selections and accepted edits during tab chang
   await hold("snapshot");
   await held();
   await page.getByRole("button", { name: "Поставить на ноги" }).click();
-  await fieldToggle.click();
+  await closeField.click();
   await release();
   await page.waitForFunction(
     () =>
@@ -721,7 +723,7 @@ test("the field pauses, retaining selections and accepted edits during tab chang
     { timeout: 2500 },
   );
   await checkPaused();
-  await fieldToggle.click();
+  await reopenField();
   await checkChoice();
 
   await hold("moveRobot");

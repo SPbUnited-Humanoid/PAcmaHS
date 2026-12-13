@@ -26,6 +26,8 @@ pub struct PanelEntry {
     id: String,
     label: String,
     opened: bool,
+    #[serde(default)]
+    unavailable: bool,
 }
 
 pub fn install(app: &mut App) -> tauri::Result<()> {
@@ -124,9 +126,10 @@ pub fn sync_layout_menu(
     has_saved_selection: bool,
     panels: Vec<PanelEntry>,
     demo: bool,
+    transient: bool,
 ) -> Result<(), String> {
     if entries.len() > 80
-        || panels.len() > 8
+        || panels.len() > 9
         || entries.iter().any(|e| {
             e.label.len() > 360
                 || e.choice.len() > 380
@@ -146,6 +149,7 @@ pub fn sync_layout_menu(
                         | "battery"
                         | "temperatures"
                         | "behavior"
+                        | "simulator"
                 )
         })
     {
@@ -179,6 +183,15 @@ pub fn sync_layout_menu(
             }
         }
         for panel in &panels {
+            if panel.unavailable {
+                add.append(&action(
+                    &app,
+                    &format!("add:{}", panel.id),
+                    &format!("× {}", display_label(&panel.label)),
+                    false,
+                )?)?;
+                continue;
+            }
             add.append(&CheckMenuItem::with_id(
                 &app,
                 format!("{PREFIX}add:{}", panel.id),
@@ -189,13 +202,23 @@ pub fn sync_layout_menu(
             )?)?;
         }
         backup.append_items(&[
-            &action(&app, "import", "Импортировать JSON…", true)?,
+            &action(&app, "import", "Импортировать JSON…", !transient)?,
             &action(&app, "export", "Экспортировать JSON…", true)?,
         ])?;
         let separator = PredefinedMenuItem::separator(&app)?;
-        let save = action(&app, "save", "Сохранить как…", true)?;
-        let update = action(&app, "update", "Обновить текущую", has_saved_selection)?;
-        let delete = action(&app, "delete", "Удалить сохранённую…", has_saved_selection)?;
+        let save = action(&app, "save", "Сохранить как…", !transient)?;
+        let update = action(
+            &app,
+            "update",
+            "Обновить текущую",
+            has_saved_selection && !transient,
+        )?;
+        let delete = action(
+            &app,
+            "delete",
+            "Удалить сохранённую…",
+            has_saved_selection && !transient,
+        )?;
         let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![
             &ready, &saved, &add, &separator, &save, &update, &delete, &backup,
         ];

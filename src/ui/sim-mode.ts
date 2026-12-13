@@ -24,6 +24,7 @@ type Session = {
   status(message: string): void;
   palette(active: boolean): void;
   dashboard(): void;
+  workspace(active: boolean, editable: boolean): void;
 };
 
 function errorText(error: unknown) {
@@ -144,8 +145,9 @@ export function bindSimulator(session: Session) {
     document.querySelector<HTMLButtonElement>("#" + id)!;
   const launch = button("k1-simulator");
   const stop = button("simulator-stop");
-  const toggle = button("simulator-field-toggle");
-  const panel = document.querySelector<HTMLElement>("#simulator-panel")!;
+  const panel = document.createElement("div");
+  panel.id = "simulator-panel";
+  panel.setAttribute("aria-label", "Управление симулятором K1");
   const dialog =
     document.querySelector<HTMLDialogElement>("#simulator-dialog")!;
   const label = document.querySelector<HTMLElement>(".sidebar .side-label")!;
@@ -165,40 +167,12 @@ export function bindSimulator(session: Session) {
   let needsBuild = false;
   let fresh = false;
   let expectedPlayer: SimulatorPlayer | undefined;
-  let expanded = false;
   const dashboard = document.getElementById("dashboard")!;
-  const dashboardTab = document.querySelector<HTMLButtonElement>(
-    '[data-page="dashboard"]',
-  )!;
-  const narrow = matchMedia("(width < 800px)");
 
   function refreshField() {
     const active = phase === "running" && fresh;
-    const visible = active && expanded && !dashboard.hidden;
-    const tabbed = active && narrow.matches;
-    panel.hidden = !visible;
-    dashboard.toggleAttribute("data-field-page", tabbed && visible);
-    toggle.hidden = !active;
-    if (active) stop.textContent = tabbed ? "Стоп" : stop.title;
-    if (tabbed) {
-      // With no room for both panels, put the switch beside the live-data tab.
-      if (toggle.parentElement !== dashboardTab.parentElement)
-        dashboardTab.after(toggle);
-      toggle.textContent = "Поле";
-      toggle.setAttribute("aria-current", visible ? "page" : "false");
-      toggle.removeAttribute("aria-expanded");
-    } else {
-      if (toggle.parentElement !== stop.parentElement) stop.before(toggle);
-      toggle.textContent = visible ? "Скрыть поле" : "Показать поле";
-      toggle.setAttribute("aria-expanded", String(visible));
-      toggle.removeAttribute("aria-current");
-    }
-    dashboardTab.setAttribute(
-      "aria-current",
-      dashboard.hidden || (tabbed && visible) ? "false" : "page",
-    );
-    // A tab switch pauses snapshots, not the editor's session. An edit
-    // accepted behind an in-flight snapshot must still drain exactly once.
+    const visible = active && panel.isConnected && !dashboard.hidden;
+    // Hiding the panel pauses polling but drains any already-accepted edit.
     if (!active) {
       field?.dispose();
       field = undefined;
@@ -211,7 +185,8 @@ export function bindSimulator(session: Session) {
           phase !== "running" ||
           current !== generation ||
           !fresh ||
-          (panel.hidden && request.type === "snapshot")
+          ((!panel.isConnected || dashboard.hidden) &&
+            request.type === "snapshot")
         )
           return Promise.reject(new Error("Стенд отключён."));
         return invoke<WorldSnapshot>("k1_sim_request", { request }).then(
@@ -238,7 +213,7 @@ export function bindSimulator(session: Session) {
     if (verified) clearTimeout(firstSample);
     session.palette(verified);
     label.textContent = verified ? "K1 · SIM" : defaultLabel;
-    expanded = phase === "running" && verified;
+    session.workspace(verified, phase === "running" && verified);
     refreshField();
   }
 
@@ -390,12 +365,6 @@ export function bindSimulator(session: Session) {
     void observe(++generation, starting);
   });
   stop.addEventListener("click", () => void shutdown());
-  narrow.addEventListener("change", refreshField);
-  toggle.addEventListener("click", () => {
-    if (phase !== "running" || !fresh) return;
-    expanded = narrow.matches || Boolean(panel.hidden);
-    session.dashboard();
-  });
   window.addEventListener("pagehide", () => {
     ++generation;
     clearTimeout(timer);
@@ -404,6 +373,7 @@ export function bindSimulator(session: Session) {
     if (fresh || phase !== "idle") session.clear();
   });
   return {
+    panel,
     telemetry,
     refreshField,
     acceptsTelemetry(source: SimulatorPlayer | undefined) {
@@ -414,9 +384,6 @@ export function bindSimulator(session: Session) {
             (source.epoch === expectedPlayer.epoch &&
               source.id === expectedPlayer.id)))
       );
-    },
-    showWorkspace() {
-      if (narrow.matches) expanded = false;
     },
     get managed() {
       return phase !== "idle";

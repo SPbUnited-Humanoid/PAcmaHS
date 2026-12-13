@@ -1,4 +1,5 @@
 export const panels = {
+  simulator: { title: "Поле симулятора", min: [278, 316] },
   behavior: { title: "Игровые развилки", min: [300, 240] },
   motors: { title: "K1 · Моторы", min: [338, 328] },
   joints: { title: "Robot Status", min: [306, 226] },
@@ -10,6 +11,24 @@ export const panels = {
 } as const;
 
 export type Panel = keyof typeof panels;
+
+export const hiddenInSimulator: readonly Panel[] = [
+  "battery",
+  "temperatures",
+  "motors",
+];
+
+export function simulatorLayout(
+  tree: Layout | null,
+  withField: boolean,
+): Layout | null {
+  for (const id of [...hiddenInSimulator, "simulator"] as const) {
+    if (tree && contains(tree, id)) tree = remove(tree, id);
+  }
+  if (!withField) return tree;
+  const field = panel("simulator");
+  return tree ? split("row", 0.72, tree, field) : field;
+}
 type Axis = "row" | "column";
 export type Edge = "left" | "right" | "top" | "bottom";
 
@@ -183,7 +202,12 @@ export function decode(value: unknown): Layout | null {
     )
       throw new Error("Неверная сетка");
     const v = raw as Record<string, unknown>;
-    if (v.kind === "panel" && isPanel(v.id) && !seen.has(v.id)) {
+    if (
+      v.kind === "panel" &&
+      isPanel(v.id) &&
+      v.id !== "simulator" &&
+      !seen.has(v.id)
+    ) {
       seen.add(v.id);
       return panel(v.id);
     }
