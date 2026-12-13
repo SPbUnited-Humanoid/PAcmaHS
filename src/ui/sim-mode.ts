@@ -58,24 +58,51 @@ export function bindSimulator(session: Session) {
   let fresh = false;
   let expanded = false;
   const dashboard = document.getElementById("dashboard")!;
+  const dashboardTab = document.querySelector<HTMLButtonElement>(
+    '[data-page="dashboard"]',
+  )!;
+  const narrow = matchMedia("(width < 800px)");
 
   function refreshField() {
-    const visible =
-      expanded && !dashboard.hidden && phase === "running" && fresh;
+    const active = phase === "running" && fresh;
+    const visible = active && expanded && !dashboard.hidden;
+    const tabbed = active && narrow.matches;
     panel.hidden = !visible;
-    toggle.textContent = visible ? "Скрыть поле" : "Показать поле";
-    toggle.setAttribute("aria-expanded", String(visible));
-    if (!visible) {
+    dashboard.toggleAttribute("data-field-page", tabbed && visible);
+    toggle.hidden = !active;
+    if (active) stop.textContent = tabbed ? "Стоп" : stop.title;
+    if (tabbed) {
+      // With no room for both panels, put the switch beside the live-data tab.
+      if (toggle.parentElement !== dashboardTab.parentElement)
+        dashboardTab.after(toggle);
+      toggle.textContent = "Поле";
+      toggle.setAttribute("aria-current", visible ? "page" : "false");
+      toggle.removeAttribute("aria-expanded");
+    } else {
+      if (toggle.parentElement !== stop.parentElement) stop.before(toggle);
+      toggle.textContent = visible ? "Скрыть поле" : "Показать поле";
+      toggle.setAttribute("aria-expanded", String(visible));
+      toggle.removeAttribute("aria-current");
+    }
+    dashboardTab.setAttribute(
+      "aria-current",
+      dashboard.hidden || (tabbed && visible) ? "false" : "page",
+    );
+    // A tab switch pauses snapshots, not the editor's session. An edit
+    // accepted behind an in-flight snapshot must still drain exactly once.
+    if (!active) {
       field?.dispose();
       field = undefined;
-    } else if (!field) {
+    } else if (field) {
+      field.setPaused(!visible);
+    } else if (visible) {
       const current = generation;
       field = mountSimField(panel, (request) => {
         if (
           phase !== "running" ||
           current !== generation ||
           !fresh ||
-          panel.hidden
+          (panel.hidden && request.type === "snapshot")
         )
           return Promise.reject(new Error("Стенд отключён."));
         return invoke<WorldSnapshot>("k1_sim_request", { request });
@@ -89,8 +116,7 @@ export function bindSimulator(session: Session) {
     if (verified) clearTimeout(firstSample);
     session.palette(verified);
     label.textContent = verified ? "K1 · SIM" : defaultLabel;
-    toggle.hidden = phase !== "running" || !verified;
-    expanded = !toggle.hidden;
+    expanded = phase === "running" && verified;
     refreshField();
   }
 
@@ -101,7 +127,7 @@ export function bindSimulator(session: Session) {
     launch.hidden = !session.available || next !== "idle";
     stop.hidden = next === "idle";
     stop.disabled = next === "stopping";
-    stop.textContent =
+    stop.title =
       next === "starting"
         ? "Отменить запуск"
         : next === "stopping"
@@ -109,6 +135,8 @@ export function bindSimulator(session: Session) {
           : next === "unconfirmed"
             ? "Повторить выключение"
             : "Выключить стенд";
+    stop.setAttribute("aria-label", stop.title);
+    stop.textContent = stop.title;
   }
 
   function open() {
@@ -218,9 +246,13 @@ export function bindSimulator(session: Session) {
     void observe(++generation, starting);
   });
   stop.addEventListener("click", () => void shutdown());
+  narrow.addEventListener("change", refreshField);
+  dashboardTab.addEventListener("click", () => {
+    if (narrow.matches) expanded = false;
+  });
   toggle.addEventListener("click", () => {
     if (phase !== "running" || !fresh) return;
-    expanded = Boolean(panel.hidden);
+    expanded = narrow.matches || Boolean(panel.hidden);
     session.dashboard();
   });
   window.addEventListener("pagehide", () => {

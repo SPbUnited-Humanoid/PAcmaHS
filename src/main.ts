@@ -1130,7 +1130,6 @@ function switchPage(page: string): void {
   if (page === "behavior-map") bindBehaviorMap(element(page));
   for (const id of ["dashboard", "behavior-map"])
     element(id).hidden = id !== page;
-  simulator.refreshField();
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "[data-page]",
   )) {
@@ -1139,6 +1138,7 @@ function switchPage(page: string): void {
       button.dataset.page === page ? "page" : "false",
     );
   }
+  simulator.refreshField();
 }
 
 async function setDemo(on: boolean): Promise<void> {

@@ -51,8 +51,8 @@
 #simulator-field-toggle[aria-expanded="true"] {
   border-color: var(--accent-border);
 }
-#dashboard:has(> #simulator-panel:not([hidden])) {
-  grid-template-columns: minmax(0, 1fr) clamp(254px, 25vw, 360px);
+#dashboard:not([data-field-page]):has(> #simulator-panel:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) clamp(248px, 25vw, 360px);
   column-gap: 5px;
 }
 #dashboard > .toolbar {
@@ -67,22 +67,36 @@
   border-radius: 4px;
   overflow: hidden;
 }
-@media (max-width: 850px) {
-  #dashboard:has(> #simulator-panel:not([hidden])) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  #dashboard:has(> #simulator-panel:not([hidden])) > .canvas {
-    grid-column: 1;
-    visibility: hidden;
-  }
-  #simulator-panel {
-    grid-column: 1;
-  }
+/* 800 × 600 fits the camera and status stack beside a 246px field.
+   At smaller widths show the same field on its own labelled tab. */
+#dashboard:has(> #simulator-panel:not([hidden])) > .canvas {
+  padding-block: 0;
+}
+#dashboard[data-field-page] {
+  grid-template-columns: minmax(0, 1fr);
+}
+#dashboard[data-field-page] > .canvas {
+  display: none;
+}
+#dashboard[data-field-page] > #simulator-panel {
+  grid-column: 1;
 }
 
 @media (max-width: 535px) {
   [data-sim-session] .k1-sidebar button {
     font-size: 11px;
     padding-inline: 1px;
+  }
+}
+
+@media (width < 520px) {
+  /* The status is repeated in the footer; avoid wrapping it letter by letter. */
+  [data-simulator] [data-sim-session="running"] #k1-profile-message {
+    display: none;
+  }
+  [data-simulator] [data-sim-session="running"] .side-label {
+    display: block;
+    text-align: center;
+    margin-bottom: 8px;
   }
 }

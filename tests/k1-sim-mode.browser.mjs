@@ -14,6 +14,10 @@ async function open(t, scenario = "") {
     window.calls = [];
     window.phase = "starting";
     const missing = { status: "unavailable", reason: "no_sample" };
+    const jpeg = document
+      .createElement("canvas")
+      .toDataURL("image/jpeg")
+      .split(",")[1];
     const telemetry = () => ({
       connection: {
         status: "connected",
@@ -28,7 +32,16 @@ async function open(t, scenario = "") {
       },
       head: { feedback: missing },
       battery: missing,
-      camera: missing,
+      camera:
+        scenario === "sizes"
+          ? {
+              status: "available",
+              sample: {
+                receivedAtMs: Date.now(),
+                value: { jpegBase64: jpeg, fps: 25 },
+              },
+            }
+          : missing,
       temperatures: missing,
       imu: missing,
       odometry: missing,
@@ -80,14 +93,30 @@ async function open(t, scenario = "") {
           );
         if (method === "k1_connect" || method === "k1_get_snapshot")
           return telemetry();
-        if (method === "k1_sim_request")
-          return {
+        if (method === "k1_sim_request") {
+          const world = {
             field: { length: 14, width: 9 },
             robots: [{ id: "1", x: -1, y: 0, yaw: 0, active: true }],
             ball: { x: 1, y: 0 },
             robotCount: { min: 1, max: 5 },
             presets: [{ id: "kickoff", label: "Старт" }],
           };
+          if (scenario === "state") {
+            world.robots.push({ id: "2", x: 2, y: 1, yaw: 0, active: false });
+            world.presets.push({ id: "defense", label: "Защита" });
+            if (args.request.type === window.hold)
+              return new Promise((resolve) => {
+                delete window.hold;
+                window.release = () => {
+                  delete window.release;
+                  resolve(world);
+                };
+              });
+          }
+          if (scenario === "sizes" && args.request.type === "applyPreset")
+            throw new Error("Симулятор не ответил вовремя.");
+          return world;
+        }
         if (method === "k1_disconnect")
           return { connection: { status: "disconnected" } };
         if (method === "k1_sim_stop")
@@ -142,7 +171,7 @@ test("managed K1 starts only on request, uses a temporary palette and stops both
     ),
   );
   await page.locator('[data-page="behavior-map"]').click();
-  assert.equal(await page.locator(".sim-field").count(), 0);
+  assert.equal(await page.locator(".sim-field").isVisible(), false);
   await page.locator('[data-page="dashboard"]').click();
   await page.locator(".sim-field-pitch").waitFor();
   assert.notEqual(await surfaces(), bg);
@@ -163,7 +192,7 @@ test("managed K1 starts only on request, uses a temporary palette and stops both
   await page.locator('[data-accent-choice="amber"]').click();
   await page.locator("#appearance-close").click();
   assert.equal(await page.locator("html").getAttribute("data-accent"), "teal");
-  for (const width of [1360, 820, 520]) {
+  for (const width of [1360, 520, 820]) {
     await page.setViewportSize({ width, height: 620 });
     const box = await page.locator("#simulator-panel").boundingBox();
     assert.ok(
@@ -291,4 +320,156 @@ test("page teardown removes session colors and reload does not start a process",
   await page.reload();
   await stopped(page);
   assert.deepEqual(await commands(page), []);
+});
+
+test("field, feedback and live data stay reachable at 800×600, 480×520 and desktop size", async (t) => {
+  const page = await open(t, "sizes");
+  await run(page);
+  const field = page.locator("#simulator-panel");
+  const camera = page.locator(".live-camera");
+  const joints = page.getByText("sim_joint", { exact: true });
+  const apply = page.getByRole("button", { name: "Применить расстановку" });
+  const info = field
+    .getByRole("alert")
+    .filter({ hasText: "Симулятор не ответил вовремя." });
+  const visibleIn = async (target, parent) => {
+    assert.ok(await target.isVisible(), target.toString());
+    const box = await target.boundingBox(),
+      view = await parent.boundingBox();
+    assert.ok(
+      box.x >= view.x - 1 &&
+        box.y >= view.y - 1 &&
+        box.x + box.width <= view.x + view.width + 1 &&
+        box.y + box.height <= view.y + view.height + 1,
+      JSON.stringify({ target: target.toString(), box, view }),
+    );
+  };
+  await camera.waitFor();
+  for (const [width, height] of [
+    [800, 600],
+    [480, 520],
+    [1360, 820],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await visibleIn(field, page.locator("body"));
+    await visibleIn(
+      page.getByRole("button", { name: "Выключить стенд" }),
+      page.locator(".sidebar"),
+    );
+    await visibleIn(apply, field);
+    await apply.click();
+    await info.waitFor();
+    await visibleIn(info, field);
+    assert.equal(
+      await page.locator(".sim-field").evaluate((el) => el.scrollTop),
+      0,
+    );
+    if (width < 800) {
+      await page.locator('[data-page="dashboard"]').click();
+      assert.equal(await field.isVisible(), false);
+    }
+    const canvas = page.locator("#canvas");
+    await visibleIn(joints, canvas);
+    if (width >= 800) {
+      await visibleIn(camera, canvas);
+      assert.equal(await canvas.evaluate((el) => el.scrollLeft), 0);
+    } else {
+      await camera.scrollIntoViewIfNeeded();
+      await visibleIn(camera, canvas);
+      await page.getByRole("button", { name: "Поле", exact: true }).click();
+      await field.waitFor();
+      assert.equal(
+        await page
+          .locator("#simulator-field-toggle")
+          .getAttribute("aria-current"),
+        "page",
+      );
+    }
+  }
+});
+
+test("the field pauses, retaining selections and accepted edits during tab changes", async (t) => {
+  const page = await open(t, "state");
+  await run(page);
+  const object = page.getByRole("combobox", { name: "Объект на поле" });
+  const preset = page.getByRole("combobox", { name: "Расстановка" });
+  const fieldToggle = page.locator("#simulator-field-toggle");
+  const map = page.locator('[data-page="behavior-map"]');
+  const workspace = page.locator('[data-page="dashboard"]');
+  const marker = page.locator('[data-entity="2"]');
+  await object.selectOption("2");
+  await preset.selectOption("defense");
+  const checkChoice = async () => {
+    assert.equal(await object.inputValue(), "2");
+    assert.equal(await preset.inputValue(), "defense");
+  };
+  const hold = async (type) =>
+    page.evaluate((type) => (window.hold = type), type);
+  const held = async () => page.waitForFunction(() => !!window.release);
+  const release = async () => page.evaluate(() => window.release());
+  const edits = async () =>
+    page.evaluate(() =>
+      window.calls
+        .filter(
+          ([m, a]) => m === "k1_sim_request" && a.request.type !== "snapshot",
+        )
+        .map(([, a]) => a.request),
+    );
+  const checkPaused = async () => {
+    const initial = await commands(page);
+    const polls = initial.filter((m) => m === "k1_get_snapshot").length;
+    await page.waitForFunction(
+      (prev) =>
+        window.calls.filter(([m]) => m === "k1_get_snapshot").length >=
+        prev + 2,
+      polls,
+    );
+    assert.ok(
+      !(await commands(page)).slice(initial.length).includes("k1_sim_request"),
+    );
+  };
+
+  await hold("snapshot");
+  await held();
+  await page.getByRole("button", { name: "Поставить на ноги" }).click();
+  await fieldToggle.click();
+  await release();
+  await page.waitForFunction(
+    () =>
+      window.calls.some(
+        ([m, a]) => m === "k1_sim_request" && a.request.type === "resetRobot",
+      ),
+    undefined,
+    { timeout: 2500 },
+  );
+  await checkPaused();
+  await fieldToggle.click();
+  await checkChoice();
+
+  await hold("moveRobot");
+  await marker.press("ArrowRight");
+  await held();
+  await map.click();
+  await release();
+  await checkPaused();
+  await workspace.click();
+  await checkChoice();
+  assert.deepEqual(await edits(), [
+    { type: "resetRobot", id: "2" },
+    { type: "moveRobot", id: "2", x: 2.1, y: 1 },
+  ]);
+  await page.locator("#simulator-stop").click();
+  await stopped(page);
+  assert.equal(await page.locator(".sim-field").count(), 0);
+  await page.locator("#k1-simulator").click();
+  await page.locator("#simulator-start").click();
+  await marker.waitFor();
+  assert.equal(await object.inputValue(), "1");
+  assert.equal(await preset.inputValue(), "kickoff");
 });
