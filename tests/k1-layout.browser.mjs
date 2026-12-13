@@ -546,7 +546,8 @@ test("compact preview keeps full width and commits its projected order without m
 
 test("docking preserves a moved table and split resizing uses the new pane", async () => {
   const page = await fixture.browser.newPage({
-    viewport: sizes[0],
+    // A compact theme can fit the entire table at 900px height.
+    viewport: { width: 1440, height: 740 },
     reducedMotion: "reduce",
   });
   try {

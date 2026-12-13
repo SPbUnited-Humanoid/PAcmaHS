@@ -17,7 +17,7 @@ export function createPanelFrame(
   const grip = document.createElement("span");
   grip.className = "grip";
   grip.setAttribute("aria-hidden", "true");
-  grip.innerHTML = icon(id);
+  grip.innerHTML = `<span class="grip-dots">⠿</span><span class="grip-icon">${icon(id)}</span>`;
   const heading = document.createElement("strong");
   heading.textContent = title;
   const close = document.createElement("button");

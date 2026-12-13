@@ -1,9 +1,5 @@
 :root {
-  font:
-    13px/1.35 -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
+  font: 13px/1.35 var(--ui-font, system-ui);
   color: var(--fg);
   background: var(--bg);
 }
@@ -39,9 +35,9 @@ button,
 select {
   border: 1px solid var(--line);
   background: var(--control);
-  padding: 5px 9px;
+  padding: var(--ui-control-padding);
   min-height: 28px;
-  border-radius: 4px;
+  border-radius: var(--ui-control-radius);
   white-space: nowrap;
 }
 button:hover,
@@ -114,7 +110,7 @@ main {
 }
 .source-bar {
   min-width: 0;
-  min-height: 46px;
+  min-height: var(--ui-console-height);
   flex: 1;
 }
 #source-toggle {
@@ -214,7 +210,7 @@ main {
   border-top: 1px solid var(--line);
 }
 #connection > button {
-  padding: 9px 10px;
+  padding: var(--ui-menu-item-padding);
   gap: 12px;
 }
 #connection > button .ui-icon {
@@ -241,16 +237,17 @@ main {
 }
 .tabs button {
   align-self: stretch;
-  padding: 0 14px;
+  padding: 0 var(--ui-tab-padding);
   border-radius: 0;
   color: var(--muted);
   font-weight: 500;
-  gap: 7px;
+  gap: var(--ui-icon-gap);
 }
-.tabs [aria-current="page"] {
+.tabs button[aria-current="page"] {
   color: var(--fg);
-  border-bottom: 2px solid var(--accent);
-  padding-top: 2px;
+  border-bottom: var(--ui-tab-indicator-width) solid var(--accent);
+  padding-top: var(--ui-tab-indicator-width);
+  background: var(--ui-active-tab-fill);
 }
 .tabs [aria-current="page"] .ui-icon {
   color: var(--accent);
@@ -400,13 +397,13 @@ main {
 }
 .panel {
   display: grid;
-  grid-template-rows: 30px minmax(0, 1fr);
+  grid-template-rows: var(--ui-panel-header-height) minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
   position: relative;
   background: var(--panel);
   border: 1px solid var(--panel-divider);
-  border-radius: 3px;
+  border-radius: var(--ui-panel-radius);
   overflow: hidden;
 }
 .panel-dock-slot {
@@ -466,11 +463,17 @@ main {
   color: var(--grip);
   margin: 0 2px;
 }
+.grip-icon {
+  display: var(--ui-panel-icon);
+}
+.grip-dots {
+  display: var(--ui-panel-dots);
+}
 .panel-header {
   background: var(--chrome);
   font-size: 13px;
-  padding: 0 5px 0 9px;
-  gap: 6px;
+  padding: var(--ui-panel-padding);
+  gap: var(--ui-icon-gap);
 }
 .panel-header button {
   display: grid;
@@ -525,7 +528,7 @@ main {
 }
 .subtabs .subtab,
 .k1-manage-tabs button {
-  font-size: 12px;
+  font-size: var(--ui-tab-size);
   border: none;
   border-radius: 0;
   color: var(--muted);
@@ -538,8 +541,9 @@ main {
 .subtabs .subtab[aria-pressed="true"],
 .k1-manage-tabs button[aria-pressed="true"] {
   color: var(--accent);
-  border-bottom: 2px solid var(--accent);
-  padding-top: 2px;
+  border-bottom: var(--ui-tab-indicator-width) solid var(--accent);
+  padding-top: var(--ui-tab-indicator-width);
+  background: var(--ui-active-tab-fill);
 }
 
 .table-scroll {
@@ -558,7 +562,7 @@ table {
   font-variant-numeric: tabular-nums;
 }
 .table-scroll td:not(:first-child) {
-  font-family: ui-monospace, monospace;
+  font-family: var(--ui-number-font);
 }
 .table-scroll td:first-child {
   color: var(--fg);
@@ -568,7 +572,7 @@ table {
 }
 @container (min-width:410px) {
   .table-scroll table {
-    font-size: 12px;
+    font-size: var(--ui-table-wide-size);
   }
 }
 thead {
@@ -578,7 +582,7 @@ thead {
 }
 th,
 td {
-  padding: 4px;
+  padding: var(--ui-row-padding);
   text-align: center;
   white-space: nowrap;
 }
@@ -864,16 +868,16 @@ dialog {
   background: var(--dialog);
   border: 1px solid var(--dialog-line);
   border-radius: 7px;
-  padding: 20px;
-  box-shadow: 0 18px 60px var(--drag-shadow);
+  padding: var(--ui-dialog-padding);
+  box-shadow: var(--ui-dialog-shadow);
   color: var(--fg);
-  width: min(416px, 95vw);
+  width: min(var(--ui-dialog-width), 95vw);
 }
 dialog::backdrop {
   background: var(--backdrop);
 }
 dialog h2 {
-  font-size: 18px;
+  font-size: var(--ui-dialog-heading);
   margin: 0 0 16px;
 }
 .k1-source-actions {

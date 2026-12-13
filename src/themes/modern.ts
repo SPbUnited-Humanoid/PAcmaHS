@@ -1,3 +1,4 @@
+import { modernPresentation } from "./presentation";
 import { tealAccent } from "./accents";
 
 export const modern = {
@@ -5,6 +6,7 @@ export const modern = {
   label: "Modern",
   scheme: "dark",
   defaultAccent: tealAccent.id,
+  presentation: modernPresentation,
   tokens: {
     ...tealAccent.tokens,
 

@@ -1,12 +1,14 @@
 import { accents } from "./accents";
 import { graphite } from "./graphite";
 import { modern } from "./modern";
+import type { ThemePresentation } from "./presentation";
 
 type ThemeContract = {
   id: string;
   label: string;
   scheme: "dark" | "light";
   defaultAccent: (typeof accents)[number]["id"];
+  presentation: ThemePresentation;
   tokens: Readonly<Record<keyof typeof graphite.tokens, string>>;
 };
 

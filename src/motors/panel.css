@@ -76,7 +76,11 @@
 }
 .mi-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(172px, 19cqw, 240px);
+  grid-template-columns: minmax(0, 1fr) clamp(
+      172px,
+      var(--ui-motor-rail-ideal),
+      240px
+    );
   align-items: start;
 }
 .mi-figure {
@@ -97,7 +101,7 @@
 }
 .mi-rail {
   min-width: 0;
-  padding: 10px;
+  padding: var(--ui-motor-rail-padding);
   border-left: 1px solid var(--motor-rail-line);
 }
 .mi-controls {
@@ -341,7 +345,7 @@
 .mi-rows {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(144px, 100%), 1fr));
-  gap: 4px;
+  gap: var(--ui-motor-card-gap);
 }
 .mi-rowbtn {
   min-width: 0;
@@ -350,7 +354,7 @@
   text-align: left;
   gap: 3px;
   background: var(--motor-row);
-  padding: 5px 7px;
+  padding: var(--ui-motor-row-padding);
   transition: background 0.1s;
 }
 .mi-rowbtn:hover,

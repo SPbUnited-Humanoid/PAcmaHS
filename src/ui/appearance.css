@@ -87,9 +87,9 @@
 }
 
 .accent-swatch-color {
-  width: 28px;
-  height: 28px;
-  border-radius: 5px;
+  width: var(--ui-swatch-size);
+  height: var(--ui-swatch-size);
+  border-radius: var(--ui-swatch-radius);
   background: var(--swatch);
 }
 
@@ -105,7 +105,7 @@
 }
 
 .accent-swatch-default {
-  min-height: 28px;
+  min-height: var(--ui-swatch-size);
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 5px;

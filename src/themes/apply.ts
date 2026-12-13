@@ -17,6 +17,7 @@ export function applyAppearance(
   root.style.colorScheme = theme.scheme;
   const tokens = {
     ...theme.tokens,
+    ...theme.presentation,
     ...accent?.tokens,
     ...(simulator ? simulatorSurfaces : {}),
   };
