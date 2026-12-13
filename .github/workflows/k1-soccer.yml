@@ -33,4 +33,4 @@ jobs:
       - name: Verify field editing and managed simulator cleanup
         env:
           PACMAHS_SIM_IMAGE: pacmahs-k1:sim
-        run: node --test sim/k1/world.test.mjs
+        run: node --test --test-concurrency=1 sim/k1/world.test.mjs sim/k1/matches.test.mjs
