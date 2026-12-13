@@ -138,3 +138,23 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+#simulator-download-overall-label {
+  margin-bottom: 4px;
+  color: var(--muted);
+}
+.simulator-overall-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4ch;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+#simulator-download-overall {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--accent);
+}
+#simulator-download-percent {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

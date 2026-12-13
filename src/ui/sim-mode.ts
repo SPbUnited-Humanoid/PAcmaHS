@@ -18,6 +18,7 @@ const buildStages = {
   weights: "Скачиваем веса контроллера",
   compiling: "Собираем симулятор…",
   saving: "Сохраняем образ Docker…",
+  launching: "Запускаем симулятор…",
 } as const;
 
 type BuildProgress = {
@@ -26,6 +27,21 @@ type BuildProgress = {
   totalBytes?: number | null;
   percent?: number | null;
 };
+
+// A weighted estimate of preparation, not a byte total or a time estimate.
+// A cached or unmetered stage may move straight to the next range.
+const overallRanges = {
+  docker: [0, 2],
+  baseImage: [2, 20],
+  systemPackages: [20, 39],
+  buildPackages: [39, 67],
+  engine: [67, 76],
+  model: [76, 82],
+  weights: [82, 85],
+  compiling: [85, 95],
+  saving: [95, 99],
+  launching: [99, 99],
+} as const satisfies Record<BuildProgress["stage"], readonly [number, number]>;
 
 const mb = new Intl.NumberFormat("ru", { maximumFractionDigits: 1 });
 function downloadSize(bytes: number) {
@@ -183,6 +199,19 @@ export function bindSimulator(session: Session) {
     "#simulator-download-progress",
   )!;
   const downloadDetail = document.getElementById("simulator-download-detail")!;
+  const overallBar = document.querySelector<HTMLProgressElement>(
+    "#simulator-download-overall",
+  )!;
+  const overallPercent = document.getElementById("simulator-download-percent")!;
+  const cancelBuild = button("simulator-download-cancel");
+  let completionTimer: number | undefined;
+
+  function setOverall(value: number) {
+    overallBar.value = value;
+    const label = `${value}%`;
+    if (overallPercent.textContent !== label)
+      overallPercent.textContent = label;
+  }
 
   function showBuildProgress({
     stage,
@@ -196,12 +225,23 @@ export function bindSimulator(session: Session) {
       downloadedBytes != null && totalBytes != null && totalBytes > 0
         ? (100 * downloadedBytes) / totalBytes
         : percent;
-    if (value != null && Number.isFinite(value)) {
+    const knownValue =
+      value != null && Number.isFinite(value)
+        ? Math.max(0, Math.min(100, value))
+        : undefined;
+    if (knownValue !== undefined) {
       downloadBar.max = 100;
-      downloadBar.value = Math.max(0, Math.min(100, value));
+      downloadBar.value = knownValue;
     } else {
       downloadBar.removeAttribute("value");
     }
+    const [from, to] = overallRanges[stage];
+    const estimated = Math.floor(
+      from + ((to - from) * (knownValue ?? 0)) / 100,
+    );
+    // APT starts multiple transfers; BuildKit may discover more layers.
+    // Those counters can go down, but the overall estimate must not.
+    setOverall(Math.max(overallBar.value, estimated));
     const detail =
       downloadedBytes == null
         ? percent == null
@@ -215,6 +255,7 @@ export function bindSimulator(session: Session) {
   }
 
   function closeBuildProgress() {
+    clearTimeout(completionTimer);
     if (downloadDialog.open) downloadDialog.close("finished");
   }
 
@@ -394,7 +435,14 @@ export function bindSimulator(session: Session) {
         );
       } else if (state.phase === "running") {
         if (phase === "starting") {
-          closeBuildProgress();
+          if (downloadDialog.open) {
+            setOverall(100);
+            downloadStage.textContent = "Симулятор готов";
+            downloadBar.value = 100;
+            downloadDetail.textContent = "";
+            cancelBuild.disabled = true;
+            completionTimer = window.setTimeout(closeBuildProgress, 350);
+          }
           setPhase("running");
           firstSample = window.setTimeout(
             () => void shutdown("Симулятор не прислал телеметрию."),
@@ -431,6 +479,8 @@ export function bindSimulator(session: Session) {
     session.dashboard();
     setPhase("starting");
     if (prepare) {
+      cancelBuild.disabled = false;
+      setOverall(0);
       showBuildProgress({ stage: "docker" });
       downloadDialog.showModal();
     }
@@ -445,15 +495,16 @@ export function bindSimulator(session: Session) {
   });
   downloadDialog.addEventListener("cancel", (event) => {
     event.preventDefault();
-    void shutdown("Подготовка симулятора отменена.");
+    if (phase === "starting") void shutdown("Подготовка симулятора отменена.");
   });
   downloadDialog.addEventListener("close", () => {
-    if (downloadDialog.returnValue === "cancel")
+    if (phase === "starting" && downloadDialog.returnValue === "cancel")
       void shutdown("Подготовка симулятора отменена.");
   });
   stop.addEventListener("click", () => void shutdown());
   window.addEventListener("pagehide", () => {
     ++generation;
+    clearTimeout(completionTimer);
     clearTimeout(timer);
     clearTimeout(firstSample);
     // Native window teardown owns process cleanup. Discard delayed telemetry.

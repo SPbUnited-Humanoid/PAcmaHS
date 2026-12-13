@@ -25,6 +25,7 @@ enum Stage {
     Weights,
     Compiling,
     Saving,
+    Launching,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -39,6 +40,13 @@ pub(super) struct Progress {
 impl Progress {
     pub(super) fn initial() -> Self {
         Self::default()
+    }
+
+    pub(super) fn launching() -> Self {
+        Self {
+            stage: Stage::Launching,
+            ..Self::default()
+        }
     }
 }
 

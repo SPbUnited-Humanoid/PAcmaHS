@@ -468,9 +468,13 @@ test("image preparation is opt-in and explicitly cancellable", async (t) => {
     { prepare: true, matchConfig },
   ]);
   const dialog = page.locator("#simulator-download-dialog");
-  const bar = dialog.locator("progress");
+  const bar = dialog.locator("#simulator-download-progress");
+  const total = dialog.locator("#simulator-download-overall");
+  const percent = dialog.locator("#simulator-download-percent");
   await dialog.waitFor();
   assert.equal(await bar.getAttribute("value"), null);
+  assert.equal(await percent.textContent({ timeout: 1_000 }), "0%");
+  assert.equal(await total.getAttribute("value"), "0");
   const position = await dialog.boundingBox();
   await page.evaluate(() => {
     window.buildProgress = {
@@ -483,6 +487,17 @@ test("image preparation is opt-in and explicitly cancellable", async (t) => {
     () => document.querySelector("#simulator-download-progress").value === 50,
   );
   assert.match(await dialog.innerText(), /12,5 МБ из 25 МБ/);
+  const mid = await total.evaluate((el) => el.value);
+  assert.ok(mid > 0 && mid < 90);
+  assert.equal(await percent.textContent(), `${mid}%`);
+  assert.ok((await percent.boundingBox()).x > (await total.boundingBox()).x);
+  await page.evaluate(() => {
+    window.buildProgress.downloadedBytes = 2_500_000;
+  });
+  await page.waitForFunction(
+    () => document.querySelector("#simulator-download-progress").value === 10,
+  );
+  assert.equal(await total.evaluate((el) => el.value), mid);
   assert.equal((await dialog.boundingBox()).height, position.height);
   await page.evaluate(() => {
     window.buildProgress = { stage: "compiling" };
@@ -493,10 +508,49 @@ test("image preparation is opt-in and explicitly cancellable", async (t) => {
       .textContent.includes("Собираем"),
   );
   assert.equal(await bar.getAttribute("value"), null);
+  assert.ok((await total.evaluate((el) => el.value)) > mid);
+  await page.evaluate(() => {
+    window.buildProgress = { stage: "launching" };
+  });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector("#simulator-download-progress")
+        .getAttribute("value") === null &&
+      document.querySelector("#simulator-download-percent").textContent ===
+        "99%",
+  );
   await page.locator("#simulator-download-cancel").click();
   await dialog.waitFor({ state: "hidden" });
   await stopped(page);
   assert.ok(!(await commands(page)).includes("k1_connect"));
+});
+test("total preparation reaches 100% only when simulator is ready", async (t) => {
+  const page = await openDialog(t, "build");
+  await page.locator("#simulator-start").click();
+  await page.locator("#simulator-prepare").click();
+  await page.evaluate(() => {
+    window.buildProgress = { stage: "launching" };
+  });
+  const progress = page.locator("#simulator-download-percent");
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#simulator-download-percent").textContent ===
+      "99%",
+  );
+  await page.evaluate(() => {
+    window.buildProgress = undefined;
+    window.phase = "running";
+  });
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#simulator-download-percent").textContent ===
+      "100%",
+  );
+  assert.equal(await progress.textContent(), "100%");
+  await page.locator("#simulator-download-dialog").waitFor({ state: "hidden" });
+  await page.locator("#simulator-stop").click();
+  await stopped(page);
 });
 test("cancelled startup ignores delayed running and never reconnects", async (t) => {
   const page = await open(t, "pending");

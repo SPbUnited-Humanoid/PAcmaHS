@@ -355,7 +355,8 @@ esac
         "native status did not receive BuildKit byte counts"
     );
     assert!(dir.join("built").exists());
-    assert!(lock(&state).build_progress.is_none());
+    let status = serde_json::to_value(lock(&state).clone()).unwrap();
+    assert_eq!(status["buildProgress"]["stage"], "launching");
 }
 
 #[tokio::test]

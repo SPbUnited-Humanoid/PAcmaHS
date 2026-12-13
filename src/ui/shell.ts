@@ -73,6 +73,11 @@ export const shellMarkup = `
   </dialog>
   <dialog id="simulator-download-dialog" aria-labelledby="simulator-download-title">
     <h2 id="simulator-download-title">Подготовка симулятора K1</h2>
+    <p id="simulator-download-overall-label">Общий прогресс · оценка</p>
+    <div class="simulator-overall-row">
+      <progress id="simulator-download-overall" max="100" value="0" aria-labelledby="simulator-download-overall-label"></progress>
+      <span id="simulator-download-percent" aria-hidden="true">0%</span>
+    </div>
     <p id="simulator-download-stage" role="status"></p>
     <progress id="simulator-download-progress" aria-labelledby="simulator-download-stage"></progress>
     <p id="simulator-download-detail"></p>

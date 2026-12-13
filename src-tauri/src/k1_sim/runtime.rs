@@ -299,7 +299,9 @@ impl Runtime {
             Some(session),
             Some(context),
         )?;
-        session.publish(Status::new(Phase::Starting, None));
+        let mut status = Status::new(Phase::Starting, None);
+        status.build_progress = Some(build_progress::Progress::launching());
+        session.publish(status);
         Ok(())
     }
 }
