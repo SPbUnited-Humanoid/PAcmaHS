@@ -6,7 +6,7 @@
   font-size: 12px;
   color: var(--fg);
   font-variant-numeric: tabular-nums;
-  container-type: inline-size;
+  container-type: size;
 }
 .sim-field-heading {
   display: flex;
@@ -47,6 +47,9 @@
   text-align: center;
 }
 .sim-field-map {
+  /* Maintain the field aspect ratio but reserve room for all controls. */
+  width: min(100%, max(222px, (100cqh - 234px) * 14 / 9 + 36px));
+  justify-self: center;
   background: color-mix(in srgb, var(--ok) 9%, var(--camera-bg));
   border-radius: 4px;
   padding: 18px max(18px, 5%);
@@ -115,7 +118,8 @@
   background: var(--fg);
   color: var(--bg);
   border-color: var(--bg);
-  z-index: 1;
+  /* A small ball should not disappear behind the selection ring at kick-off. */
+  z-index: 3;
 }
 .sim-field-pitch button[data-entity="ball"]::before {
   content: "";
@@ -130,12 +134,19 @@
     0 0 0 3px var(--accent);
   z-index: 2;
 }
-.sim-field-pitch button:hover,
+.sim-field-pitch button::after {
+  content: "";
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+.sim-field-pitch button.near-pointer,
 .sim-field-pitch button:focus-visible,
 .sim-field-pitch button.dragging {
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
-  z-index: 3;
+  z-index: 4;
 }
 .sim-field-pitch button.dragging {
   cursor: grabbing;
@@ -158,10 +169,45 @@
   border-top: 1px solid var(--line);
   padding-top: 8px;
 }
-.sim-field-feedback:not(:empty) {
+.sim-field [aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.63;
+}
+.sim-field-loading:not(:empty) {
   padding: 6px 10px;
   color: var(--notice);
   overflow-wrap: anywhere;
+}
+.sim-field-feedback {
+  position: sticky;
+  inset-block: 0;
+  background: var(--panel);
+  line-height: 18px;
+  z-index: 4;
+  overflow-wrap: anywhere;
+}
+.sim-field-feedback [role="status"] {
+  color: var(--ok);
+}
+.sim-field-feedback [role="alert"]:not(:empty) {
+  color: var(--warning);
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: 6px;
+}
+.sim-field-feedback [role]:not(:empty) ~ .sim-field-coordinates {
+  display: none;
+}
+@container (height < 380px) {
+  .sim-field-heading {
+    min-height: 25px;
+  }
+  .sim-field-body {
+    gap: 5px;
+    padding-block: 5px;
+  }
+  .sim-field-presets {
+    padding-top: 4px;
+  }
 }
 @container (width < 265px) {
   .sim-field-body {

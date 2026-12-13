@@ -46,8 +46,11 @@ async function panel(t, width = 300, initiallyHidden = false) {
       if (req.type === "snapshot") {
         window.reads++;
         if (window.holdRead)
-          return new Promise((resolve) => {
-            window.releaseRead = () => resolve(structuredClone(w));
+          return new Promise((resolve, reject) => {
+            window.releaseRead = (fail = false) =>
+              fail
+                ? reject(new Error("Пропущен кадр"))
+                : resolve(structuredClone(w));
           });
         if (window.offline) throw new Error("Стенд недоступен");
       } else {
@@ -56,7 +59,12 @@ async function panel(t, width = 300, initiallyHidden = false) {
           await new Promise((resolve) => {
             window.releaseEdit = resolve;
           });
-        if (window.rejectEdit) throw new Error("Пересечение объектов");
+        if (window.rejectEdit)
+          throw new Error(
+            typeof window.rejectEdit === "string"
+              ? window.rejectEdit
+              : "Пересечение объектов",
+          );
         if (req.type === "setRobotCount") {
           if (req.count < w.robots.length) w.robots.length = req.count;
           else
@@ -303,7 +311,7 @@ test("a hidden pitch stops polling, retains selection and drains one accepted ed
   const reads = await page.evaluate(() => {
     window.handle.setPaused(true);
     window.holdRead = false;
-    window.releaseRead();
+    window.releaseRead(true);
     return window.reads;
   });
   await page.waitForFunction(() => window.testWorld.ball.y === 0.1);
@@ -317,4 +325,129 @@ test("a hidden pitch stops polling, retains selection and drains one accepted ed
   await page.waitForFunction((reads) => window.reads > reads, reads);
   assert.equal(await object.inputValue(), "ball");
   assert.equal(await preset.inputValue(), "defense");
+});
+
+test("overlapping pitch markers pick the nearest centre, not the top stacking layer", async (t) => {
+  const page = await panel(t, 338);
+  await page.setViewportSize({ width: 1360, height: 840 });
+  await page.evaluate(() => {
+    window.testWorld.robots[0].x = -0.48;
+    window.testWorld.robots[0].y = 0;
+    window.handle.refresh();
+  });
+  const ball = entity(page, "ball");
+  const robot = entity(page, "1");
+  const start = await center(ball);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 55, start.y + 20);
+  assert.equal(await ball.getAttribute("aria-pressed"), "true");
+  assert.equal(
+    await page.locator(".sim-field-controls select").first().inputValue(),
+    "ball",
+  );
+  await page.mouse.up();
+  assert.equal((await edits(page))[0]?.type, "moveBall");
+
+  // When centres coincide, select the desired object in the list and drag it.
+  await page.evaluate(() => {
+    window.testWorld.ball = { x: -0.48, y: 0 };
+    window.handle.refresh();
+  });
+  const both = await center(robot);
+  const object = page.getByRole("combobox", { name: "Объект на поле" });
+  for (const id of ["1", "ball"]) {
+    await object.selectOption(id);
+    await page.mouse.move(both.x, both.y);
+    await page.mouse.down();
+    await page.mouse.move(both.x + 20, both.y);
+    assert.equal(await object.inputValue(), id);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+  }
+  assert.equal((await edits(page)).length, 1);
+});
+
+test("async team controls keep keyboard focus without repeating a command; announce an upright reset", async (t) => {
+  const page = await panel(t, 246);
+  const root = page.locator(".sim-field");
+  const add = root.getByRole("button", { name: "Добавить робота" });
+  const remove = root.getByRole("button", { name: "Убрать робота" });
+  await page.evaluate(() => {
+    window.holdEdit = true;
+  });
+  await add.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !!window.releaseEdit);
+  assert.ok(await add.evaluate((el) => document.activeElement === el));
+  await page.keyboard.press("Enter");
+  assert.equal((await edits(page)).length, 1);
+  await page.evaluate(() => {
+    window.holdEdit = false;
+    window.releaseEdit();
+  });
+  await entity(page, "2").waitFor();
+  assert.ok(await add.evaluate((el) => document.activeElement === el));
+  await page.keyboard.press("Space");
+  await entity(page, "3").waitFor();
+  assert.ok(await add.isDisabled());
+  assert.ok(await add.evaluate((el) => document.activeElement === el));
+  await page.keyboard.press("Enter");
+  assert.equal((await edits(page)).length, 2);
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await entity(page, "3").waitFor({ state: "detached" });
+  assert.ok(await remove.evaluate((el) => document.activeElement === el));
+  await entity(page, "2").click();
+  const reset = root.getByRole("button", { name: "Поставить на ноги" });
+  await reset.press("Enter");
+  await root
+    .getByRole("status")
+    .filter({ hasText: "№2 снова на ногах" })
+    .waitFor({ timeout: 1500 });
+  assert.ok(await reset.evaluate((el) => document.activeElement === el));
+});
+
+test("in compact panels feedback is visible beside the pitch, survives polls and clears on a new action", async (t) => {
+  const page = await panel(t);
+  const root = page.locator(".sim-field");
+  const alert = root.getByRole("alert");
+  for (const [width, height] of [
+    [246, 436],
+    [412, 340],
+    [338, 230],
+  ]) {
+    await root.evaluate(
+      (el, [width, height]) => {
+        Object.assign(el.parentElement.style, {
+          width: width + "px",
+          height: height + "px",
+        });
+        window.rejectEdit = "Position occupied by another robot";
+      },
+      [width, height],
+    );
+    const ball = entity(page, "ball");
+    await ball.press("ArrowRight");
+    await alert.waitFor({ timeout: 1500 });
+    await page.evaluate(() => window.handle.refresh());
+    assert.match(await alert.textContent(), /занят.*робот/i);
+    const panelBox = await root.boundingBox();
+    const warning = await alert.boundingBox();
+    assert.ok(
+      warning.y >= panelBox.y &&
+        warning.y + warning.height <= panelBox.y + panelBox.height + 1,
+    );
+    assert.ok(await root.evaluate((el) => el.clientWidth >= el.scrollWidth));
+    await root
+      .getByRole("combobox", { name: "Объект на поле" })
+      .selectOption("1");
+    assert.equal(await alert.textContent(), "");
+  }
+  await page.evaluate(() => {
+    window.rejectEdit = "Unexpected engine state 41";
+  });
+  await entity(page, "1").press("ArrowLeft");
+  await alert.waitFor({ timeout: 1500 });
+  assert.match(await alert.textContent(), /Unexpected engine state 41/);
 });

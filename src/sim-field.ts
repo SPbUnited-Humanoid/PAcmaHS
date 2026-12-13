@@ -47,18 +47,40 @@ const markup = `
         </svg>
       </div>
     </div>
+    <div class="sim-field-feedback">
+      <div role="alert"></div>
+      <div role="status"></div>
+      <div class="sim-field-coordinates"></div>
+    </div>
     <div class="sim-field-controls">
       <select aria-label="Объект на поле"></select>
       <button type="button" aria-label="Поставить на ноги" title="Поставить выбранного робота на ноги">На ноги</button>
     </div>
-    <div class="sim-field-coordinates"></div>
     <div class="sim-field-controls sim-field-presets">
       <select aria-label="Расстановка"></select>
       <button type="button" aria-label="Применить расстановку">Применить</button>
     </div>
   </div>
-  <div class="sim-field-feedback" role="status">Загрузка поля…</div>
+  <div class="sim-field-loading" role="status">Загрузка поля…</div>
 `;
+
+const reasons = new Map([
+  ["Position occupied by another robot", "Место занято другим роботом."],
+  ["Position occupied by the ball", "Место занято мячом."],
+  ["Position outside the placement area", "Выбери точку в пределах поля."],
+  ["No clear starting position", "Нет свободной стартовой позиции."],
+  ["Unknown simulated robot", "Этого робота уже нет на поле."],
+  ["Unknown formation", "Расстановка недоступна."],
+  [
+    "Robot count must be an integer from 1 to 5",
+    "В команде может быть от 1 до 5 роботов.",
+  ],
+]);
+
+function reason(error: unknown) {
+  const text = error instanceof Error ? error.message : String(error);
+  return reasons.get(text) ?? (text || "Симулятор не принял команду.");
+}
 
 function isValid(world: WorldSnapshot): boolean {
   const validPoint = (p: Point) =>
@@ -152,7 +174,10 @@ export function mountSimField(
   const pitch = el(".sim-field-pitch");
   const count = el("output");
   const coords = el(".sim-field-coordinates");
-  const feedback = el(".sim-field-feedback");
+  const map = el(".sim-field-map");
+  const feedback = el('.sim-field-feedback [role="status"]');
+  const alert = el('.sim-field-feedback [role="alert"]');
+  const loading = el(".sim-field-loading");
   const [remove, add, reset, apply] = root.querySelectorAll("button");
   const [objects, presets] = root.querySelectorAll("select");
   const markers = new Map<string, HTMLButtonElement>();
@@ -187,9 +212,20 @@ export function mountSimField(
     button.style.top = 50 - (100 * p.y) / field.width + "%";
   }
 
+  function clearFeedback() {
+    feedback.textContent = "";
+    alert.textContent = "";
+  }
+
   function readings(point: Point) {
+    const name = selected === "ball" ? "Мяч" : "№" + selected;
     const values =
-      "X " + point.x.toFixed(2) + " м     Y " + point.y.toFixed(2) + " м";
+      name +
+      "   X " +
+      point.x.toFixed(2) +
+      " м   Y " +
+      point.y.toFixed(2) +
+      " м";
     if (coords.textContent !== values) coords.textContent = values;
   }
 
@@ -216,10 +252,22 @@ export function mountSimField(
     if (size.textContent !== dimensions) size.textContent = dimensions;
     if (count.textContent !== String(robots.length))
       count.textContent = String(robots.length);
-    remove.disabled = robots.length <= robotCount.min || !!editing;
-    add.disabled = robots.length >= robotCount.max || !!editing;
-    reset.disabled = selected === "ball" || !!editing;
-    apply.disabled = presets.disabled = !presets.length || !!editing;
+    // Native disabled blurs the focused command, breaking repeated keyboard
+    // use. Expose disabled semantics and guard handlers without ejecting focus.
+    remove.setAttribute(
+      "aria-disabled",
+      String(robots.length <= robotCount.min || !!editing),
+    );
+    add.setAttribute(
+      "aria-disabled",
+      String(robots.length >= robotCount.max || !!editing),
+    );
+    reset.setAttribute(
+      "aria-disabled",
+      String(selected === "ball" || !!editing),
+    );
+    apply.setAttribute("aria-disabled", String(!presets.length || !!editing));
+    presets.disabled = !presets.length || !!editing;
     objects.disabled = !!editing;
     for (const [id, button] of markers) {
       if (!position(world, id)) {
@@ -273,16 +321,22 @@ export function mountSimField(
       if (signal.aborted || drag) return;
       if (!isValid(next))
         throw new Error("Симулятор вернул некорректное поле.");
-      if (!world || command.type !== "snapshot") feedback.textContent = "";
+      loading.textContent = "";
+      if (command.type === "resetRobot")
+        feedback.textContent = "№" + command.id + " снова на ногах";
+      if (command.type === "applyPreset")
+        feedback.textContent = "Расстановка применена";
       world = next;
     } catch (error) {
       if (signal.aborted || drag) return;
       if (command.type === "snapshot") {
-        pending = undefined;
+        // A failed read is not a rejection of a queued action. Ask the same
+        // managed session exactly once and use its reply instead.
+        if (pending) return;
         world = undefined;
-      }
-      feedback.textContent =
-        error instanceof Error ? error.message : String(error);
+        clearFeedback();
+        loading.textContent = reason(error);
+      } else alert.textContent = reason(error);
     } finally {
       inFlight = false;
       if (!signal.aborted && !drag) {
@@ -299,7 +353,7 @@ export function mountSimField(
     if (!world || editing || signal.aborted || paused || drag) return;
     editing = command;
     pending = command;
-    feedback.textContent = "";
+    clearFeedback();
     render();
     void pump();
   }
@@ -332,11 +386,46 @@ export function mountSimField(
     finish(false);
   }
 
+  // CSS stacking only decides what is drawn on top. At the smallest scale a
+  // legal ball position can be less than 6 px from the centre of a robot.
+  function nearest(event: PointerEvent) {
+    if (!world) return;
+    const rect = pitch.getBoundingClientRect();
+    let best: HTMLButtonElement | undefined;
+    let distance = Infinity;
+    for (const [id, button] of markers) {
+      const point = position(world, id)!;
+      const d = Math.hypot(
+        event.clientX -
+          rect.left -
+          rect.width * (0.5 + point.x / world.field.length),
+        event.clientY -
+          rect.top -
+          rect.height * (0.5 - point.y / world.field.width),
+      );
+      if (d > 12) continue;
+      if (d < distance || (d === distance && id === selected)) {
+        best = button;
+        distance = d;
+      }
+    }
+    return best;
+  }
+
+  let hovered: HTMLButtonElement | undefined;
+  function highlight(button?: HTMLButtonElement) {
+    if (hovered === button) return;
+    hovered?.classList.remove("near-pointer");
+    hovered = button;
+    hovered?.classList.add("near-pointer");
+  }
+
   function start(event: PointerEvent) {
-    const target = event.target as HTMLButtonElement;
-    const id = target.dataset.entity;
+    const target = nearest(event);
+    const id = target?.dataset.entity;
     if (
       !world ||
+      !target ||
       !id ||
       paused ||
       drag ||
@@ -347,6 +436,9 @@ export function mountSimField(
       return;
     const origin = position(world, id);
     if (!origin) return;
+    event.preventDefault();
+    highlight();
+    clearFeedback();
     target.setPointerCapture(event.pointerId);
     selected = id;
     target.focus({ preventScroll: true });
@@ -381,8 +473,17 @@ export function mountSimField(
     readings(drag.preview);
   }
 
-  pitch.addEventListener("pointerdown", start, { signal });
-  pitch.addEventListener("pointermove", preview, { signal });
+  map.addEventListener("pointerdown", start, { signal });
+  map.addEventListener(
+    "pointermove",
+    (event) => {
+      if (drag) preview(event);
+      else if (!editing && event.pointerType !== "touch")
+        highlight(nearest(event));
+    },
+    { signal },
+  );
+  map.addEventListener("pointerleave", () => highlight(), { signal });
   pitch.addEventListener(
     "pointerup",
     (event) => {
@@ -428,7 +529,10 @@ export function mountSimField(
     "click",
     (event) => {
       const id = (event.target as HTMLElement).dataset.entity;
-      if (id && !editing && !drag) {
+      // Pointer selection is resolved by distance on pointerdown, not by the
+      // browser's click target. Retain keyboard and assistive activation.
+      if (event.detail === 0 && id && !editing && !drag) {
+        clearFeedback();
         selected = id;
         render();
       }
@@ -467,17 +571,27 @@ export function mountSimField(
     { signal },
   );
   objects.onchange = () => {
+    clearFeedback();
     selected = objects.value;
     render();
   };
-  remove.onclick = () => {
-    if (world) edit({ type: "setRobotCount", count: world.robots.length - 1 });
-  };
-  add.onclick = () => {
-    if (world) edit({ type: "setRobotCount", count: world.robots.length + 1 });
-  };
-  apply.onclick = () => edit({ type: "applyPreset", id: presets.value });
-  reset.onclick = () => edit({ type: "resetRobot", id: selected });
+  presets.onchange = clearFeedback;
+  function onCommand(button: HTMLButtonElement, command: () => SimRequest) {
+    button.onclick = () => {
+      if (world && button.getAttribute("aria-disabled") !== "true")
+        edit(command());
+    };
+  }
+  onCommand(remove, () => ({
+    type: "setRobotCount",
+    count: world!.robots.length - 1,
+  }));
+  onCommand(add, () => ({
+    type: "setRobotCount",
+    count: world!.robots.length + 1,
+  }));
+  onCommand(apply, () => ({ type: "applyPreset", id: presets.value }));
+  onCommand(reset, () => ({ type: "resetRobot", id: selected }));
   void pump();
   return {
     refresh: () => void pump(),
