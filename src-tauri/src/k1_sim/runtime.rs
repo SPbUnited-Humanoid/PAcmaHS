@@ -120,22 +120,66 @@ struct Runtime {
 
 impl Runtime {
     fn discover() -> Result<Self, Status> {
-        let paths = runtime_paths();
-        let executable = |name: &str| {
-            paths
-                .iter()
-                .map(|dir| dir.join(format!("{name}{}", env::consts::EXE_SUFFIX)))
-                .find(|candidate| candidate.is_file())
-        };
-        Ok(Self {
-            docker: executable("docker").ok_or_else(|| {
+        Self::discover_in(runtime_paths())
+    }
+
+    fn discover_in(paths: Vec<PathBuf>) -> Result<Self, Status> {
+        let docker = paths
+            .iter()
+            .map(|dir| dir.join(format!("docker{}", env::consts::EXE_SUFFIX)))
+            .find(|candidate| candidate.is_file())
+            .ok_or_else(|| {
                 Status::error("Установи Docker Desktop или Docker Engine и запусти Docker.")
-            })?,
-            node: executable("node")
-                .ok_or_else(|| Status::error("Для симулятора нужен Node.js 24 в PATH."))?,
-            path: env::join_paths(paths).map_err(|_| Status::error("Некорректный PATH."))?,
+            })?;
+        let mut runtime = Self {
+            docker,
+            node: PathBuf::new(),
+            path: env::join_paths(&paths).map_err(|_| Status::error("Некорректный PATH."))?,
             host: local_daemon(),
-        })
+        };
+        let mut checked = Vec::new();
+        for dir in paths {
+            let candidate = dir.join(format!("node{}", env::consts::EXE_SUFFIX));
+            if !candidate.is_file() || checked.contains(&candidate) {
+                continue;
+            }
+            if runtime.supports_node(&candidate) {
+                runtime.node = candidate;
+                return Ok(runtime);
+            }
+            checked.push(candidate);
+        }
+        let message = if checked.is_empty() {
+            "Для симулятора нужен Node.js 24 или новее в PATH."
+        } else {
+            "Найденный Node.js нельзя запустить с параметрами симулятора. Установи Node.js 24 или новее."
+        };
+        Err(Status::error(message))
+    }
+
+    fn supports_node(&self, candidate: &Path) -> bool {
+        let mut command = self.command(candidate);
+        command.stderr(Stdio::null()).args([
+            "--permission",
+            "--disallow-code-generation-from-strings",
+            "--max-old-space-size=32",
+            "-e",
+            "process.exit(Number(process.versions.node.split('.')[0]) >= 24 ? 0 : 1)",
+        ]);
+        let Ok(mut child) = command.spawn() else {
+            return false;
+        };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) if Instant::now() < deadline => thread::sleep(TICK),
+                _ => {
+                    terminate(&mut child);
+                    return false;
+                }
+            }
+        }
     }
 
     fn command(&self, executable: &Path) -> Command {

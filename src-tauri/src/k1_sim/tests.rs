@@ -231,6 +231,34 @@ fn cancellation_during_startup_delivers_eof_and_reaps() {
     assert_eq!(sim.status().phase, Phase::Stopped);
 }
 
+#[cfg(unix)]
+#[test]
+fn discovery_skips_unusable_node_and_selects_a_working_host_runtime() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let wrong = temp.path().join("wrong");
+    let right = temp.path().join("right");
+    fs::create_dir(&wrong).unwrap();
+    fs::create_dir(&right).unwrap();
+    fs::write(wrong.join("docker"), "").unwrap();
+    fs::write(wrong.join("node"), "not executable").unwrap();
+    let real_node = env::split_paths(&env::var_os("PATH").unwrap())
+        .map(|p| p.join("node"))
+        .find(|p| {
+            Command::new(p)
+                .args([
+                    "-e",
+                    "process.exit(Number(process.versions.node.split('.')[0]) >= 24 ? 0 : 1)",
+                ])
+                .status()
+                .is_ok_and(|s| s.success())
+        })
+        .expect("test requires Node.js 24 or newer");
+    symlink(real_node, right.join("node")).unwrap();
+    let runtime = Runtime::discover_in(vec![wrong, right.clone()]).unwrap();
+    assert_eq!(runtime.node, right.join("node"));
+}
+
 #[test]
 fn app_embeds_its_runtime_and_uses_local_docker() {
     let temp = unpack().unwrap();
