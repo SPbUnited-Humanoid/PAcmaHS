@@ -2,6 +2,7 @@ import { initializeAppearance } from "./ui/appearance";
 import { shellMarkup } from "./ui/shell";
 import { createPanelFrame } from "./ui/panel-frame";
 import "./workspace.css";
+import { bindSimulator } from "./ui/sim-mode";
 import { dockAutoScroll } from "./dock-auto-scroll";
 import "./dock-rails.css";
 import { attachRails, landingSize, type SlotPlan } from "./dock-rails";
@@ -75,7 +76,7 @@ import { panelContent, sensorContent, type StatusTab } from "./panels";
 
 const bindAppearance = initializeAppearance();
 document.body.innerHTML = shellMarkup;
-const showAppearance = bindAppearance();
+const { open: showAppearance, setSimulator } = bindAppearance();
 
 const element = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -593,7 +594,7 @@ function settleNewRobot(
   else newError.textContent = message;
 }
 function showNewRobotDialog() {
-  if (demoButton.disabled || newDialog.open) return;
+  if (demoButton.disabled || newDialog.open || simulator.managed) return;
   newTarget = undefined;
   showRobotForm(false);
   newError.textContent = "";
@@ -681,7 +682,10 @@ async function loadK1Profiles(): Promise<void> {
     if (epoch !== liveEpoch) return;
     setProfileList(list?.profiles ?? [], previously);
     profileForm.hidden = !list?.readerAvailable || !list.profiles.length;
-    if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
+    if (
+      sessionMessage &&
+      (demoButton.disabled || !disconnect.hidden || demo || simulator.managed)
+    )
       return;
     hint.textContent = !list
       ? "Подключение доступно только в настольном приложении."
@@ -693,7 +697,10 @@ async function loadK1Profiles(): Promise<void> {
   } catch (error) {
     if (epoch !== liveEpoch) return;
     profileForm.hidden = true;
-    if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
+    if (
+      sessionMessage &&
+      (demoButton.disabled || !disconnect.hidden || demo || simulator.managed)
+    )
       return;
     hint.textContent =
       typeof error === "string" ? error : "Не удалось прочитать профили K1.";
@@ -724,6 +731,11 @@ function cancelLivePoll(): void {
 
 function applyLive(next: K1Snapshot | null): void {
   snapshot = next;
+  simulator.telemetry(
+    next?.connection.status === "connected" &&
+      next.connection.source === "simulator" &&
+      next.profile === undefined,
+  );
   updateBridgeForm();
   const now = Date.now();
   liveBatteryHistory.update(next, now);
@@ -784,6 +796,7 @@ function uncertain(message: string): void {
   sessionStatus(message);
   if (newTarget) settleNewRobot(newTarget, false, message);
   disconnect.hidden = false; // The operation may have failed before the reader was stopped.
+  simulator.lost(message);
 }
 
 function showLiveStatus(next: K1Snapshot): void {
@@ -792,13 +805,17 @@ function showLiveStatus(next: K1Snapshot): void {
     const reason = next.connection.reason;
     sessionStatus(
       status === "connected"
-        ? "Симулятор K1 · только чтение"
+        ? simulator.managed
+          ? "Симулятор K1 · локальный стенд"
+          : "Симулятор K1 · только чтение"
         : status === "connecting"
           ? "Ожидаем данные симулятора…"
           : reason === "target_identity_unverified"
             ? "Симулятор не подтверждён: проверь источник на порту 8765."
             : reason === "sdk_reader_start_failed"
-              ? "Симулятор недоступен. Запусти make sim-camera и подключись снова."
+              ? simulator.managed
+                ? "Симулятор не передаёт данные."
+                : "Симулятор недоступен. Запусти make sim-camera и подключись снова."
               : "Поток симулятора прерван. Подключись снова.",
     );
     return;
@@ -864,6 +881,7 @@ function publishLive(
       showLiveStatus(next);
       cancelLivePoll();
       if (id !== null) settleNewRobot(id, false);
+      else simulator.lost(sessionMessage);
     }
     return false;
   }
@@ -997,7 +1015,13 @@ function k1ErrorText(error: unknown): string {
 }
 
 async function startK1(id: string | null, ssh?: K1SshRequest) {
-  if (id === "" || demoButton.disabled || (id === null && ssh)) return;
+  if (
+    id === "" ||
+    demoButton.disabled ||
+    (id === null && ssh) ||
+    (id !== null && simulator.managed)
+  )
+    return;
   const label =
     id === null ? "Симулятор K1" : (profile.selectedOptions[0]?.text ?? id);
   leaveDisplayedSource();
@@ -1084,16 +1108,15 @@ sshForm.addEventListener("submit", (event) => {
   });
 });
 
-const simulatorButton = element<HTMLButtonElement>("k1-simulator");
-const simulatorDialog = element<HTMLDialogElement>("simulator-dialog");
-simulatorButton.hidden = !canUseSimulator();
-simulatorButton.addEventListener("click", () => {
-  if (demoButton.disabled) return;
-  simulatorDialog.returnValue = "cancel";
-  simulatorDialog.showModal();
-});
-simulatorDialog.addEventListener("close", () => {
-  if (simulatorDialog.returnValue === "connect") void startK1(null);
+const simulator = bindSimulator({
+  available: canUseSimulator(),
+  busy: () => demoButton.disabled,
+  idle: () => !demo && disconnect.hidden && !liveLabel,
+  connect: () => startK1(null),
+  clear: leaveDisplayedSource,
+  status: sessionStatus,
+  palette: setSimulator,
+  dashboard: () => switchPage("dashboard"),
 });
 
 disconnect.addEventListener("click", () => void setDemo(false));
@@ -1107,6 +1130,7 @@ function switchPage(page: string): void {
   if (page === "behavior-map") bindBehaviorMap(element(page));
   for (const id of ["dashboard", "behavior-map"])
     element(id).hidden = id !== page;
+  simulator.refreshField();
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "[data-page]",
   )) {
@@ -1118,7 +1142,7 @@ function switchPage(page: string): void {
 }
 
 async function setDemo(on: boolean): Promise<void> {
-  if (demoButton.disabled) return;
+  if (demoButton.disabled || simulator.managed) return;
   demoButton.disabled = true;
   leaveDisplayedSource();
   sessionStatus(on ? "Открываем демо…" : "Отключаемся…");
@@ -1127,6 +1151,7 @@ async function setDemo(on: boolean): Promise<void> {
     cancelDockDrag?.();
     snapshot = on ? next : null;
     demo = on;
+    disconnect.hidden = !on || !canUseSimulator();
     panelElements.clear();
     demoButton.setAttribute("aria-pressed", String(on));
     const charge = valueOf(snapshot?.battery)?.percent;

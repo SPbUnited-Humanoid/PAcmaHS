@@ -19,6 +19,7 @@ export const appearanceMarkup = `
       <div class="accent-swatches"></div>
       <p id="appearance-accent-name" aria-hidden="true"></p>
     </fieldset>
+    <p id="appearance-simulator" hidden>Выбранные цвета вернутся после отключения симулятора.</p>
     <p id="appearance-status" role="status" hidden></p>
     <form method="dialog" class="appearance-actions">
       <button id="appearance-close" type="submit" class="primary">Готово</button>
@@ -28,7 +29,10 @@ export const appearanceMarkup = `
 
 export function initializeAppearance() {
   let selected = readAppearance();
-  applyAppearance(document.documentElement, selected);
+  let simulator = false;
+  const apply = () =>
+    applyAppearance(document.documentElement, selected, simulator);
+  apply();
   return function bindAppearance() {
     const dialog =
       document.querySelector<HTMLDialogElement>("#appearance-dialog")!;
@@ -92,7 +96,7 @@ export function initializeAppearance() {
           accentId: radios.find((radio) => radio.checked)?.value || null,
         }),
       );
-      applyAppearance(document.documentElement, selected);
+      apply();
       syncAccent();
       const saved = writeAppearance(selected);
       status.hidden = saved;
@@ -104,6 +108,15 @@ export function initializeAppearance() {
     trigger.addEventListener("click", open);
     theme.addEventListener("change", change);
     accent.addEventListener("change", change);
-    return open;
+    return {
+      open,
+      setSimulator(active: boolean) {
+        if (simulator === active) return;
+        simulator = active;
+        dialog.querySelector<HTMLElement>("#appearance-simulator")!.hidden =
+          !active;
+        apply();
+      },
+    };
   };
 }
