@@ -20,7 +20,22 @@
   font-size: 13px;
   font-weight: 600;
 }
-.sim-field-heading span,
+.sim-field-heading output {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  font-weight: 550;
+}
+.sim-field [data-team="blue"] {
+  --team-color: var(--sim-blue);
+}
+.sim-field [data-team="red"] {
+  --team-color: var(--sim-red);
+}
+.sim-field-heading output span {
+  color: var(--team-color);
+}
 .sim-field-coordinates {
   color: var(--muted);
   font-size: 11px;
@@ -33,22 +48,21 @@
   max-width: 620px;
   margin: auto;
 }
-.sim-field-team {
+.sim-field-team,
+.sim-field-controls.sim-field-object {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 28px 28px 28px;
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px;
+  gap: 4px;
 }
-.sim-field-team button {
+.sim-field-team button,
+.sim-field-object button {
   padding: 0;
   font-size: 16px;
   line-height: 1;
 }
-.sim-field-team output {
-  text-align: center;
-}
 .sim-field-map {
   /* Maintain the field aspect ratio but reserve room for all controls. */
-  width: min(100%, max(222px, (100cqh - 234px) * 14 / 9 + 36px));
+  width: min(100%, max(222px, (100cqh - 274px) * 14 / 9 + 36px));
   justify-self: center;
   background: color-mix(in srgb, var(--ok) 9%, var(--camera-bg));
   border-radius: 4px;
@@ -98,10 +112,54 @@
   cursor: grab;
   touch-action: none;
 }
-.sim-field-pitch button.active {
-  background: var(--accent);
-  border-color: var(--accent);
+.sim-field-pitch button[data-team] {
+  border-color: var(--team-color);
+  color: var(--team-color);
+  border-style: dashed;
+}
+.sim-field-pitch button[data-team="red"] {
+  border-radius: 25%;
+}
+.sim-field-pitch button[data-mode="active"] {
+  background: var(--team-color);
+  border-style: solid;
   color: var(--bg);
+}
+.sim-field-pitch button.fallen {
+  background: var(--warning);
+  color: var(--bg);
+}
+.sim-field-pitch button.crashed {
+  background: var(--disconnected);
+  color: var(--bg);
+}
+.sim-field-pitch :is(.sim-fall, .sim-crash) {
+  display: none;
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  font-size: 11px;
+  line-height: 12px;
+  font-weight: 800;
+  border-radius: 50%;
+  color: var(--bg);
+  box-shadow: 0 0 0 1px var(--bg);
+}
+.sim-field-pitch .fallen .sim-fall {
+  display: block;
+  bottom: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--warning);
+}
+.sim-field-pitch .crashed .sim-crash {
+  display: block;
+  top: -9px;
+  right: 50%;
+  transform: translateX(50%);
+  background: var(--disconnected);
 }
 .sim-field-pitch button:not([data-entity="ball"])::before {
   content: "";
@@ -156,10 +214,31 @@
   grid-template-columns: minmax(0, 1fr) max-content;
   gap: 6px;
 }
+.sim-field-team select,
 .sim-field-controls select {
   min-width: 0;
   padding-inline: 5px;
+}
+.sim-field-presets select {
   text-overflow: ellipsis;
+}
+.sim-health {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  align-items: center;
+}
+.sim-code[data-status="running"] {
+  color: var(--ok);
+}
+.sim-code[data-status="crashed"] {
+  color: var(--disconnected);
+  font-weight: 600;
+}
+.sim-pose.fallen {
+  color: var(--warning);
+  font-weight: 600;
 }
 .sim-field-coordinates {
   white-space: pre;
@@ -194,10 +273,15 @@
   border-inline-start: 2px solid currentColor;
   padding-inline-start: 6px;
 }
+.sim-restart {
+  font-size: 11px;
+}
+.sim-field-feedback [role]:not(:empty) ~ .sim-restart,
+.sim-restart:not([hidden]) ~ .sim-field-coordinates,
 .sim-field-feedback [role]:not(:empty) ~ .sim-field-coordinates {
   display: none;
 }
-@container (height < 380px) {
+@container (height < 410px) {
   .sim-field-heading {
     min-height: 25px;
   }
@@ -209,12 +293,24 @@
     padding-top: 4px;
   }
 }
-@container (width < 265px) {
+@container (width < 288px) {
   .sim-field-body {
     padding: 8px;
   }
-  .sim-field-presets {
-    grid-template-columns: minmax(0, 1fr);
+  .sim-field-controls button,
+  .sim-field-controls select,
+  .sim-field-team select {
+    font-size: 11px;
+    padding-inline: 3px;
+  }
+  .sim-field-controls.sim-field-object {
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr) 28px;
+  }
+  .sim-field-object button {
+    font-size: 16px;
+  }
+  .sim-health {
+    gap: 6px;
   }
 }
 .sim-field-body[aria-busy="true"] .sim-field-pitch button {

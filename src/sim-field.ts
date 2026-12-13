@@ -1,7 +1,41 @@
+import type { MatchConfig } from "./sim-match";
 import "./sim-field.css";
 
 type Point = { x: number; y: number };
-type Robot = Point & { id: string; yaw: number; active: boolean };
+type Team = "blue" | "red";
+type Mode = "active" | "static";
+type Robot = Point & {
+  id: string;
+  yaw: number;
+  active: boolean; // Telemetry source, not the mode of its simulator process.
+  team: Team;
+  mode: Mode;
+  fallen: boolean;
+  codeStatus: "inactive" | "starting" | "running" | "crashed";
+};
+
+const modeLabels = { active: "Рабочий", static: "Статичный" };
+const codeLabels = {
+  inactive: "Код отключён",
+  starting: "Код: запуск",
+  running: "Код запущен",
+  crashed: "Сбой кода",
+};
+const perTeam = 3;
+function robotName(id: string) {
+  return (id.startsWith("blue-") ? "Синий №" : "Красный №") + id.slice(-1);
+}
+
+function describe(r: Robot) {
+  return [
+    robotName(r.id),
+    modeLabels[r.mode],
+    codeLabels[r.codeStatus],
+    r.fallen ? "Упал" : "На ногах",
+    ...(r.active ? ["Источник телеметрии"] : []),
+  ].join(", ");
+}
+const modeOptions = `<option value="static">${modeLabels.static}</option><option value="active">${modeLabels.active}</option>`;
 
 export type WorldSnapshot = {
   field: { length: number; width: number };
@@ -13,7 +47,10 @@ export type WorldSnapshot = {
 
 export type SimRequest =
   | { type: "snapshot" }
-  | { type: "setRobotCount"; count: number }
+  | ({ type: "configureMatch" } & MatchConfig)
+  | { type: "addRobot"; team: Team; mode: Mode }
+  | { type: "removeRobot"; id: string }
+  | { type: "setRobotMode"; id: string; mode: Mode }
   | ({ type: "moveRobot"; id: string } & Point)
   | ({ type: "moveBall" } & Point)
   | { type: "applyPreset"; id: string }
@@ -26,12 +63,16 @@ export type SimFieldHandle = {
 };
 
 const markup = `
-  <div class="sim-field-heading"><strong>Поле</strong><span></span></div>
+  <div class="sim-field-heading">
+    <strong>Поле</strong>
+    <output aria-label="Роботов в командах"><span data-team="blue"></span><span data-team="red"></span></output>
+  </div>
   <div class="sim-field-body" hidden>
-    <div class="sim-field-team">
-      Роботов в команде
-      <button type="button" aria-label="Убрать робота">−</button>
-      <output aria-label="Количество роботов"></output>
+    <div class="sim-field-team" role="group" aria-label="Новый робот">
+      <select aria-label="Команда нового робота" title="Команда нового робота">
+        <option value="blue">Синие</option><option value="red">Красные</option>
+      </select>
+      <select aria-label="Режим нового робота" title="Запуск встроенного кода симулятора для нового робота">${modeOptions}</select>
       <button type="button" aria-label="Добавить робота">+</button>
     </div>
     <div class="sim-field-map">
@@ -50,10 +91,18 @@ const markup = `
     <div class="sim-field-feedback">
       <div role="alert"></div>
       <div role="status"></div>
+      <div class="sim-restart" hidden>Перезапуск: Статичный → Рабочий</div>
       <div class="sim-field-coordinates"></div>
     </div>
-    <div class="sim-field-controls">
+    <div class="sim-field-controls sim-field-object">
       <select aria-label="Объект на поле"></select>
+      <select aria-label="Режим выбранного робота" title="Рабочий запускает встроенный код симулятора">${modeOptions}</select>
+      <button type="button" aria-label="Удалить робота">−</button>
+    </div>
+    <div class="sim-field-controls sim-field-state">
+      <div class="sim-health" role="status" aria-atomic="true">
+        <span class="sim-code"></span><span class="sim-pose"></span>
+      </div>
       <button type="button" aria-label="Поставить на ноги" title="Поставить выбранного робота на ноги">На ноги</button>
     </div>
     <div class="sim-field-controls sim-field-presets">
@@ -71,9 +120,25 @@ const reasons = new Map([
   ["No clear starting position", "Нет свободной стартовой позиции."],
   ["Unknown simulated robot", "Этого робота уже нет на поле."],
   ["Unknown formation", "Расстановка недоступна."],
+  ["Team already has three K1s", "В этой команде уже три робота."],
   [
-    "Robot count must be an integer from 1 to 5",
-    "В команде может быть от 1 до 5 роботов.",
+    "Position occupied by a robot or the ball",
+    "Место занято роботом или мячом.",
+  ],
+  ["Unknown K1 team", "Команда не найдена."],
+  ["Expected static or active K1 mode", "Выбери рабочий или статичный режим."],
+  [
+    "Invalid match format or working selection",
+    "Проверь формат матча и число рабочих роботов.",
+  ],
+  ["Expected numeric coordinates", "Проверь координаты на поле."],
+  [
+    "Invalid simulation command or arguments",
+    "Неверная команда поля или её параметры.",
+  ],
+  [
+    "Keep at least one K1 in the simulation",
+    "На поле должен остаться хотя бы один робот.",
   ],
 ]);
 
@@ -103,8 +168,13 @@ function isValid(world: WorldSnapshot): boolean {
         Number.isFinite(r.yaw) &&
         typeof r.active === "boolean" &&
         typeof r.id === "string" &&
-        !!r.id &&
-        r.id !== "ball",
+        (r.team === "blue" || r.team === "red") &&
+        r.id.startsWith(r.team + "-") &&
+        /^(blue|red)-[1-3]$/.test(r.id) &&
+        (r.mode === "active" || r.mode === "static") &&
+        typeof r.fallen === "boolean" &&
+        typeof r.codeStatus === "string" &&
+        Object.hasOwn(codeLabels, r.codeStatus),
     ) &&
     new Set(world.robots.map((r) => r.id)).size === world.robots.length &&
     validPoint(world.ball) &&
@@ -170,16 +240,20 @@ export function mountSimField(
   host.append(root);
   const el = (selector: string) => root.querySelector<HTMLElement>(selector)!;
   const body = el(".sim-field-body");
-  const size = el(".sim-field-heading span");
+  const blueCount = el('output [data-team="blue"]');
+  const redCount = el('output [data-team="red"]');
   const pitch = el(".sim-field-pitch");
-  const count = el("output");
+  const restart = el(".sim-restart");
+  const code = el(".sim-code");
+  const pose = el(".sim-pose");
   const coords = el(".sim-field-coordinates");
   const map = el(".sim-field-map");
   const feedback = el('.sim-field-feedback [role="status"]');
   const alert = el('.sim-field-feedback [role="alert"]');
   const loading = el(".sim-field-loading");
-  const [remove, add, reset, apply] = root.querySelectorAll("button");
-  const [objects, presets] = root.querySelectorAll("select");
+  const [add, remove, reset, apply] = root.querySelectorAll("button");
+  const [team, initial, objects, mode, presets] =
+    root.querySelectorAll("select");
   const markers = new Map<string, HTMLButtonElement>();
   const events = new AbortController();
   const { signal } = events;
@@ -199,7 +273,19 @@ export function mountSimField(
       button.type = "button";
       button.dataset.entity = id;
       button.title = "Перетащите или двигайте стрелками · Shift для шага 0,5 м";
-      button.textContent = id === "ball" ? "" : id;
+      if (id !== "ball") {
+        button.textContent = id.slice(-1);
+        for (const [kind, symbol] of [
+          ["fall", "↓"],
+          ["crash", "!"],
+        ]) {
+          const badge = document.createElement("span");
+          badge.className = "sim-" + kind;
+          badge.setAttribute("aria-hidden", "true");
+          badge.textContent = symbol;
+          button.append(badge);
+        }
+      }
       pitch.append(button);
       markers.set(id, button);
     }
@@ -212,13 +298,17 @@ export function mountSimField(
     button.style.top = 50 - (100 * p.y) / field.width + "%";
   }
 
+  function update(element: HTMLElement, value: string) {
+    if (element.textContent !== value) element.textContent = value;
+  }
+
   function clearFeedback() {
     feedback.textContent = "";
     alert.textContent = "";
   }
 
   function readings(point: Point) {
-    const name = selected === "ball" ? "Мяч" : "№" + selected;
+    const name = selected === "ball" ? "Мяч" : robotName(selected);
     const values =
       name +
       "   X " +
@@ -233,7 +323,7 @@ export function mountSimField(
     body.hidden = !world;
     body.setAttribute("aria-busy", String(!!editing));
     if (!world) {
-      size.textContent = "";
+      blueCount.textContent = redCount.textContent = "";
       return;
     }
     const { robots, field, robotCount, ball } = world;
@@ -241,7 +331,7 @@ export function mountSimField(
       selected = robots.find((robot) => robot.active)!.id;
     const items = robots.map((robot) => ({
       id: robot.id,
-      label: "№" + robot.id + (robot.active ? " · активный" : " · пассивный"),
+      label: robotName(robot.id),
     }));
     items.push({ id: "ball", label: "Мяч" });
     options(objects, items);
@@ -249,18 +339,48 @@ export function mountSimField(
     options(presets, world.presets);
     pitch.style.aspectRatio = field.length + " / " + field.width;
     const dimensions = field.length + " × " + field.width + " м";
-    if (size.textContent !== dimensions) size.textContent = dimensions;
-    if (count.textContent !== String(robots.length))
-      count.textContent = String(robots.length);
+    pitch.title = "Размер поля: " + dimensions;
+    const player = robots.find((r) => r.id === selected);
+    const blue = robots.filter((r) => r.team === "blue").length;
+    const red = robots.length - blue;
+    const full = (team.value === "blue" ? blue : red) >= perTeam;
+    update(blueCount, "Синие " + blue + "/" + perTeam);
+    update(redCount, "Красные " + red + "/" + perTeam);
+    team.disabled = initial.disabled = !!editing;
+    add.title = full
+      ? "В команде уже три робота"
+      : "Добавить робота в выбранную команду";
+    remove.title = !player
+      ? "Выбери робота"
+      : robots.length <= robotCount.min
+        ? "Нужен хотя бы один робот"
+        : "Удалить: " + robotName(selected);
+    mode.disabled = !player;
+    mode.setAttribute("aria-disabled", String(!player || !!editing));
+    const wantedMode =
+      editing?.type === "setRobotMode" && editing.id === selected
+        ? editing.mode
+        : (player?.mode ?? "");
+    if (mode.value !== wantedMode) mode.value = wantedMode;
+    objects.title = player ? describe(player) : "Мяч";
+    restart.hidden = player?.codeStatus !== "crashed" || !!drag;
+    code.dataset.status = player?.codeStatus ?? "";
+    pose.classList.toggle("fallen", !!player?.fallen);
+    code.title =
+      player?.codeStatus === "crashed"
+        ? "Перезапуск: Статичный → Рабочий"
+        : "Встроенный код симулятора";
+    update(code, player ? codeLabels[player.codeStatus] : "Мяч");
+    update(pose, player ? (player.fallen ? "Упал" : "На ногах") : "");
     // Native disabled blurs the focused command, breaking repeated keyboard
     // use. Expose disabled semantics and guard handlers without ejecting focus.
     remove.setAttribute(
       "aria-disabled",
-      String(robots.length <= robotCount.min || !!editing),
+      String(!player || robots.length <= robotCount.min || !!editing),
     );
     add.setAttribute(
       "aria-disabled",
-      String(robots.length >= robotCount.max || !!editing),
+      String(full || robots.length >= robotCount.max || !!editing),
     );
     reset.setAttribute(
       "aria-disabled",
@@ -277,11 +397,14 @@ export function mountSimField(
     }
     for (const robot of robots) {
       const button = marker(robot.id);
-      button.setAttribute(
-        "aria-label",
-        "Робот №" + robot.id + (robot.active ? ", активный" : ", пассивный"),
-      );
-      button.classList.toggle("active", robot.active);
+      const label = describe(robot);
+      button.setAttribute("aria-label", label);
+      button.title =
+        label + ". Перетаскивай или двигай стрелками · Shift для шага 0,5 м";
+      button.dataset.team = robot.team;
+      button.dataset.mode = robot.mode;
+      button.classList.toggle("fallen", robot.fallen);
+      button.classList.toggle("crashed", robot.codeStatus === "crashed");
       button.style.setProperty("--heading", -robot.yaw + "rad");
       place(button, robot);
     }
@@ -322,8 +445,17 @@ export function mountSimField(
       if (!isValid(next))
         throw new Error("Симулятор вернул некорректное поле.");
       loading.textContent = "";
-      if (command.type === "resetRobot")
-        feedback.textContent = "№" + command.id + " снова на ногах";
+      if (
+        command.type === "resetRobot" &&
+        next.robots.some((r) => r.id === command.id && !r.fallen)
+      )
+        feedback.textContent = robotName(command.id) + " снова на ногах";
+      if (command.type === "addRobot") {
+        const added = next.robots.find(
+          (r) => !world?.robots.some((old) => r.id === old.id),
+        );
+        if (added) selected = added.id;
+      }
       if (command.type === "applyPreset")
         feedback.textContent = "Расстановка применена";
       world = next;
@@ -582,13 +714,20 @@ export function mountSimField(
         edit(command());
     };
   }
-  onCommand(remove, () => ({
-    type: "setRobotCount",
-    count: world!.robots.length - 1,
-  }));
+  team.onchange = () => {
+    clearFeedback();
+    render();
+  };
+  initial.onchange = clearFeedback;
+  mode.onchange = () => {
+    if (editing || selected === "ball" || paused || drag) return render();
+    edit({ type: "setRobotMode", id: selected, mode: mode.value as Mode });
+  };
+  onCommand(remove, () => ({ type: "removeRobot", id: selected }));
   onCommand(add, () => ({
-    type: "setRobotCount",
-    count: world!.robots.length + 1,
+    type: "addRobot",
+    team: team.value as Team,
+    mode: initial.value as Mode,
   }));
   onCommand(apply, () => ({ type: "applyPreset", id: presets.value }));
   onCommand(reset, () => ({ type: "resetRobot", id: selected }));

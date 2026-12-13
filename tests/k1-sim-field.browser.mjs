@@ -31,8 +31,20 @@ async function panel(t, width = 300, initiallyHidden = false) {
     document.body.append(host);
     window.testWorld = {
       field: { length: 14, width: 9 },
-      robotCount: { min: 1, max: 3 },
-      robots: [{ id: "1", x: -3.5, y: 2.25, yaw: Math.PI / 2, active: true }],
+      robotCount: { min: 1, max: 6 },
+      robots: [
+        {
+          id: "blue-1",
+          team: "blue",
+          mode: "active",
+          fallen: false,
+          codeStatus: "running",
+          x: -3.5,
+          y: 2.25,
+          yaw: Math.PI / 2,
+          active: true,
+        },
+      ],
       ball: { x: 0, y: 0 },
       presets: [
         { id: "kickoff", label: "Стартовые позиции" },
@@ -65,17 +77,36 @@ async function panel(t, width = 300, initiallyHidden = false) {
               ? window.rejectEdit
               : "Пересечение объектов",
           );
-        if (req.type === "setRobotCount") {
-          if (req.count < w.robots.length) w.robots.length = req.count;
-          else
-            w.robots.push({
-              id: String(req.count),
-              x: 3,
-              y: req.count - 1,
-              yaw: 0,
-              active: false,
-            });
+        if (req.type === "addRobot") {
+          const slot = [1, 2, 3].find(
+            (n) => !w.robots.some((r) => r.id === req.team + "-" + n),
+          );
+          if (!slot) throw new Error("Team already has three K1s");
+          w.robots.push({
+            id: req.team + "-" + slot,
+            team: req.team,
+            mode: req.mode,
+            active: false,
+            fallen: false,
+            codeStatus: req.mode === "static" ? "inactive" : "starting",
+            x: req.team === "blue" ? -2 : 3,
+            y: slot - 1,
+            yaw: 0,
+          });
         }
+        if (req.type === "removeRobot") {
+          if (w.robots.length === 1)
+            throw new Error("Keep at least one K1 in the simulation");
+          w.robots = w.robots.filter((r) => r.id !== req.id);
+          if (!w.robots.some((r) => r.active)) w.robots[0].active = true;
+        }
+        if (req.type === "setRobotMode") {
+          const robot = w.robots.find((r) => r.id === req.id);
+          robot.mode = req.mode;
+          robot.codeStatus = req.mode === "active" ? "starting" : "inactive";
+        }
+        if (req.type === "resetRobot")
+          w.robots.find((r) => r.id === req.id).fallen = false;
         if (req.type === "moveRobot") {
           const robot = w.robots.find((r) => r.id === req.id);
           // The model, not the optimistic pointer preview, has the last word.
@@ -87,7 +118,9 @@ async function panel(t, width = 300, initiallyHidden = false) {
       return structuredClone(w);
     });
   }, width);
-  await page.locator('.sim-field [data-entity="1"]').waitFor({ timeout: 4000 });
+  await page
+    .locator('.sim-field [data-entity="blue-1"]')
+    .waitFor({ timeout: 4000 });
   return page;
 }
 
@@ -105,7 +138,7 @@ const near = (a, b, tolerance = 1) =>
 test("place a robot and ball in world coordinates, reconcile with simulation, and use arrow keys", async (t) => {
   const page = await panel(t);
   const field = await pitch(page).boundingBox();
-  const first = entity(page, "1");
+  const first = entity(page, "blue-1");
   const ball = entity(page, "ball");
   const start = await center(first);
   near(start.x, field.x + field.width / 4);
@@ -122,7 +155,7 @@ test("place a robot and ball in world coordinates, reconcile with simulation, an
   await page.mouse.up();
   const move = (await edits(page))[0];
   assert.equal(move.type, "moveRobot");
-  assert.equal(move.id, "1");
+  assert.equal(move.id, "blue-1");
   near(move.x, 3.5, 0.1);
   near(move.y, -2.25, 0.1);
   near((await center(first)).y, field.y + field.height * (0.5 + 2 / 9));
@@ -141,7 +174,7 @@ test("place a robot and ball in world coordinates, reconcile with simulation, an
 
 test("cancel pointer gestures and recover the real position when the simulator rejects an edit", async (t) => {
   const page = await panel(t);
-  const first = entity(page, "1");
+  const first = entity(page, "blue-1");
   const start = await center(first);
   for (const reason of ["Escape", "blur", "pointercancel", "reject"]) {
     await page.mouse.move(start.x, start.y);
@@ -178,20 +211,23 @@ test("team size, passive selection, standing up, presets and a compact frame", a
   const page = await panel(t, 246);
   const root = page.locator(".sim-field");
   const add = root.getByRole("button", { name: "Добавить робота" });
-  const remove = root.getByRole("button", { name: "Убрать робота" });
+  const remove = root.getByRole("button", { name: "Удалить робота" });
   assert.ok(await remove.isDisabled());
   await add.click();
-  const second = entity(page, "2");
+  const second = entity(page, "blue-2");
   await second.click();
   assert.equal(await second.getAttribute("aria-pressed"), "true");
   await root.getByRole("button", { name: /Поставить на ноги/ }).click();
   assert.deepEqual((await edits(page)).slice(0, 2), [
-    { type: "setRobotCount", count: 2 },
-    { type: "resetRobot", id: "2" },
+    { type: "addRobot", team: "blue", mode: "static" },
+    { type: "resetRobot", id: "blue-2" },
   ]);
   await remove.click();
   assert.equal(await second.count(), 0);
-  assert.equal(await entity(page, "1").getAttribute("aria-pressed"), "true");
+  assert.equal(
+    await entity(page, "blue-1").getAttribute("aria-pressed"),
+    "true",
+  );
   await add.click();
   await add.click();
   assert.ok(await add.isDisabled());
@@ -222,18 +258,18 @@ test("world feed survives a transient error; disposal suppresses queued edits an
   await page
     .getByText("Стенд недоступен", { exact: false })
     .waitFor({ timeout: 3000 });
-  assert.equal(await entity(page, "1").isVisible(), false);
+  assert.equal(await entity(page, "blue-1").isVisible(), false);
   await page.evaluate(() => {
     window.offline = false;
     window.handle.refresh();
   });
-  await entity(page, "1").waitFor({ timeout: 3000 });
+  await entity(page, "blue-1").waitFor({ timeout: 3000 });
   await page.evaluate(() => {
     window.holdRead = true;
     window.handle.refresh();
   });
   await page.waitForFunction(() => !!window.releaseRead);
-  await entity(page, "1").press("ArrowLeft");
+  await entity(page, "blue-1").press("ArrowLeft");
   await page.evaluate(() => {
     window.handle.dispose();
     window.releaseRead();
@@ -245,14 +281,14 @@ test("world feed survives a transient error; disposal suppresses queued edits an
 test("drag and keyboard respect the different simulator boundary margins", async (t) => {
   const page = await panel(t);
   const field = await pitch(page).boundingBox();
-  const robot = entity(page, "1");
+  const robot = entity(page, "blue-1");
   const ball = entity(page, "ball");
   await robot.dragTo(pitch(page), { targetPosition: { x: 1, y: 1 } });
   await ball.dragTo(pitch(page), {
     targetPosition: { x: field.width - 1, y: field.height - 1 },
   });
   assert.deepEqual(await edits(page), [
-    { type: "moveRobot", id: "1", x: -6.7, y: 4.2 },
+    { type: "moveRobot", id: "blue-1", x: -6.7, y: 4.2 },
     { type: "moveBall", x: 6.85, y: -4.4 },
   ]);
   await ball.press("Shift+ArrowRight");
@@ -336,7 +372,7 @@ test("overlapping pitch markers pick the nearest centre, not the top stacking la
     window.handle.refresh();
   });
   const ball = entity(page, "ball");
-  const robot = entity(page, "1");
+  const robot = entity(page, "blue-1");
   const start = await center(ball);
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
@@ -356,7 +392,7 @@ test("overlapping pitch markers pick the nearest centre, not the top stacking la
   });
   const both = await center(robot);
   const object = page.getByRole("combobox", { name: "Объект на поле" });
-  for (const id of ["1", "ball"]) {
+  for (const id of ["blue-1", "ball"]) {
     await object.selectOption(id);
     await page.mouse.move(both.x, both.y);
     await page.mouse.down();
@@ -372,7 +408,7 @@ test("async team controls keep keyboard focus without repeating a command; annou
   const page = await panel(t, 246);
   const root = page.locator(".sim-field");
   const add = root.getByRole("button", { name: "Добавить робота" });
-  const remove = root.getByRole("button", { name: "Убрать робота" });
+  const remove = root.getByRole("button", { name: "Удалить робота" });
   await page.evaluate(() => {
     window.holdEdit = true;
   });
@@ -386,19 +422,19 @@ test("async team controls keep keyboard focus without repeating a command; annou
     window.holdEdit = false;
     window.releaseEdit();
   });
-  await entity(page, "2").waitFor();
+  await entity(page, "blue-2").waitFor();
   assert.ok(await add.evaluate((el) => document.activeElement === el));
   await page.keyboard.press("Space");
-  await entity(page, "3").waitFor();
+  await entity(page, "blue-3").waitFor();
   assert.ok(await add.isDisabled());
   assert.ok(await add.evaluate((el) => document.activeElement === el));
   await page.keyboard.press("Enter");
   assert.equal((await edits(page)).length, 2);
   await remove.focus();
   await page.keyboard.press("Enter");
-  await entity(page, "3").waitFor({ state: "detached" });
+  await entity(page, "blue-3").waitFor({ state: "detached" });
   assert.ok(await remove.evaluate((el) => document.activeElement === el));
-  await entity(page, "2").click();
+  await entity(page, "blue-2").click();
   const reset = root.getByRole("button", { name: "Поставить на ноги" });
   await reset.press("Enter");
   await root
@@ -441,13 +477,144 @@ test("in compact panels feedback is visible beside the pitch, survives polls and
     assert.ok(await root.evaluate((el) => el.clientWidth >= el.scrollWidth));
     await root
       .getByRole("combobox", { name: "Объект на поле" })
-      .selectOption("1");
+      .selectOption("blue-1");
     assert.equal(await alert.textContent(), "");
   }
   await page.evaluate(() => {
     window.rejectEdit = "Unexpected engine state 41";
   });
-  await entity(page, "1").press("ArrowLeft");
+  await entity(page, "blue-1").press("ArrowLeft");
   await alert.waitFor({ timeout: 1500 });
   assert.match(await alert.textContent(), /Unexpected engine state 41/);
+});
+
+test("add to either team, change mode, remove the selected telemetry source and reuse only its slot", async (t) => {
+  const page = await panel(t, 246);
+  const root = page.locator(".sim-field");
+  const add = root.getByRole("button", { name: "Добавить робота" });
+  const remove = root.getByRole("button", { name: "Удалить робота" });
+  const team = root.getByRole("combobox", { name: "Команда нового робота" });
+  const initial = root.getByRole("combobox", { name: "Режим нового робота" });
+  const current = root.getByRole("combobox", {
+    name: "Режим выбранного робота",
+  });
+  const objects = root.getByRole("combobox", { name: "Объект на поле" });
+  await team.selectOption("red");
+  await initial.selectOption("active");
+  await add.click();
+  assert.deepEqual((await edits(page)).at(-1), {
+    type: "addRobot",
+    team: "red",
+    mode: "active",
+  });
+  assert.equal(await objects.inputValue(), "red-1");
+  assert.equal(await current.inputValue(), "active");
+  assert.match(
+    await entity(page, "red-1").getAttribute("aria-label"),
+    /Красный №1.*рабочий.*запуск/i,
+  );
+  await current.selectOption("static");
+  assert.deepEqual((await edits(page)).at(-1), {
+    type: "setRobotMode",
+    id: "red-1",
+    mode: "static",
+  });
+  assert.match(
+    await entity(page, "red-1").getAttribute("aria-label"),
+    /статичный.*отключ/i,
+  );
+  await objects.selectOption("blue-1");
+  await current.selectOption("static");
+  assert.equal(await current.inputValue(), "static");
+  await remove.click();
+  assert.deepEqual((await edits(page)).at(-1), {
+    type: "removeRobot",
+    id: "blue-1",
+  });
+  assert.equal(await objects.inputValue(), "red-1");
+  assert.ok(await remove.isDisabled());
+  await add.click();
+  await add.click();
+  assert.ok(await add.isDisabled());
+  await team.selectOption("blue");
+  assert.ok(await add.isEnabled());
+  await add.click();
+  await add.click();
+  await add.click();
+  assert.ok(await add.isDisabled());
+  assert.equal(await root.locator("button[data-entity]").count(), 7);
+  await objects.selectOption("red-2");
+  await remove.click();
+  assert.equal(await entity(page, "red-2").count(), 0);
+  assert.equal(await entity(page, "red-3").count(), 1);
+  assert.ok(await add.isDisabled());
+  await team.selectOption("red");
+  await add.click();
+  assert.equal(await objects.inputValue(), "red-2");
+  await objects.selectOption("ball");
+  assert.ok(await remove.isDisabled());
+  assert.ok(await current.isDisabled());
+});
+
+test("fallen and crashed are independent, even when both affect the same red robot", async (t) => {
+  const page = await panel(t);
+  const root = page.locator(".sim-field");
+  const team = root.getByRole("combobox", { name: "Команда нового робота" });
+  await team.selectOption("red");
+  await root
+    .getByRole("combobox", { name: "Режим нового робота" })
+    .selectOption("active");
+  await root.getByRole("button", { name: "Добавить робота" }).click();
+  const marker = entity(page, "red-1");
+  const color = () =>
+    marker.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const normal = await color();
+  await page.evaluate(() => {
+    Object.assign(window.testWorld.robots[1], {
+      fallen: true,
+      codeStatus: "running",
+    });
+    window.handle.refresh();
+  });
+  const warning = await color();
+  assert.notEqual(warning, normal);
+  assert.match(await marker.getAttribute("aria-label"), /упал/i);
+  await page.evaluate(() => {
+    window.testWorld.robots[1].codeStatus = "crashed";
+    window.handle.refresh();
+  });
+  assert.match(await marker.getAttribute("aria-label"), /сбой.*упал/i);
+  assert.ok(await marker.locator(".sim-fall").isVisible());
+  assert.ok(await marker.locator(".sim-crash").isVisible());
+  const fault = await color();
+  assert.notEqual(fault, normal);
+  assert.notEqual(fault, warning);
+  await root.getByRole("button", { name: "Поставить на ноги" }).click();
+  assert.equal(await color(), fault);
+  assert.equal(await marker.locator(".sim-fall").isVisible(), false);
+  assert.equal(await marker.locator(".sim-crash").isVisible(), true);
+  await root
+    .getByRole("combobox", { name: "Режим выбранного робота" })
+    .selectOption("static");
+  await root
+    .getByRole("combobox", { name: "Режим выбранного робота" })
+    .selectOption("active");
+  assert.equal(await marker.locator(".sim-crash").isVisible(), false);
+  assert.deepEqual((await edits(page)).slice(-2), [
+    { type: "setRobotMode", id: "red-1", mode: "static" },
+    { type: "setRobotMode", id: "red-1", mode: "active" },
+  ]);
+  await page.evaluate(() => {
+    window.rejectEdit = "Mode rejected";
+  });
+  await root
+    .getByRole("combobox", { name: "Режим выбранного робота" })
+    .selectOption("static");
+  assert.equal(
+    await root
+      .getByRole("combobox", { name: "Режим выбранного робота" })
+      .inputValue(),
+    "active",
+  );
+  assert.match(await root.getByRole("alert").textContent(), /Mode rejected/);
 });
