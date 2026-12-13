@@ -106,6 +106,12 @@ footer {
   border-color: var(--robot-border);
   color: var(--robot-text);
 }
+.robot-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
 .robot small {
   display: block;
   color: var(--robot-muted);
@@ -493,40 +499,133 @@ tbody tr:nth-child(even) {
   color: var(--muted);
   font-size: 11px;
 }
-#connection {
+.sidebar {
   min-height: 0;
-  grid-template-columns: minmax(0, 1fr);
   overflow: auto;
-  display: grid;
-  place-items: center;
-  padding: 20px;
 }
-.connect-card {
-  width: min(440px, 100%);
+.k1-sidebar {
+  display: grid;
+  gap: 7px;
   min-width: 0;
   overflow-wrap: anywhere;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 22px;
 }
-#k1-profile-form,
-#k1-profile-form label {
+#k1-profile-form[hidden],
+#k1-ssh-working[hidden] {
+  display: none;
+}
+.k1-sidebar p:empty {
+  display: none;
+}
+.k1-robots {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.k1-robots:empty {
+  display: none;
+}
+.k1-robots > button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.k1-robots > button[aria-pressed="true"] {
+  border-color: var(--robot-border);
+  background: var(--robot-surface);
+}
+.k1-robots > button.live::before {
+  content: "●";
+  color: var(--led);
+  margin-right: 5px;
+}
+#k1-new-dialog form label {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+}
+#k1-new-dialog form select,
+#k1-new-dialog form input {
+  width: 100%;
+  min-width: 0;
+}
+#k1-new-error {
+  color: var(--notice);
+}
+.k1-robot-serial {
+  display: block;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.k1-robots small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+}
+.k1-manage-tabs {
   display: flex;
-  align-items: center;
   gap: 6px;
+  margin: 0 0 12px;
+}
+.k1-manage-tabs [aria-pressed="true"] {
+  border-color: var(--robot-border);
+  background: var(--robot-surface);
+}
+#k1-new-form[hidden],
+#k1-saved-form[hidden],
+#k1-delete-warning[hidden],
+#k1-profile[hidden] {
+  display: none;
+}
+.k1-sidebar p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+#k1-profile-form {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+#k1-profile-form label {
+  display: grid;
+  gap: 4px;
   min-width: 0;
 }
 #k1-profile {
   min-width: 0;
+  width: 100%;
   text-overflow: ellipsis;
 }
-.connect-card h1 {
-  font-size: 19px;
-  margin: 4px 0;
+.k1-sidebar button {
+  white-space: normal;
+  width: 100%;
 }
-.connect-card p {
-  color: var(--muted);
+#k1-ssh-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#k1-ssh-error {
+  color: var(--notice);
+  min-height: 1.25em;
+}
+.k1-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: k1-spin 0.8s linear infinite;
+}
+@keyframes k1-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .k1-spinner {
+    animation-duration: 2s;
+  }
 }
 footer {
   border-top: 1px solid var(--footer-line);
@@ -613,19 +712,35 @@ dialog form div {
 }
 @media (max-width: 940px) {
   .shell {
-    grid-template-columns: 46px minmax(0, 1fr);
+    grid-template-columns: clamp(46px, calc(100vw - 434px), 116px) minmax(
+        0,
+        1fr
+      );
   }
   .sidebar {
     padding: 8px 4px;
   }
-  .sidebar .side-label,
-  .robot span {
-    display: none;
-  }
   .robot {
-    display: block;
+    gap: 5px;
+    margin-bottom: 12px;
+    padding: 5px 4px;
+    white-space: normal;
+  }
+  .k1-robots > button {
+    padding-inline: 5px;
+  }
+}
+
+@media (max-width: 535px) {
+  .robot {
+    display: grid;
+    justify-items: center;
     text-align: center;
-    padding: 4px;
+    line-height: 1.15;
+  }
+  .k1-sidebar button {
+    overflow-wrap: anywhere;
+    padding-inline: 3px;
   }
 }
 

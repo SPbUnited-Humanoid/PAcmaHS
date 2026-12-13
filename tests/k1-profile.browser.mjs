@@ -111,9 +111,8 @@ async function withK1(action, options = {}) {
 }
 
 async function choose(page, id = "field-two") {
-  await page.locator('[data-page="connection"]').click();
-  await page.locator("#k1-profile").selectOption(id);
-  await page.locator("#k1-profile-form button").click();
+  await page.locator(`[data-k1-profile-id="${id}"]`).click();
+  await page.locator('#k1-profile-form button[type="submit"]').click();
 }
 const waitStatus = (p, s) =>
   p.waitForFunction(
@@ -127,17 +126,15 @@ const readouts = (page) => page.locator("[data-head-feedback]:visible");
 
 test("only a selected local K1 profile connects; disconnect clears samples and both statuses", () =>
   withK1(async (page) => {
-    await page.locator('[data-page="connection"]').click();
-    await page.locator("#k1-profile").selectOption("field-two");
+    await page.locator(`[data-k1-profile-id="${"field-two"}"]`).click();
     assert.deepEqual(await page.evaluate(() => window.requests), []);
-    await page.locator("#k1-profile-form button").click();
+    await page.locator('#k1-profile-form button[type="submit"]').click();
     await waitStatus(page, "K1 два · только чтение · заряд 42%");
     assert.deepEqual(await page.evaluate(() => window.requests[0]), [
       "k1_connect_pinned",
       { robotId: "field-two" },
     ]);
     await page.getByText("field-two_joint").waitFor();
-    await page.locator('[data-page="connection"]').click();
     await page.locator("#k1-stop").click();
     await waitStatus(page, "Нет подключения.");
     assert.equal(await page.getByText("field-two_joint").count(), 0);
@@ -212,7 +209,6 @@ test("Joints shows all 22 live axes, refreshes values and clears them on disconn
         .textContent(),
       "37",
     );
-    await page.locator('[data-page="connection"]').click();
     await page.locator("#k1-stop").click();
     await waitStatus(page, "Нет подключения.");
     assert.deepEqual(
@@ -267,7 +263,6 @@ test("Sensors updates IMU and odometry independently and clears them on disconne
     assert.equal(await odometry.isVisible(), true);
     await page.evaluate((v) => (window.control.imu = v), imu);
     await panel.getByText("9.812", { exact: true }).waitFor();
-    await page.locator('[data-page="connection"]').click();
     await page.locator("#k1-stop").click();
     await waitStatus(page, "Нет подключения.");
     assert.equal(await cells.count(), 0);
@@ -318,7 +313,6 @@ test("battery and joint freshness expire independently even with one unresolved 
         ),
         1,
       );
-      await page.locator('[data-page="connection"]').click();
       await page.locator("#k1-stop").click();
       await waitStatus(page, "Нет подключения.");
       await page.evaluate(() => window.finishPoll());
@@ -334,7 +328,6 @@ test("a failed disconnect hides readings without claiming success and allows ret
     async (page) => {
       await choose(page);
       await waitStatus(page, "заряд 42%");
-      await page.locator('[data-page="connection"]').click();
       await page.locator("#k1-stop").click();
       await waitStatus(page, "Отключение K1 не подтверждено");
       assert.equal(await page.getByText("field-two_joint").count(), 0);
@@ -370,7 +363,6 @@ test("poll errors update the connection page too; changed authoritative label wi
       await choose(page);
       await waitStatus(page, "field-two · новый K1 · только чтение");
       await waitStatus(page, "Нет свежих данных K1");
-      await page.locator('[data-page="connection"]').click();
       assert.equal(await page.locator("#k1-stop").isVisible(), true);
       assert.equal(await page.getByText("field-two_joint").count(), 0);
     },

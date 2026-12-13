@@ -115,7 +115,11 @@ test("native layout menu manages the same workspace and removes duplicate contro
     await native("select:current");
     await selected("select:current");
     await page.setViewportSize({ width: 800, height: 620 });
+    assert.equal(await page.locator("#connection").isVisible(), true);
     await native("connection");
+    await page.locator("#k1-new-dialog").waitFor();
+    assert.equal(await page.locator("#k1-new-form").isVisible(), true);
+    await page.locator("#k1-new-cancel").click();
     assert.equal(await page.locator("#connection").isVisible(), true);
     await native("demo");
     await page.waitForFunction(() => window.layoutMenu.demo);
@@ -146,7 +150,6 @@ test("native layout menu manages the same workspace and removes duplicate contro
     await native("select:p:0");
     await selected("select:p:0");
     await page.locator('[data-panel="head"]').waitFor();
-    await page.locator('[data-page="connection"]').click();
     await native(choice);
     await selected(choice);
     assert.equal(await page.locator("#dashboard").isVisible(), true);

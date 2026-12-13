@@ -28,3 +28,11 @@ jobs:
           node-version: "24"
       - name: Build and verify the K1 sidecar
         run: node scripts/build-k1-windows-reader.mjs
+
+  failure-summary:
+    needs: [loopback]
+    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/failure-summary.yml

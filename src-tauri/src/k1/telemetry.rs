@@ -204,6 +204,7 @@ pub(super) struct Telemetry {
     pub low_state: Option<Received<Box<LowState>>>,
     pub bridge_joints: Option<Received<BridgeJoints>>,
     pub bridge_low_state: Option<Received<BridgeLowState>>,
+    pub stock_preview: Option<Received<Option<f32>>>,
     pub bridge_camera: Option<Received<CameraFrame>>,
     pub bridge_odometry: Option<Received<Odometry>>,
     pub battery: Option<Received<Battery>>,

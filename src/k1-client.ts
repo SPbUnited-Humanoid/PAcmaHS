@@ -24,11 +24,17 @@ export type K1Snapshot = {
     source?: string | null;
   };
   profile?: { id: string; label: string };
+  stockPreviewAtMs?: number;
+  credentialWarning?: string;
   joints: Readout<JointReading[]>;
   camera: Readout<{ jpegBase64: string }>;
   odometry: Readout<{ x: number; y: number; theta: number }>;
   temperatures: Readout<{ index: number; celsius: number }[]>;
-  battery: Readout<{ percent: number; voltageV: number; currentA: number }>;
+  battery: Readout<{
+    percent: number;
+    voltageV: number | null;
+    currentA: number | null;
+  }>;
   head: { feedback: Readout<{ pitchRad: number; yawRad: number }> };
   imu: Readout<{ rpy: number[]; gyro: number[]; acc: number[] }>;
 };
@@ -60,14 +66,34 @@ export const canUseSimulator = isTauri;
 export const connectSimulator = (): Promise<K1Snapshot> =>
   invoke("k1_connect", { request: { source: "simulator" } });
 
-export type K1Profiles = {
-  profiles: { id: string; label: string }[];
-  readerAvailable: boolean;
+export type K1Profile = {
+  id: string;
+  label: string;
+  serialNumber?: string;
+  canPrepareBridges?: boolean;
 };
-
+export type K1Profiles = { profiles: K1Profile[]; readerAvailable: boolean };
+export const addK1Profile = (
+  label: string,
+  address: string,
+): Promise<K1Profile> => invoke("k1_add_profile", { label, address });
+export const renameK1Profile = (
+  robotId: string,
+  label: string,
+): Promise<K1Profile> => invoke("k1_rename_profile", { robotId, label });
+export const removeK1Profile = (robotId: string): Promise<void> =>
+  invoke("k1_remove_profile", { robotId });
+export const readK1Serial = (robotId: string): Promise<string | null> =>
+  invoke("k1_read_serial", { robotId });
 export const availableK1Profiles = (): Promise<K1Profiles | null> =>
   isTauri() ? invoke("k1_list_profiles") : Promise.resolve(null);
-export const connectK1Profile = (robotId: string): Promise<K1Snapshot> =>
-  invoke("k1_connect_pinned", { robotId });
+export type K1SshRequest =
+  { kind: "saved" } | { kind: "password"; username: string; password: string };
+
+export const connectK1Profile = (
+  robotId: string,
+  ssh?: K1SshRequest,
+): Promise<K1Snapshot> =>
+  invoke("k1_connect_pinned", ssh ? { robotId, ssh } : { robotId });
 export const currentK1Snapshot = (): Promise<K1Snapshot> =>
   invoke("k1_get_snapshot");

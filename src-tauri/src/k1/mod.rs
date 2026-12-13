@@ -3,12 +3,24 @@ mod dto;
 mod sdk;
 #[cfg(test)]
 mod simulator_contract;
+mod stock_status;
 mod studio;
 mod telemetry;
 
 pub use bindings::{RobotBindings, RobotChoice};
 pub use dto::*;
 pub use telemetry::{Battery, ImuReading, JointReading};
+
+pub fn read_studio_serial(host: std::net::Ipv4Addr) -> Option<String> {
+    if !host.is_private() {
+        return None;
+    }
+    studio::read_serial(host)
+}
+
+fn valid_robot_serial(value: &str) -> bool {
+    value.len() == 14 && value.bytes().all(|byte| byte.is_ascii_digit())
+}
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -95,6 +107,7 @@ impl K1Core {
             }) => match studio::StudioReader::start(*ip) {
                 Ok(reader) => Session::Studio {
                     profile: choice.clone(),
+                    host: *ip,
                     started: Instant::now(),
                     reader,
                 },
@@ -105,6 +118,52 @@ impl K1Core {
             None => Session::unavailable(Source::StockSdk, Reason::TargetIdentityUnverified, None),
         };
         Ok(session.snapshot())
+    }
+
+    pub fn selected_bridge(&self, robot_id: &str) -> Option<(Ipv4Addr, Instant)> {
+        let session = self.session();
+        match &*session {
+            Session::Studio {
+                profile,
+                host,
+                started,
+                ..
+            } if profile.id == robot_id => Some((*host, *started)),
+            _ => None,
+        }
+    }
+
+    pub fn connected_studio_bridge(&self, robot_id: &str) -> Option<(Ipv4Addr, Instant)> {
+        let session = self.session();
+        let Session::Studio {
+            profile,
+            host,
+            started,
+            reader,
+        } = &*session
+        else {
+            return None;
+        };
+        (profile.id == robot_id
+            && studio_snapshot(*started, &reader.state(), Instant::now())
+                .connection
+                .status
+                == ConnectionStatus::Connected)
+            .then_some((*host, *started))
+    }
+
+    pub fn rename_selected(&self, id: &str, profile: RobotChoice) {
+        let mut session = self.session();
+        match &mut *session {
+            Session::Studio {
+                profile: active, ..
+            }
+            | Session::Stock {
+                profile: Some(active),
+                ..
+            } if active.id == id => *active = profile,
+            _ => {}
+        }
     }
 
     pub fn disconnect(&self) -> K1Snapshot {
@@ -128,6 +187,7 @@ enum Session {
     },
     Studio {
         profile: RobotChoice,
+        host: Ipv4Addr,
         started: Instant,
         reader: studio::StudioReader,
     },
@@ -214,6 +274,7 @@ impl Session {
                 profile,
                 started,
                 reader,
+                ..
             } => {
                 let mut snapshot = studio_snapshot(*started, &reader.state(), Instant::now());
                 snapshot.profile = Some(profile.clone());
@@ -274,6 +335,41 @@ fn bridge_snapshot(
     };
     if let Some(reason) = state.stopped {
         return snapshot_for(ConnectionStatus::Disconnected, Some(reason));
+    }
+    if let Some(status) = &state.telemetry.stock_preview {
+        if now.duration_since(status.instant) >= LOW_STATE_TTL {
+            return snapshot_for(ConnectionStatus::Disconnected, Some(Reason::LowStateStale));
+        }
+        let mut snapshot = snapshot_for(ConnectionStatus::Connected, None);
+        snapshot.stock_preview_at_ms = Some(status.received_at_ms);
+        snapshot.battery = status.value.map_or(
+            Readout::Unavailable {
+                reason: Reason::NoBatterySample,
+            },
+            |percent| {
+                Readout::from_sample(
+                    Source::StockSdk,
+                    status,
+                    BatteryDisplay {
+                        percent,
+                        voltage_v: None,
+                        current_a: None,
+                    },
+                )
+            },
+        );
+        snapshot.camera = state
+            .telemetry
+            .bridge_camera
+            .as_ref()
+            .filter(|frame| now.duration_since(frame.instant) < LOW_STATE_TTL)
+            .map_or(
+                Readout::Unavailable {
+                    reason: Reason::NoCameraFrame,
+                },
+                |frame| Readout::from_sample(Source::StockSdk, frame, frame.value.clone()),
+            );
+        return snapshot;
     }
     let Some(joints) = &state.telemetry.bridge_joints else {
         return if now.duration_since(started) < FIRST_SAMPLE_TIMEOUT {
@@ -464,7 +560,7 @@ fn battery_readout(
     source: Source,
     telemetry: &Telemetry,
     live_now: Option<Instant>,
-) -> Readout<Battery> {
+) -> Readout<BatteryDisplay> {
     match &telemetry.battery {
         Some(received)
             if live_now.is_some_and(|now| now.duration_since(received.instant) >= BATTERY_TTL) =>
@@ -473,7 +569,7 @@ fn battery_readout(
                 reason: Reason::BatteryStale,
             }
         }
-        Some(received) => Readout::from_sample(source, received, received.value),
+        Some(received) => Readout::from_sample(source, received, received.value.into()),
         None => Readout::Unavailable {
             reason: Reason::NoBatterySample,
         },

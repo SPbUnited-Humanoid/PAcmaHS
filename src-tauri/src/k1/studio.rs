@@ -135,12 +135,18 @@ struct Channel {
 
 fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result<(), Reason> {
     let addr = SocketAddr::from((host, 8765));
-    let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|error| {
-        if cfg!(debug_assertions) {
-            eprintln!("K1 bridge TCP: {error}");
+    let tcp = match TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
+        Ok(tcp) => tcp,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut
+            ) =>
+        {
+            return read_stock(host, stop, state);
         }
-        Reason::SdkReaderStartFailed
-    })?;
+        Err(_) => return Err(Reason::SdkReaderStartFailed),
+    };
     read_bridge(tcp, host, stop, state)
 }
 
@@ -279,6 +285,111 @@ fn read_bridge(
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) => {}
             Err(_) => return Err(Reason::SdkReaderExited),
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn read_serial(host: Ipv4Addr) -> Option<String> {
+    let timeout = Duration::from_secs(2);
+    let deadline = Instant::now() + timeout;
+    let tcp =
+        TcpStream::connect_timeout(&SocketAddr::from((host, 51111)), Duration::from_millis(650))
+            .ok()?;
+    tcp.set_read_timeout(Some(SOCKET_TIMEOUT)).ok()?;
+    tcp.set_write_timeout(Some(SOCKET_TIMEOUT)).ok()?;
+    let stop = AtomicBool::new(false);
+    let transport = Transport {
+        stream: tcp,
+        stop: &stop,
+        handshake_deadline: Some(deadline),
+    };
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(512 * 1024))
+        .max_frame_size(Some(512 * 1024));
+    let (mut socket, _) = tungstenite::client::client_with_config(
+        format!("ws://{host}:51111/"),
+        transport,
+        Some(config),
+    )
+    .ok()?;
+    while Instant::now() < deadline {
+        match socket.read() {
+            Ok(Message::Binary(data)) => {
+                if let Some(serial) = super::stock_status::serial(&data) {
+                    return Some(serial);
+                }
+            }
+            Ok(Message::Ping(_)) => {
+                socket.flush().ok()?;
+            }
+            Ok(Message::Close(_)) => return None,
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+fn read_stock(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result<(), Reason> {
+    let fail = |_| Reason::SdkReaderStartFailed;
+    let tcp = TcpStream::connect_timeout(&SocketAddr::from((host, 51111)), Duration::from_secs(1))
+        .map_err(fail)?;
+    tcp.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(fail)?;
+    tcp.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(fail)?;
+    let transport = Transport {
+        stream: tcp,
+        stop,
+        handshake_deadline: Some(Instant::now() + Duration::from_secs(1)),
+    };
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(512 * 1024))
+        .max_frame_size(Some(512 * 1024));
+    let (mut socket, _) = tungstenite::client::client_with_config(
+        format!("ws://{host}:51111/"),
+        transport,
+        Some(config),
+    )
+    .map_err(|_| Reason::SdkReaderStartFailed)?;
+    socket.get_mut().handshake_deadline = None;
+    let mut next_camera = Instant::now();
+    while !stop.load(Ordering::Relaxed) {
+        let packet = match socket.read() {
+            Ok(Message::Binary(data)) => data,
+            Ok(Message::Ping(_)) => {
+                socket.flush().map_err(|_| Reason::SdkReaderExited)?;
+                continue;
+            }
+            Ok(Message::Close(_)) => break,
+            Ok(_) => continue,
+            Err(tungstenite::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => return Err(Reason::SdkReaderExited),
+        };
+        let now = Instant::now();
+        match super::stock_status::decode(&packet) {
+            Some(super::stock_status::Frame::Status { percent }) => {
+                state.lock().unwrap().telemetry.stock_preview = Some(Received::new(percent, now));
+            }
+            Some(super::stock_status::Frame::Jpeg(jpeg)) if now >= next_camera => {
+                let frame = CameraFrame {
+                    jpeg_base64: BASE64.encode(jpeg),
+                };
+                state.lock().unwrap().telemetry.bridge_camera = Some(Received::new(frame, now));
+                next_camera = now + Duration::from_millis(250);
+            }
+            _ => {}
         }
     }
     Ok(())
