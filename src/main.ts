@@ -1003,7 +1003,9 @@ function uncertain(message: string): void {
   sessionStatus(message);
   element("state").dataset.mode = "error";
   if (newTarget) settleNewRobot(newTarget, false, message);
-  disconnect.hidden = false; // The operation may have failed before the reader was stopped.
+  // Only external readers can be disconnected independently. A managed
+  // simulator owns both Docker and its reader, including failed stops.
+  disconnect.hidden = simulator.managed;
   simulator.lost(message);
 }
 
@@ -1116,7 +1118,7 @@ function publishLive(
         ? label
         : id + " · " + next.profile.label;
   }
-  disconnect.hidden = false;
+  disconnect.hidden = simulator.managed;
   if (next.connection.status === "connecting") {
     applyLive(id === null && next.simulatorPlayer ? next : null);
     showLiveStatus(next);

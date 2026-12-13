@@ -395,12 +395,14 @@ test("managed K1 starts only on request, uses a temporary palette and stops both
     );
   const bg = await surfaces();
   await page.locator("#simulator-stop").waitFor();
+  assert.equal(await page.locator("#k1-stop").isVisible(), false);
   assert.deepEqual(
     (await commands(page)).filter((cmd) => cmd !== "k1_sim_status"),
     ["k1_sim_start"],
   );
   await run(page);
   await page.locator("#simulator-panel .sim-field-pitch").waitFor();
+  assert.equal(await page.locator("#k1-stop").isVisible(), false);
   await page.getByRole("button", { name: "Поставить на ноги" }).click();
   await page.waitForFunction(() =>
     window.calls.some(
@@ -651,6 +653,7 @@ test("a failed stop offers cleanup again and never switches to hardware", async 
   assert.equal(await page.locator("html[data-simulator]").count(), 0);
   assert.equal(await page.locator("#simulator-panel").isVisible(), false);
   assert.equal(await page.locator("#k1-simulator").isVisible(), false);
+  assert.equal(await page.locator("#k1-stop").isVisible(), false);
   await page.evaluate(() => (window.failedStop = false));
   await page.locator("#simulator-stop").click();
   await stopped(page);
@@ -665,6 +668,7 @@ test("an external read-only source uses the palette but owns no process or field
   assert.equal(await page.locator("#simulator-match").isVisible(), false);
   assert.equal(await page.locator("#simulator-start").isVisible(), false);
   await page.locator("#simulator-cancel").click();
+  assert.equal(await page.locator("#simulator-stop").isVisible(), false);
   await page.locator("#k1-stop").click();
   await stopped(page);
   assert.ok(!(await commands(page)).some((m) => m.startsWith("k1_sim_")));
