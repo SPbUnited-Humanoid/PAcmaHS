@@ -69,14 +69,6 @@ jobs:
         env:
           PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
         run: node scripts/ci-test-scope.mjs rust
-      - name: Check the real K1 simulator and desktop reader
-        if: runner.os == 'Linux'
-        run: make sim-smoke sim-test sim-measure sim-movement sim-odometry
-      - name: Check wide and compact panels with real simulator data
-        if: runner.os == 'Linux'
-        run: |
-          npm exec --no -- playwright install --with-deps webkit
-          make sim-panels PACMAHS_BROWSER=webkit
 
   layout:
     if: inputs.browser

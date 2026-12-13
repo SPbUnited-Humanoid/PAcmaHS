@@ -8,11 +8,20 @@ const sections = [
   "k1",
   "dualsense",
   "sim",
+  "simUi",
   "installer",
   "release",
   "nativeUi",
 ];
-const browserSections = ["ui", "k1", "dualsense", "sim", "release", "nativeUi"];
+const browserSections = [
+  "ui",
+  "k1",
+  "dualsense",
+  "sim",
+  "simUi",
+  "release",
+  "nativeUi",
+];
 const rustSections = ["k1", "dualsense", "sim", "release", "nativeUi"];
 
 export function testScope(name) {
@@ -80,6 +89,8 @@ export function changedScopes(paths) {
       scopes = ["installer"];
     else if (/^src\/(?:main\.ts|ui\/shell\.ts)$/.test(path))
       scopes = ["ui", "k1", "dualsense", "sim", "release"];
+    else if (/^src\/(?:workspace\.css$|themes\/)/.test(path))
+      scopes = ["ui", "simUi"];
     else if (/^(src\/|index\.html$)/.test(path)) scopes = ["ui"];
     else if (
       /^(?:docs\/|\.agents\/|\.github\/(?:ISSUE_TEMPLATE\/|pull_request_template\.md$)|README\.md$|CHANGELOG\.md$|AGENTS\.md$|\.graphifyignore$|\.gitignore$)/.test(
@@ -143,6 +154,9 @@ export function scopedFiles(names, kind, scopes) {
         (scopes.includes(all) ||
           section === all ||
           scopes.includes(section) ||
+          (section === "sim" &&
+            kind === "browser" &&
+            scopes.includes("simUi")) ||
           (section === "ui" && scopes.includes("nativeUi")))
       );
     })

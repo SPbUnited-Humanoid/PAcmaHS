@@ -41,7 +41,7 @@ jobs:
       - name: Verify the simulation, motion, odometry and desktop telemetry
         env:
           PACMAHS_BROWSER: webkit
-        run: make sim-smoke sim-movement sim-odometry sim-test sim-panels
+        run: make sim-smoke sim-movement sim-odometry sim-test sim-measure sim-panels
       - name: Verify managed simulator field controls
         if: hashFiles('sim/k1/world.test.mjs') != ''
         env:

@@ -13,7 +13,7 @@ import {
 
 test("isolated UI, simulator, DualSense, robot and package changes have bounded scope", () => {
   for (const [file, expected] of [
-    ["src/workspace.css", ["ui"]],
+    ["src/workspace.css", ["ui", "simUi"]],
     ["src/sim-field.ts", ["sim"]],
     ["sim/k1/world.hpp", ["sim"]],
     ["src-tauri/src/k1_sim/runtime.rs", ["sim"]],
@@ -34,7 +34,7 @@ test("isolated UI, simulator, DualSense, robot and package changes have bounded 
       "sim/k1/main.cpp",
       "src/dualsense.ts",
     ]),
-    ["ui", "dualsense", "sim"],
+    ["ui", "dualsense", "sim", "simUi"],
   );
 });
 
@@ -145,4 +145,43 @@ test("PR test workflows have no path filter and push calls their reusable jobs",
   }
   assert.match(workflow("push-check"), /push:\n    branches: \["\*\*"\]/);
   assert.match(workflow("code-tests"), /default: '\["all"\]'/);
+});
+
+test("shared simulator UI gets browser coverage without invoking Rust or Docker", () => {
+  const scopes = changedScopes(["src/workspace.css"]);
+  assert.equal(dispatch(scopes).browser, true);
+  assert.equal(dispatch(scopes).simulator, false);
+  assert.equal(dispatch(scopes).rust, false);
+  assert.deepEqual(
+    scopedFiles(
+      ["k1-layout.browser.mjs", "k1-simulator.browser.mjs"],
+      "browser",
+      scopes,
+    ),
+    ["k1-layout.browser.mjs", "k1-simulator.browser.mjs"],
+  );
+  assert.deepEqual(scopedFiles(["k1-simulator.test.mjs"], "unit", scopes), []);
+});
+
+test("real simulator checks run once and only from the dedicated workflow", () => {
+  const read = (file) =>
+    readFileSync(
+      new URL("../.github/workflows/" + file + ".yml", import.meta.url),
+      "utf8",
+    );
+  assert.doesNotMatch(read("code-tests"), /make [^\n]*sim-/);
+  assert.match(
+    read("push-check"),
+    /if: needs\.scope\.outputs\.simulator == 'true'\n[\s\S]*?uses: \.\/\.github\/workflows\/k1-soccer\.yml/,
+  );
+  const sim = read("k1-soccer");
+  for (const target of [
+    "sim-smoke",
+    "sim-movement",
+    "sim-odometry",
+    "sim-test",
+    "sim-measure",
+    "sim-panels",
+  ])
+    assert.match(sim, new RegExp("\\b" + target + "\\b"));
 });
