@@ -40,17 +40,35 @@ function describe(r: Robot) {
 }
 const modeOptions = `<option value="static">${modeLabels.static}</option><option value="active">${modeLabels.active}</option>`;
 
+const cameraRates = [5, 10, 15, 20, 25, 30];
+const speeds = [25, 50, 100, 150, 200];
+const decimal = new Intl.NumberFormat("ru", { maximumFractionDigits: 2 });
+const times = (number: number) => "×" + decimal.format(number);
+const slowHint =
+  "Симуляция медленнее заданной: не хватает времени на физику и рендер. Запланированные кадры не пропускаются. Снизьте FPS камеры или скорость симуляции.";
+
+type Timing = {
+  cameraFps: number;
+  speedPercent: number;
+  actualFps: number | null;
+  actualFactor: number | null;
+  limited: boolean;
+  camera: boolean;
+};
+
 export type WorldSnapshot = {
   field: { length: number; width: number };
   robots: Robot[];
   ball: Point;
   robotCount: { min: number; max: number };
   telemetrySource?: SimulatorPlayer;
+  timing?: Timing;
   presets: { id: string; label: string }[];
 };
 
 export type SimRequest =
   | { type: "snapshot" }
+  | { type: "setTiming"; cameraFps: number; speedPercent: number }
   | ({ type: "configureMatch" } & MatchConfig)
   | { type: "addRobot"; team: Team; mode: Mode }
   | { type: "removeRobot"; id: string }
@@ -72,6 +90,18 @@ const markup = `
     <output aria-label="Роботов в командах"><span data-team="blue"></span><span data-team="red"></span></output>
   </div>
   <div class="sim-field-body" hidden>
+    <div class="sim-timing" aria-label="Темп симулятора" hidden>
+      <label>Скорость <select data-sim-speed aria-label="Скорость симуляции">
+        ${speeds.map((speed) => `<option value="${speed}">${times(speed / 100)}</option>`).join("")}
+      </select></label>
+      <label>Кадров/с модели <select data-sim-camera-rate aria-label="Кадров на секунду симуляции">
+        ${cameraRates.map((rate) => `<option value="${rate}">${rate}</option>`).join("")}
+      </select></label>
+      <div class="sim-timing-rate">
+        <output data-sim-rate aria-label="Фактическая скорость и FPS симулятора"></output>
+        <span class="sim-timing-warning" tabindex="0" aria-label="${slowHint}" title="${slowHint}" hidden>⚠ Темп ниже заданного</span>
+      </div>
+    </div>
     <div class="sim-field-team" role="group" aria-label="Новый робот">
       <select aria-label="Команда нового робота" title="Команда нового робота">
         <option value="blue">Синие</option><option value="red">Красные</option>
@@ -257,7 +287,17 @@ export function mountSimField(
   const loading = el(".sim-field-loading");
   const [add, remove, reset, apply] = root.querySelectorAll("button");
   const [team, initial, objects, mode, presets] =
-    root.querySelectorAll("select");
+    root.querySelectorAll<HTMLSelectElement>(
+      "select:not([data-sim-speed]):not([data-sim-camera-rate])",
+    );
+  const timingRow = el(".sim-timing");
+  const actual = el("[data-sim-rate]");
+  const warning = el(".sim-timing-warning");
+  const speed = root.querySelector<HTMLSelectElement>("[data-sim-speed]")!;
+  const cameraRate = root.querySelector<HTMLSelectElement>(
+    "[data-sim-camera-rate]",
+  )!;
+
   const markers = new Map<string, HTMLButtonElement>();
   const events = new AbortController();
   const { signal } = events;
@@ -323,6 +363,45 @@ export function mountSimField(
     if (coords.textContent !== values) coords.textContent = values;
   }
 
+  function renderTiming(timing: Timing | undefined) {
+    const valid =
+      timing &&
+      speeds.includes(timing.speedPercent) &&
+      cameraRates.includes(timing.cameraFps) &&
+      typeof timing.camera === "boolean" &&
+      typeof timing.limited === "boolean";
+    timingRow.hidden = !valid;
+    root.toggleAttribute("data-has-timing", !!valid);
+    if (!valid) return;
+    const requested = editing?.type === "setTiming" ? editing : timing;
+    if (+speed.value !== requested.speedPercent)
+      speed.value = String(requested.speedPercent);
+    if (+cameraRate.value !== requested.cameraFps)
+      cameraRate.value = String(requested.cameraFps);
+    speed.setAttribute("aria-disabled", String(!!editing));
+    cameraRate.setAttribute(
+      "aria-disabled",
+      String(!!editing || !timing.camera),
+    );
+    warning.hidden = !timing.limited;
+    timingRow.classList.toggle("limited", timing.limited);
+    const validMetric = (n: unknown): n is number =>
+      typeof n === "number" && Number.isFinite(n) && n >= 0;
+    const rate = validMetric(timing.actualFps)
+      ? decimal.format(timing.actualFps)
+      : "—";
+    const factor = validMetric(timing.actualFactor)
+      ? times(timing.actualFactor)
+      : "—";
+    update(
+      actual,
+      timing.camera
+        ? `${rate} FPS · факт. ${factor}`
+        : `Камера выключена · факт. ${factor}`,
+    );
+    timingRow.title = timing.limited ? slowHint : "";
+  }
+
   function render() {
     body.hidden = !world;
     body.setAttribute("aria-busy", String(!!editing));
@@ -331,6 +410,7 @@ export function mountSimField(
       return;
     }
     const { robots, field, robotCount, ball } = world;
+    renderTiming(world.timing);
     if (!position(world, selected))
       selected = robots.find((robot) => robot.active)!.id;
     const items = robots.map((robot) => ({
@@ -726,6 +806,18 @@ export function mountSimField(
   mode.onchange = () => {
     if (editing || selected === "ball" || paused || drag) return render();
     edit({ type: "setRobotMode", id: selected, mode: mode.value as Mode });
+  };
+  const changeTiming = () => {
+    if (!world?.timing || editing || paused || drag) return render();
+    const cameraFps = Number(cameraRate.value);
+    const speedPercent = Number(speed.value);
+    if (cameraRates.includes(cameraFps) && speeds.includes(speedPercent))
+      edit({ type: "setTiming", cameraFps, speedPercent });
+  };
+  speed.onchange = changeTiming;
+  cameraRate.onchange = () => {
+    if (!world?.timing?.camera) return render();
+    changeTiming();
   };
   onCommand(remove, () => ({ type: "removeRobot", id: selected }));
   onCommand(add, () => ({

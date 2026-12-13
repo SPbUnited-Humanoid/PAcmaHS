@@ -77,6 +77,11 @@ async function panel(t, width = 300, initiallyHidden = false) {
               ? window.rejectEdit
               : "Пересечение объектов",
           );
+        if (req.type === "setTiming")
+          Object.assign(w.timing, {
+            cameraFps: req.cameraFps,
+            speedPercent: req.speedPercent,
+          });
         if (req.type === "addRobot") {
           const slot = [1, 2, 3].find(
             (n) => !w.robots.some((r) => r.id === req.team + "-" + n),
@@ -617,4 +622,38 @@ test("fallen and crashed are independent, even when both affect the same red rob
     "active",
   );
   assert.match(await root.getByRole("alert").textContent(), /Mode rejected/);
+});
+
+test("timing settings are independent and overload explains reduced speed", async (t) => {
+  const page = await panel(t, 235);
+  await page.evaluate(() => {
+    window.testWorld.timing = {
+      cameraFps: 5,
+      speedPercent: 100,
+      actualFps: 4.7,
+      actualFactor: 0.94,
+      limited: true,
+      camera: true,
+    };
+    window.handle.refresh();
+  });
+  const slow = page.locator(".sim-timing-warning");
+  await slow.waitFor();
+  assert.match(await slow.getAttribute("title"), /кадры не пропускаются/);
+  assert.match(await page.locator("[data-sim-rate]").innerText(), /4,7 FPS/);
+  await page
+    .getByLabel("Скорость симуляции", { exact: true })
+    .selectOption("50");
+  await page.waitForFunction(() => window.testWorld.timing.speedPercent === 50);
+  await page.getByLabel("Кадров на секунду симуляции").selectOption("15");
+  await page.waitForFunction(() => window.testWorld.timing.cameraFps === 15);
+  assert.deepEqual(await edits(page), [
+    { type: "setTiming", cameraFps: 5, speedPercent: 50 },
+    { type: "setTiming", cameraFps: 15, speedPercent: 50 },
+  ]);
+  await page.evaluate(() => {
+    window.testWorld.timing.limited = false;
+    window.handle.refresh();
+  });
+  await slow.waitFor({ state: "hidden" });
 });
