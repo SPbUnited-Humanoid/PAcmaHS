@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { lstatSync, readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { bridge } from "./bridge.mjs";
 import { measure } from "./measure.mjs";
@@ -14,13 +16,29 @@ const camera = args.includes("--camera");
 const managed = args.includes("--control");
 const image =
   process.env.PACMAHS_SIM_IMAGE ||
-  (managed ? "pacmahs-k1:desktop-control-v1" : "pacmahs-k1:sim");
+  (managed ? "pacmahs-k1:desktop-control-v2" : "pacmahs-k1:sim");
 if (!/^[a-z0-9][a-z0-9._/-]*:[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(image))
   throw new Error("PACMAHS_SIM_IMAGE must name a tagged local image");
 const name =
   (managed && process.env.PACMAHS_SIM_NAME) || "pacmahs-sim-" + randomUUID();
 if (!/^pacmahs-sim-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(name))
   throw new Error("Invalid managed K1 simulator name");
+const cidFile = managed && process.env.PACMAHS_SIM_CID_FILE;
+if (cidFile && !isAbsolute(cidFile))
+  throw new Error("The K1 container ID path must be absolute");
+
+function ownedContainer() {
+  if (!cidFile) return name;
+  try {
+    const file = lstatSync(cidFile);
+    if (!file.isFile() || file.size < 64 || file.size > 66) return;
+    const id = readFileSync(cidFile, "utf8").trim();
+    if (/^[0-9a-f]{64}$/.test(id)) return id;
+  } catch {
+    // The Rust owner can recover a missing CID via its private session label.
+  }
+}
+
 const server = await bridge({ camera });
 const sim = spawn(
   "docker",
@@ -28,7 +46,10 @@ const sim = spawn(
     "run",
     "--rm",
     "--init",
-    ...(managed ? ["--pull=never", "-i"] : []),
+    ...(managed
+      ? ["--pull=never", "-i", "--label", "io.pacmahs.sim-session=" + name]
+      : []),
+    ...(cidFile ? ["--cidfile", cidFile] : []),
     "--network",
     "none",
     "--read-only",
@@ -55,9 +76,11 @@ let initialized = !managed;
 let fallback;
 function stopContainer() {
   if (sim.exitCode !== null || sim.signalCode !== null) return;
-  if (ready || (managed && initialized)) {
+  const target =
+    ready || (managed && initialized) ? ownedContainer() : undefined;
+  if (target) {
     // Terminating docker.exe alone can leave a running container on Windows.
-    spawn("docker", ["stop", "-t", "2", name], {
+    spawn("docker", ["stop", "-t", "2", target], {
       stdio: "ignore",
       windowsHide: true,
     }).on("error", () => sim.kill("SIGTERM"));

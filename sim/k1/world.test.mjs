@@ -1,9 +1,12 @@
 // Real Docker acceptance test. Run separately from the no-Docker unit suite:
 // PACMAHS_SIM_IMAGE=pacmahs-k1:sim node --test sim/k1/world.test.mjs
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { on, once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -12,6 +15,8 @@ import { channels } from "./cdr.mjs";
 
 function launch(t) {
   const name = "pacmahs-sim-" + randomUUID();
+  const directory = mkdtempSync(join(tmpdir(), "pacmahs-sim-test-"));
+  const cidFile = join(directory, "container.id");
   const child = spawn(
     process.execPath,
     [
@@ -21,18 +26,23 @@ function launch(t) {
       "--control",
     ],
     {
-      env: { ...process.env, PACMAHS_SIM_NAME: name },
+      env: {
+        ...process.env,
+        PACMAHS_SIM_NAME: name,
+        PACMAHS_SIM_CID_FILE: cidFile,
+      },
       stdio: ["pipe", "pipe", "inherit"],
     },
   );
   const closed = once(child, "close");
   t.after(() => {
     if (child.exitCode === null) child.kill("SIGTERM");
+    rmSync(directory, { recursive: true, force: true });
   });
   const lines = createInterface({ input: child.stdout })[
     Symbol.asyncIterator
   ]();
-  return { child, name, lines, closed };
+  return { child, name, lines, closed, cidFile };
 }
 
 function near(point, x, y) {
@@ -43,8 +53,21 @@ test(
   "Managed K1 field edits survive real physics steps without a second telemetry source",
   { timeout: 60000 },
   async (t) => {
-    const { child, name, lines, closed } = launch(t);
+    const { child, name, lines, closed, cidFile } = launch(t);
     assert.equal((await lines.next()).value, "K1-SIM " + name);
+    const idFromDocker = readFileSync(cidFile, "utf8").trim();
+    assert.match(idFromDocker, /^[0-9a-f]{64}$/);
+    const label = execFileSync(
+      "docker",
+      [
+        "inspect",
+        "--format",
+        '{{index .Config.Labels "io.pacmahs.sim-session"}}',
+        idFromDocker,
+      ],
+      { encoding: "utf8", timeout: 5000 },
+    ).trim();
+    assert.equal(label, name);
     let id = 0;
     async function send(request, reject = false) {
       child.stdin.write(JSON.stringify({ id: ++id, request }) + "\n");
