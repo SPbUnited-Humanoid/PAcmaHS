@@ -299,6 +299,9 @@ pub async fn install_app_update(app: AppHandle, state: State<'_, Updates>) -> Re
         ) {
             return Err("Отключись от робота перед установкой.".into());
         }
+        if app.state::<crate::k1_sim::Simulator>().active() {
+            return Err("Останови симулятор перед установкой.".into());
+        }
         *installing = true;
     }
     if update.install(bytes).is_err() {

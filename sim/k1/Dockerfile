@@ -15,7 +15,7 @@ COPY sources.py .
 RUN python sources.py
 COPY walk_weights.py .
 RUN python walk_weights.py
-COPY main.cpp camera.hpp walk.hpp odometry.hpp ./
+COPY main.cpp camera.hpp walk.hpp odometry.hpp world.hpp ./
 RUN g++ -std=c++20 -O2 -pthread -DK1SIM_SOURCE_DIR='"/sim"' -Iupstream -I/deps/mujoco/include \
     main.cpp upstream/module/Simulation/src/SimCore.cpp \
     /deps/mujoco/libmujoco.so.3.10.0 -lyaml-cpp -lEGL -ljpeg -lcrypto -o k1

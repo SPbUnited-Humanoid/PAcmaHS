@@ -45,6 +45,8 @@ export const graphite = {
     "--connected": "#70dd98",
     "--save-error": "#ffc391",
     "--warning": "#ffd077",
+    "--sim-blue": "#81bbff",
+    "--sim-red": "#f0acbe",
     "--error": "#ff8885",
     "--plot-grid": "#343237",
     "--plot-axis": "#45434a",

@@ -89,6 +89,7 @@ export function panelContent(
   status: StatusTab,
   snapshot: K1Snapshot | null,
 ): string {
+  if (id === "simulator") return "";
   if (id === "behavior") return behaviorMapPanel(demo);
   if (id === "motors") return '<div class="mi"></div>';
   if (id === "joints") {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <jpeglib.h>
@@ -18,6 +19,7 @@ class HeadCamera {
     mjvOption options{};
     mjvScene scene{};
     mjrContext renderer{};
+    std::vector<bool> hidden_roots;
     std::vector<unsigned char> pixels = std::vector<unsigned char>(width * height * 3);
 
 public:
@@ -25,8 +27,7 @@ public:
         if (!gl.valid()) throw std::runtime_error("EGL offscreen context unavailable");
         mjv_defaultCamera(&camera);
         camera.type = mjCAMERA_FIXED;
-        camera.fixedcamid = mj_name2id(model, mjOBJ_CAMERA, "head");
-        if (camera.fixedcamid < 0) throw std::runtime_error("missing K1 head camera");
+        select(model, "");
         mjv_defaultOption(&options);
         mjv_defaultScene(&scene);
         mjv_makeScene(model, &scene, 2000);
@@ -40,8 +41,28 @@ public:
         mjv_freeScene(&scene);
     }
 
+    void select(const mjModel* model, const std::string& prefix) {
+        camera.fixedcamid = mj_name2id(model, mjOBJ_CAMERA, (prefix + "head").c_str());
+        if (camera.fixedcamid < 0) throw std::runtime_error("missing K1 head camera");
+    }
+
+    void set_hidden(int root, bool hidden) {
+        if (root < 0) throw std::runtime_error("Missing K1 root body");
+        if (root >= static_cast<int>(hidden_roots.size())) hidden_roots.resize(root + 1);
+        hidden_roots[root] = hidden;
+    }
+
     std::string capture(const mjModel* model, mjData* data) {
         mjv_updateScene(model, data, &options, nullptr, &camera, mjCAT_ALL, &scene);
+        // Cull parked bodies from the render list, not the physics model.
+        if (!hidden_roots.empty()) {
+            auto* end = std::remove_if(scene.geoms, scene.geoms + scene.ngeom, [&](const mjvGeom& g) {
+                if (g.objtype != mjOBJ_GEOM || g.objid < 0) return false;
+                const int root = model->body_rootid[model->geom_bodyid[g.objid]];
+                return root >= 0 && root < static_cast<int>(hidden_roots.size()) && hidden_roots[root];
+            });
+            scene.ngeom = static_cast<int>(end - scene.geoms);
+        }
         scene.flags[mjRND_SHADOW] = 0;
         scene.flags[mjRND_REFLECTION] = 0;
         const mjrRect rect{0, 0, width, height};

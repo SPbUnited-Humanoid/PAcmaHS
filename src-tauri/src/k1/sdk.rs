@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use super::bindings::Participant;
-use super::dto::{Reason, SdkTarget};
+use super::dto::{Reason, SdkTarget, SimulatorPlayer};
 use super::telemetry::{Telemetry, parse_frame, read_frame};
 
 const READER_ENV: &str = "PACMAHS_K1_SDK_READER";
@@ -14,6 +14,7 @@ const READER_ENV: &str = "PACMAHS_K1_SDK_READER";
 #[derive(Default)]
 pub(super) struct ReaderState {
     pub telemetry: Telemetry,
+    pub simulator_player: Option<(SimulatorPlayer, Instant)>,
     pub stopped: Option<Reason>,
 }
 

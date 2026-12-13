@@ -9,6 +9,7 @@ import {
   dispatch,
   pushPaths,
   scopedFiles,
+  selectVerifiedBase,
 } from "../scripts/ci-test-scope.mjs";
 
 test("isolated UI, simulator, DualSense, robot and package changes have bounded scope", () => {
@@ -117,7 +118,7 @@ test("uses the entire push, a dev merge base on first push, and both sides of re
   const base = commit();
   git(["update-ref", "refs/remotes/origin/dev", base]);
   git(["mv", "old", "new"]);
-  commit();
+  const interrupted = commit();
   put("later", "another commit");
   const head = commit();
   for (const before of [base, "0".repeat(40)]) {
@@ -125,6 +126,22 @@ test("uses the entire push, a dev merge base on first push, and both sides of re
   }
   assert.equal(pushPaths("a".repeat(40), head, git), null);
   assert.equal(pushPaths("not-a-sha", head, git), null);
+  put("README.md", "doc-only push after an interrupted code check");
+  const docs = commit();
+  assert.deepEqual(changedScopes(pushPaths(head, docs, git)), []);
+  assert.equal(
+    selectVerifiedBase(docs, [docs, "a".repeat(40), base], git),
+    base,
+  );
+  assert.equal(selectVerifiedBase(docs, [interrupted], git), interrupted);
+  assert.equal(selectVerifiedBase(docs, [], git), base);
+  assert.equal(selectVerifiedBase(docs, null, git), null);
+  assert.deepEqual(
+    changedScopes(pushPaths(selectVerifiedBase(docs, [base], git), docs, git)),
+    ["all"],
+  );
+  git(["update-ref", "refs/remotes/origin/dev", docs]);
+  assert.equal(selectVerifiedBase(docs, [], git), null);
 });
 
 test("PR test workflows have no path filter and push calls their reusable jobs", () => {

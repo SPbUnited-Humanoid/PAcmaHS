@@ -15,13 +15,13 @@
 class ContactOdometry {
 public:
     ContactOdometry(const mjModel* model, const std::array<int, 22>& position,
-                    const std::array<int, 22>& velocity)
+                    const std::array<int, 22>& velocity, const std::string& prefix = "")
         : model_(model), scratch_(mj_makeData(model), mj_deleteData), jac_(3 * model->nv),
           position_(position), velocity_(velocity) {
-        const int root = require(mjOBJ_JOINT, "root");
+        const int root = require(mjOBJ_JOINT, prefix + "root");
         root_position_ = model->jnt_qposadr[root];
         root_velocity_ = model->jnt_dofadr[root];
-        const int imu = require(mjOBJ_SITE, "imu");
+        const int imu = require(mjOBJ_SITE, prefix + "imu");
         if (!scratch_ || model->jnt_type[root] != mjJNT_FREE ||
             model->site_bodyid[imu] != model->jnt_bodyid[root] ||
             mju_norm3(model->site_pos + 3 * imu) != 0 ||
@@ -29,7 +29,7 @@ public:
             throw std::runtime_error("contact odometry requires an aligned trunk IMU");
         }
         floor_ = require(mjOBJ_GEOM, "floor");
-        feet_ = {require(mjOBJ_BODY, "left_foot_link"), require(mjOBJ_BODY, "right_foot_link")};
+        feet_ = {require(mjOBJ_BODY, prefix + "left_foot_link"), require(mjOBJ_BODY, prefix + "right_foot_link")};
     }
 
     template<class Imu, class Joints>
@@ -108,8 +108,8 @@ public:
     }
 
 private:
-    int require(mjtObj type, const char* name) const {
-        const int id = mj_name2id(model_, type, name);
+    int require(mjtObj type, const std::string& name) const {
+        const int id = mj_name2id(model_, type, name.c_str());
         if (id < 0) throw std::runtime_error(std::string("contact odometry missing ") + name);
         return id;
     }

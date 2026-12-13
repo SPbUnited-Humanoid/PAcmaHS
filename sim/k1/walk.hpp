@@ -81,7 +81,8 @@ class BoosterWalk final : public k1sim::StepController {
     using Joints = std::array<double, k1sim::JOINT_COUNT>;
 
 public:
-    explicit BoosterWalk(const k1sim::ModelMap& map) : map_(map) {
+    explicit BoosterWalk(const k1sim::ModelMap& map, bool managed = false)
+        : map_(map), managed_(managed) {
         static_assert(std::endian::native == std::endian::little && sizeof(float) == 4);
         std::ifstream weights("/sim/walk_weights.f32", std::ios::binary);
         for (auto& layer : layers_) {
@@ -103,7 +104,20 @@ public:
 
     void move(MoveInput::Velocity desired) { move_ = desired; }
 
+    static bool fallen(double height, const double* quat) {
+        // A trunk tilted at least 60° from upright, or already on the ground.
+        return height < 0.35 || 1 - 2 * (quat[1] * quat[1] + quat[2] * quat[2]) <= 0.5;
+    }
+
     void step(const mjModel* model, mjData* data) override {
+        const auto* root = data->qpos + map_.root_qpos_adr;
+        if (managed_ && (fallen(root[2], root + 3) ||
+                         fallen(root[2], data->sensordata + map_.sens_quat))) {
+            // In a match one fallen body must not abort the other policies.
+            for (const int index : map_.act_id) data->ctrl[index] = 0;
+            reset();
+            return;
+        }
         if (steps_++ % 20 == 0) infer(model, data);  // 20 × 1 ms physics, 50 Hz policy.
         pd_.apply(model, data, map_, targets_);
         // The NUSim MJCF has higher catalog leg limits than this actor's
@@ -192,6 +206,7 @@ private:
     static constexpr Joints effort_{6, 6, 14, 14, 14, 14, 14, 14, 14, 14,
                                     30, 20, 15, 35, 24, 15, 30, 20, 15, 35, 24, 15};
     const k1sim::ModelMap& map_;
+    bool managed_;
     const k1sim::PdController pd_{
         {4, 4, 20, 20, 20, 20, 20, 20, 20, 20, 100, 100, 100, 100, 65, 65, 100, 100, 100, 100, 65, 65},
         {1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 1, 1}};

@@ -18,6 +18,7 @@ export const shellMarkup = `
         </form>
         <button id="k1-stop" type="button" hidden>Отключиться</button>
         <button id="k1-simulator" type="button" aria-haspopup="dialog" aria-controls="simulator-dialog" hidden>Симулятор</button>
+        <button id="simulator-stop" type="button" hidden>Выключить</button>
         <button id="preview" type="button">Открыть демо</button>
       </div>
 
@@ -49,12 +50,25 @@ export const shellMarkup = `
   <dialog id="simulator-dialog" aria-labelledby="simulator-title">
     <form method="dialog">
       <h2 id="simulator-title">Симулятор K1</h2>
-      <p>Запусти стенд в корне проекта: <code>make sim-camera</code> или <code>make sim</code> без видео.</p>
-      <p>Локальный источник · <code>127.0.0.1:8765</code><br>Только чтение телеметрии.</p>
-      <div>
-        <button value="cancel">Отмена</button>
-        <button id="simulator-connect" value="connect" class="primary" autofocus>Подключиться</button>
+      <p id="simulator-intro">Локальный стенд с камерой и полем. При выходе из PAcmaHS он остановится.</p>
+      <p id="simulator-build" hidden>Для первого запуска нужно собрать образ Docker. Нужны интернет и место на диске. Это может занять 5–20 минут.</p>
+      <p id="simulator-busy" hidden>Сначала отключи текущий источник, чтобы запустить новый стенд.</p>
+      <div id="simulator-match">
+        <p id="sim-format-label">Формат</p>
+        <div id="sim-formats" role="group" aria-labelledby="sim-format-label"></div>
+        <p><span id="sim-workers-label">Рабочие роботы</span><output id="sim-worker-count" aria-label="Количество рабочих роботов"></output></p>
+        <div id="sim-workers" role="group" aria-labelledby="sim-workers-label"></div>
+        <small>Рабочий робот запускает встроенный контроллер симулятора. Статичный только удерживает позу.</small>
       </div>
+      <div>
+        <button id="simulator-cancel" value="cancel">Отмена</button>
+        <button id="simulator-start" value="start" class="primary" autofocus>Запустить</button>
+        <button id="simulator-prepare" value="prepare" class="primary" hidden>Подготовить и запустить</button>
+      </div>
+      <section>
+        <p>Стенд уже работает на <code>127.0.0.1:8765</code>? Можно подключиться только для чтения телеметрии.</p>
+        <button id="simulator-connect" value="connect">Подключить внешний стенд</button>
+      </section>
     </form>
   </dialog>
   <dialog id="k1-new-dialog" aria-labelledby="k1-new-title">

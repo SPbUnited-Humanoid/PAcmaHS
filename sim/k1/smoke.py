@@ -54,3 +54,4 @@ def check_standing_drift():
 if __name__ == "__main__":
     assert run() == run(True), "rendering changed the seeded rollout"
     check_standing_drift()
+    subprocess.run(["./k1", "--world-test"], check=True, timeout=30)

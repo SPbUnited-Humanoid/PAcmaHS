@@ -4,6 +4,7 @@ mod app_update;
 mod dualsense;
 mod k1_bootstrap;
 mod k1_credentials;
+mod k1_sim;
 
 static K1_CONNECTION_OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 mod layout_export;
@@ -332,11 +333,15 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(app_update::Updates::default())
         .manage(K1Core::default())
+        .manage(k1_sim::Simulator::default())
         .manage(DualSense::default())
         // A reloaded/replaced renderer has lost its source identity and poll timer.
         // Do not keep a subscriber running behind a UI that starts disconnected.
         .on_page_load(|view, load| {
             reset_reader_on_page_load(&view.state::<K1Core>(), view.label(), load.event());
+            if view.label() == "main" && matches!(load.event(), tauri::webview::PageLoadEvent::Started) {
+                view.state::<k1_sim::Simulator>().stop();
+            }
         })
         .setup(|app| {
             if app.config().plugins.0.contains_key("updater") {
@@ -352,6 +357,10 @@ fn main() {
             app_update::dispatch(app, event.id().as_ref());
         })
         .invoke_handler(tauri::generate_handler![
+            k1_sim::k1_sim_start,
+            k1_sim::k1_sim_status,
+            k1_sim::k1_sim_stop,
+            k1_sim::k1_sim_request,
             k1_get_snapshot,
             k1_connect,
             k1_disconnect,
@@ -373,7 +382,10 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to build PAcmaHS")
         .run(|app, event| {
-            if matches!(event, RunEvent::Exit) {
+            if matches!(event, RunEvent::Exit)
+                || matches!(&event, RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main")
+            {
+                app.state::<k1_sim::Simulator>().shutdown();
                 app.state::<K1Core>().disconnect();
             }
         });
