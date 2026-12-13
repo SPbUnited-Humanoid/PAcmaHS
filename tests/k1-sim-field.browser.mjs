@@ -624,11 +624,11 @@ test("fallen and crashed are independent, even when both affect the same red rob
   assert.match(await root.getByRole("alert").textContent(), /Mode rejected/);
 });
 
-test("timing settings are independent and overload explains reduced speed", async (t) => {
+test("speed changes preserve the camera rate and overload explains reduced speed", async (t) => {
   const page = await panel(t, 235);
   await page.evaluate(() => {
     window.testWorld.timing = {
-      cameraFps: 5,
+      cameraFps: 15,
       speedPercent: 100,
       actualFps: 4.7,
       actualFactor: 0.94,
@@ -645,10 +645,12 @@ test("timing settings are independent and overload explains reduced speed", asyn
     .getByLabel("Скорость симуляции", { exact: true })
     .selectOption("50");
   await page.waitForFunction(() => window.testWorld.timing.speedPercent === 50);
-  await page.getByLabel("Кадров на секунду симуляции").selectOption("15");
-  await page.waitForFunction(() => window.testWorld.timing.cameraFps === 15);
+  assert.equal(await page.getByLabel("Кадров на секунду симуляции").count(), 0);
+  assert.equal(
+    await page.evaluate(() => window.testWorld.timing.cameraFps),
+    15,
+  );
   assert.deepEqual(await edits(page), [
-    { type: "setTiming", cameraFps: 5, speedPercent: 50 },
     { type: "setTiming", cameraFps: 15, speedPercent: 50 },
   ]);
   await page.evaluate(() => {
