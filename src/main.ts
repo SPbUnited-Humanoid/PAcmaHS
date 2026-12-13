@@ -369,6 +369,7 @@ const sshWorking = element("k1-ssh-working");
 const sshSubmit = element<HTMLButtonElement>("k1-ssh-submit");
 const sshCancel = element<HTMLButtonElement>("k1-ssh-cancel");
 let sshTarget: string | undefined;
+let sshSwitchEpoch: number | undefined;
 const robotList = element("k1-robots");
 const newDialog = element<HTMLDialogElement>("k1-new-dialog");
 const newForm = element<HTMLFormElement>("k1-new-form");
@@ -1026,7 +1027,14 @@ async function pollLive(
   try {
     const next = await currentK1Snapshot();
     if (epoch !== liveEpoch) return;
-    if (publishLive(next, epoch, id, label)) {
+    // While SSH prepares/replaces the reader, do not call a transient
+    // change of source an outage of the previous profile.
+    if (
+      (sshSwitchEpoch === epoch &&
+        (next.profile?.id !== id ||
+          !["connecting", "connected"].includes(next.connection.status))) ||
+      publishLive(next, epoch, id, label)
+    ) {
       liveTimer = window.setTimeout(
         () => void pollLive(epoch, id, label),
         pollIntervalMs,
@@ -1034,6 +1042,13 @@ async function pollLive(
     }
   } catch {
     if (epoch !== liveEpoch) return;
+    if (sshSwitchEpoch === epoch) {
+      liveTimer = window.setTimeout(
+        () => void pollLive(epoch, id, label),
+        pollIntervalMs,
+      );
+      return;
+    }
     uncertain("Нет свежих данных K1");
     notice("Не удалось получить состояние K1. Отключись перед новой попыткой.");
   }
@@ -1055,15 +1070,18 @@ async function startK1(id: string | null, ssh?: K1SshRequest) {
   if (id === "" || demoButton.disabled || (id === null && ssh)) return;
   const label =
     id === null ? "Симулятор K1" : (profile.selectedOptions[0]?.text ?? id);
-  leaveDisplayedSource();
-  const epoch = liveEpoch;
-  sessionStatus(
-    id === null
-      ? "Ожидаем данные симулятора…"
-      : ssh
-        ? "Подключаюсь к K1 по SSH…"
-        : "Ожидаем данные выбранного K1…",
-  );
+  const previous = ssh && liveLabel && snapshot?.profile;
+  if (!previous) leaveDisplayedSource();
+  let epoch = liveEpoch;
+  if (previous) sshSwitchEpoch = epoch;
+  else
+    sessionStatus(
+      id === null
+        ? "Ожидаем данные симулятора…"
+        : ssh
+          ? "Подключаюсь к K1 по SSH…"
+          : "Ожидаем данные выбранного K1…",
+    );
   if (sshDialog.open) sshError.textContent = "";
   if (newTarget === id) setNewBusy(true);
   updateConnectBusy(true);
@@ -1077,6 +1095,10 @@ async function startK1(id: string | null, ssh?: K1SshRequest) {
         next.stockPreviewAtMs !== undefined)
     )
       throw new Error("Свежая телеметрия от ROS-моста ещё не поступила.");
+    if (previous) {
+      leaveDisplayedSource();
+      epoch = liveEpoch;
+    }
     if (publishLive(next, epoch, id, label)) {
       if (sshDialog.open) sshDialog.close();
       if (next.credentialWarning) notice(next.credentialWarning);
@@ -1092,6 +1114,29 @@ async function startK1(id: string | null, ssh?: K1SshRequest) {
       return;
     }
     const message = k1ErrorText(error);
+    let unchanged = false;
+    if (previous) {
+      // Authentication errors happen before replacement, but an error waiting
+      // for fresh bridge data can happen after it. Use the actual reader state.
+      try {
+        const current = await currentK1Snapshot();
+        if (epoch !== liveEpoch) return;
+        unchanged =
+          current.profile?.id === previous.id &&
+          current.connection.source === "stock_sdk" &&
+          ["connected", "connecting"].includes(current.connection.status);
+        if (!unchanged) {
+          leaveDisplayedSource();
+          if (current.connection.status === "disconnected")
+            showLiveStatus(current);
+          else uncertain("Не удалось подтвердить подключение K1");
+        }
+      } catch {
+        if (epoch !== liveEpoch) return;
+        leaveDisplayedSource();
+        uncertain("Не удалось подтвердить состояние K1");
+      }
+    }
     if (
       ssh &&
       error &&
@@ -1104,15 +1149,18 @@ async function startK1(id: string | null, ssh?: K1SshRequest) {
           ? error.username
           : "booster";
       askForSsh(id, username, message);
-      sessionStatus("Нужны данные входа SSH");
+      if (!previous) sessionStatus("Нужны данные входа SSH");
     } else if (sshDialog.open) {
       sshError.textContent = message;
-      sessionStatus("Нет подключения по SSH");
+      if (!previous) sessionStatus("Нет подключения по SSH");
+    } else if (unchanged) {
+      notice(message);
     } else {
       uncertain("Не удалось подтвердить подключение K1");
       notice(message);
     }
   } finally {
+    sshSwitchEpoch = undefined;
     updateConnectBusy(false);
     if (sshDialog.open) sshPassword.focus();
     if (!newBusy) updateBridgeForm();

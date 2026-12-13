@@ -128,6 +128,10 @@ async function setUp(page, serialSwitch = false) {
               username: args.ssh.username,
               message: "Неверный пароль",
             });
+          window.dropReaderDuringSsh = () => {
+            active = null;
+            reject({ kind: "error", message: "Мост не прислал данные" });
+          };
         });
       },
     };
@@ -295,6 +299,62 @@ test("a deferred serial check retries on B and cannot publish A's stale answer",
         .textContent(),
       "01032026080001",
     );
+  } finally {
+    await page.close();
+  }
+});
+
+for (const cancelWith of ["Escape", "button"]) {
+  test(`cancelling SSH with ${cancelWith} preserves the connected reader and its polling`, async () => {
+    const page = await fixture.browser.newPage();
+    try {
+      page.setDefaultTimeout(4500);
+      await setUp(page);
+      await page.locator('[data-k1-profile-id="blue"]').click();
+      await page.locator('#k1-profile-form button[type="submit"]').click();
+      await page.locator("#k1-ssh-connect").click();
+      const dialog = page.locator("#k1-ssh-dialog");
+      await dialog.waitFor();
+      const before = await page.evaluate(() => window.snapshotCount);
+      if (cancelWith === "Escape") await page.keyboard.press("Escape");
+      else await page.locator("#k1-ssh-cancel").click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(await page.locator("#k1-stop").isVisible(), true);
+      assert.match(await page.locator("#state").textContent(), /Booster Alpha/);
+      await page.waitForFunction(
+        (before) => window.snapshotCount > before,
+        before,
+      );
+      await page.locator("#k1-stop").click();
+      await page
+        .locator("#state")
+        .filter({ hasText: "Нет подключения" })
+        .waitFor();
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+test("an SSH failure after replacement follows the native disconnected state", async () => {
+  const page = await fixture.browser.newPage();
+  try {
+    page.setDefaultTimeout(4500);
+    await setUp(page);
+    await page.locator('[data-k1-profile-id="blue"]').click();
+    await page.locator('#k1-profile-form button[type="submit"]').click();
+    await page.locator("#k1-ssh-connect").click();
+    const dialog = page.locator("#k1-ssh-dialog");
+    await dialog.waitFor();
+    await page.locator("#k1-ssh-password").fill("mock-valid");
+    await page.locator("#k1-ssh-submit").click();
+    await page.waitForFunction(() => window.dropReaderDuringSsh);
+    await page.evaluate(() => window.dropReaderDuringSsh());
+    await page.getByText("Мост не прислал данные").waitFor();
+    await page.locator("#k1-ssh-cancel").click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#k1-stop").isVisible(), false);
+    assert.match(await page.locator("#state").textContent(), /Нет подключения/);
   } finally {
     await page.close();
   }
