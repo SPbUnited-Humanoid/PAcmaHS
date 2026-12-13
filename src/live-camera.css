@@ -33,3 +33,11 @@
 .panel-content:has(> .live-camera:not([hidden])) > .live-camera-fps {
   display: block;
 }
+
+.live-camera-fps[data-simulator-fps] {
+  pointer-events: auto;
+}
+
+.live-camera-fps[data-frame-gaps] {
+  color: var(--warning);
+}

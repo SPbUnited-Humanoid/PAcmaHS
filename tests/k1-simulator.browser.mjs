@@ -119,3 +119,137 @@ test("simulator selection has no access parameters; stale replies cannot leak in
   await status(page, "Источник симулятора не подтверждён");
   assert.equal(await page.getByText("foreign_joint").count(), 0);
 });
+
+test("camera streams ordered simulator frames while a telemetry IPC is stalled, and rejects stale players", async (t) => {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 1440, height: 900 },
+  });
+  t.after(() => page.close());
+  await page.addInitScript(() => {
+    window.isTauri = true;
+    const missing = { status: "unavailable", reason: "no_sample" };
+    const source = (n) => ({ id: n === 1 ? "blue-1" : "red-1", epoch: n });
+    const data = (n) => ({
+      connection: { status: "connected", source: "simulator" },
+      simulatorPlayer: source(n),
+      simulatorCameraSession: 42,
+      joints: {
+        status: "available",
+        sample: {
+          receivedAtMs: Date.now(),
+          value: [{ index: 0, name: "test_joint" }],
+        },
+      },
+      head: { feedback: missing },
+      battery: missing,
+      camera: missing,
+      temperatures: missing,
+      imu: missing,
+      odometry: missing,
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 8;
+    const context = canvas.getContext("2d");
+    window.testFrames = ["red", "green", "blue", "yellow", "white"].map(
+      (color) => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 8, 8);
+        return canvas.toDataURL("image/jpeg").split(",")[1];
+      },
+    );
+    window.cameraRequests = [];
+    window.telemetryRequests = [];
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      invoke: async (method, args) => {
+        if (method === "k1_list_profiles")
+          return { readerAvailable: true, profiles: [] };
+        if (method === "k1_connect") return data(1);
+        if (method === "k1_disconnect")
+          return { connection: { status: "disconnected" } };
+        if (method === "k1_get_snapshot")
+          return new Promise((resolve) =>
+            window.telemetryRequests.push((n) => resolve(data(n))),
+          );
+        if (method === "k1_next_simulator_camera") {
+          if (args.sessionId !== 42) throw new Error("incorrect stream");
+          return new Promise((resolve) => {
+            window.cameraRequests.push({
+              after: args.after,
+              frame: (seq, n, color) =>
+                resolve({
+                  active: true,
+                  frame: {
+                    sequence: seq,
+                    player: source(n),
+                    jpegBase64: window.testFrames[color],
+                    fps: 12.5,
+                  },
+                }),
+            });
+          });
+        }
+        if (!method.startsWith("k1_")) return null;
+        throw new Error("unexpected operation: " + method);
+      },
+    };
+  });
+  await page.goto(fixture.url);
+  await selectSimulator(page);
+  await status(page, "Симулятор K1 · только чтение");
+  await page.waitForFunction(() => window.telemetryRequests.length > 0);
+  const waitNext = () =>
+    page.waitForFunction(() => window.cameraRequests.length > 0);
+  const visibleFrame = (color) =>
+    page.waitForFunction((color) => {
+      const frame = document.querySelector(".live-camera");
+      return (
+        frame &&
+        !frame.hidden &&
+        frame.complete &&
+        frame.naturalWidth &&
+        frame.src === "data:image/jpeg;base64," + window.testFrames[color]
+      );
+    }, color);
+  const send = async (after, seq, player, color) => {
+    await waitNext();
+    assert.equal(
+      await page.evaluate(() => window.cameraRequests[0].after),
+      after,
+    );
+    await page.evaluate(
+      ([seq, player, color]) =>
+        window.cameraRequests.shift().frame(seq, player, color),
+      [seq, player, color],
+    );
+  };
+  await send(null, 21, 1, 0);
+  await visibleFrame(0);
+  await send(21, 22, 1, 1);
+  await visibleFrame(1);
+  await send(22, 24, 1, 2);
+  await visibleFrame(2);
+  assert.match(
+    await page.locator(".live-camera-fps").getAttribute("title"),
+    /Потеряно кадров: 1/,
+  );
+
+  await page.evaluate(() => window.telemetryRequests.shift()(2));
+  await page.locator(".live-camera").waitFor({ state: "detached" });
+  await send(24, 25, 1, 3);
+  await waitNext();
+  assert.equal(await page.locator(".live-camera").count(), 0);
+  await send(25, 26, 2, 4);
+  await visibleFrame(4);
+  assert.match(
+    await page.locator(".live-camera").getAttribute("alt"),
+    /Красный/,
+  );
+
+  await waitNext();
+  await openSources(page);
+  await page.locator("#k1-stop").click();
+  await status(page, "Нет подключения.");
+  await page.evaluate(() => window.cameraRequests.shift().frame(27, 2, 0));
+  assert.equal(await page.locator(".live-camera").count(), 0);
+});

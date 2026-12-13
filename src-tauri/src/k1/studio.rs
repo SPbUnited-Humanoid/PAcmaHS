@@ -2,6 +2,7 @@ use super::dto::SimulatorPlayer;
 use super::{
     Battery, CameraFrame, ImuReading, Odometry, Reason,
     sdk::ReaderState,
+    sim_camera::SimulatorCamera,
     telemetry::{BridgeJoints, BridgeLowState, Received, Telemetry},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -79,6 +80,7 @@ pub(super) struct StudioReader {
     state: Arc<Mutex<ReaderState>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    pub simulator_camera: Option<Arc<SimulatorCamera>>,
 }
 
 impl StudioReader {
@@ -89,41 +91,53 @@ impl StudioReader {
                 "expected private K1 address",
             ));
         }
-        Self::spawn(move |stop, state| read(host, stop, state))
+        Self::spawn(None, move |stop, state, _| read(host, stop, state))
     }
 
     pub fn simulator() -> io::Result<Self> {
         // Do not call the robot entry point, even when the stand is offline:
         // no DNS, other ports, profile lookup or hardware fallback.
-        Self::spawn(|stop, state| {
+        Self::spawn(Some(SimulatorCamera::new()), |stop, state, video| {
             let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 8765));
             let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
                 .map_err(|_| Reason::SdkReaderStartFailed)?;
             if tcp.peer_addr().ok() != Some(addr) {
                 return Err(Reason::TargetIdentityUnverified);
             }
-            read_bridge(tcp, Ipv4Addr::LOCALHOST, stop, state)
+            read_bridge(tcp, Ipv4Addr::LOCALHOST, stop, state, video)
         })
     }
 
     fn spawn(
-        run: impl FnOnce(&AtomicBool, &Mutex<ReaderState>) -> Result<(), Reason> + Send + 'static,
+        simulator_camera: Option<Arc<SimulatorCamera>>,
+        run: impl FnOnce(
+            &AtomicBool,
+            &Mutex<ReaderState>,
+            Option<&SimulatorCamera>,
+        ) -> Result<(), Reason>
+        + Send
+        + 'static,
     ) -> io::Result<Self> {
         let state = Arc::new(Mutex::new(ReaderState::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (worker_state, worker_stop) = (state.clone(), stop.clone());
+        let video = simulator_camera.clone();
         let worker = thread::Builder::new()
             .name("k1-studio-reader".into())
             .spawn(move || {
-                let reason = run(&worker_stop, &worker_state)
+                let reason = run(&worker_stop, &worker_state, video.as_deref())
                     .err()
                     .unwrap_or(Reason::SdkReaderExited);
                 worker_state.lock().unwrap().stopped = Some(reason);
+                if let Some(video) = video {
+                    video.close();
+                }
             })?;
         Ok(Self {
             state,
             stop,
             worker: Some(worker),
+            simulator_camera,
         })
     }
 
@@ -135,6 +149,9 @@ impl StudioReader {
 impl Drop for StudioReader {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(video) = &self.simulator_camera {
+            video.close();
+        }
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -201,7 +218,7 @@ fn read(host: Ipv4Addr, stop: &AtomicBool, state: &Mutex<ReaderState>) -> Result
         }
         Err(_) => return Err(Reason::SdkReaderStartFailed),
     };
-    read_bridge(tcp, host, stop, state)
+    read_bridge(tcp, host, stop, state, None)
 }
 
 fn source_matches(host: Ipv4Addr, headers: &tungstenite::http::HeaderMap) -> bool {
@@ -219,6 +236,7 @@ fn read_bridge(
     host: Ipv4Addr,
     stop: &AtomicBool,
     state: &Mutex<ReaderState>,
+    video: Option<&SimulatorCamera>,
 ) -> Result<(), Reason> {
     let fail = |_| Reason::SdkReaderStartFailed;
     tcp.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(fail)?;
@@ -308,6 +326,9 @@ fn read_bridge(
                     let now = Instant::now();
                     if adopt_simulator_player(&mut state.lock().unwrap(), source, now)? {
                         camera_rate = CameraRate::default();
+                        if let Some(video) = video {
+                            video.clear();
+                        }
                         next.fill(now);
                     }
                 } else if v["op"] == "unadvertise" {
@@ -324,6 +345,9 @@ fn read_bridge(
                             *slot = None;
                             if i == CAMERA_SLOT {
                                 camera_rate = CameraRate::default();
+                                if let Some(video) = video {
+                                    video.clear();
+                                }
                             }
                             clear_topic(i, &mut state.telemetry);
                         }
@@ -338,7 +362,20 @@ fn read_bridge(
                 if i == CAMERA_SLOT {
                     if let Some(jpeg) = decode_camera(&bytes[13..]) {
                         let fps = camera_rate.record(now);
-                        if now >= next[i] {
+                        if let Some(video) = video {
+                            let frame = CameraFrame {
+                                jpeg_base64: BASE64.encode(jpeg),
+                                fps,
+                            };
+                            let mut state = state.lock().unwrap();
+                            let player = state
+                                .simulator_player
+                                .as_ref()
+                                .map(|(player, _)| player.clone());
+                            // Keep core consumers compatible, but omit this from the simulator UI telemetry IPC.
+                            state.telemetry.bridge_camera = Some(Received::new(frame.clone(), now));
+                            video.push(player, frame);
+                        } else if now >= next[i] {
                             save_camera(jpeg, fps, now, state);
                             next[i] = now + Duration::from_millis(TOPICS[i].2);
                         }

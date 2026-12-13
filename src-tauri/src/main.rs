@@ -17,7 +17,16 @@ use tauri::{Manager, RunEvent, State};
 
 #[tauri::command(async)]
 fn k1_get_snapshot(core: State<'_, K1Core>) -> K1Snapshot {
-    core.snapshot()
+    core.ui_snapshot()
+}
+
+#[tauri::command]
+async fn k1_next_simulator_camera(
+    core: State<'_, K1Core>,
+    session_id: u64,
+    after: Option<u64>,
+) -> Result<pacmahs::k1::CameraPoll, ()> {
+    Ok(core.next_simulator_camera(session_id, after).await)
 }
 
 #[tauri::command(async)]
@@ -32,7 +41,7 @@ fn k1_connect(
     {
         return core.connect_from_ui(request);
     }
-    core.snapshot()
+    core.ui_snapshot()
 }
 
 fn k1_profile_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -362,6 +371,7 @@ fn main() {
             k1_sim::k1_sim_stop,
             k1_sim::k1_sim_request,
             k1_get_snapshot,
+            k1_next_simulator_camera,
             k1_connect,
             k1_disconnect,
             k1_list_profiles,

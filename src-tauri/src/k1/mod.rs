@@ -1,6 +1,7 @@
 mod bindings;
 mod dto;
 mod sdk;
+mod sim_camera;
 #[cfg(test)]
 mod simulator_contract;
 mod stock_status;
@@ -9,6 +10,7 @@ mod telemetry;
 
 pub use bindings::{RobotBindings, RobotChoice};
 pub use dto::*;
+pub use sim_camera::{CameraPoll, SimulatorCameraFrame};
 pub use telemetry::{Battery, ImuReading, JointReading};
 
 pub fn read_studio_serial(host: std::net::Ipv4Addr) -> Option<String> {
@@ -51,12 +53,45 @@ impl K1Core {
         self.session().snapshot()
     }
 
+    pub fn ui_snapshot(&self) -> K1Snapshot {
+        self.session().snapshot_with_camera(false)
+    }
+
+    pub async fn next_simulator_camera(&self, session_id: u64, after: Option<u64>) -> CameraPoll {
+        let video = {
+            let session = self.session();
+            match &*session {
+                Session::Simulator { reader, .. } => reader
+                    .simulator_camera
+                    .as_ref()
+                    .filter(|video| video.id == session_id)
+                    .cloned(),
+                _ => None,
+            }
+        };
+        match video {
+            Some(video) => video.poll(after).await,
+            None => CameraPoll {
+                active: false,
+                frame: None,
+            },
+        }
+    }
+
     pub fn connect(&self, request: ConnectRequest) -> K1Snapshot {
+        self.connect_with_camera(request, true)
+    }
+
+    fn connect_with_camera(
+        &self,
+        request: ConnectRequest,
+        include_simulator_camera: bool,
+    ) -> K1Snapshot {
         let mut session = self.session();
         // Close any previous reader before opening a new participant.
         *session = Session::disconnected(Reason::UserDisconnected);
         *session = Session::connect(request);
-        session.snapshot()
+        session.snapshot_with_camera(include_simulator_camera)
     }
 
     // The legacy DDS adapter selects only a domain and a host interface. The UI
@@ -64,7 +99,9 @@ impl K1Core {
     // as the source of the incoming stream.
     pub fn connect_from_ui(&self, request: ConnectRequest) -> K1Snapshot {
         match request {
-            ConnectRequest::Demo {} | ConnectRequest::Simulator {} => self.connect(request),
+            ConnectRequest::Demo {} | ConnectRequest::Simulator {} => {
+                self.connect_with_camera(request, false)
+            }
             ConnectRequest::StockSdk { .. } => {
                 let mut session = self.session();
                 *session =
@@ -263,11 +300,27 @@ impl Session {
     }
 
     fn snapshot(&mut self) -> K1Snapshot {
+        self.snapshot_with_camera(true)
+    }
+
+    fn snapshot_with_camera(&mut self, include_simulator_camera: bool) -> K1Snapshot {
         match self {
             Self::Inactive(connection) => K1Snapshot::new(*connection),
             Self::Simulator { started, reader } => {
-                let snapshot =
-                    bridge_snapshot(Source::Simulator, *started, &reader.state(), Instant::now());
+                let mut snapshot = bridge_snapshot(
+                    Source::Simulator,
+                    *started,
+                    &reader.state(),
+                    Instant::now(),
+                    include_simulator_camera,
+                );
+                if matches!(
+                    snapshot.connection.status,
+                    ConnectionStatus::Connected | ConnectionStatus::Connecting
+                ) {
+                    snapshot.simulator_camera_session =
+                        reader.simulator_camera.as_ref().map(|video| video.id);
+                }
                 if snapshot.connection.status == ConnectionStatus::Disconnected {
                     *self = Self::Inactive(snapshot.connection);
                 }
@@ -328,7 +381,7 @@ fn sdk_target(host_ipv4: &str, domain_id: u16) -> Result<SdkTarget, Reason> {
 }
 
 fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Snapshot {
-    bridge_snapshot(Source::StockSdk, started, state, now)
+    bridge_snapshot(Source::StockSdk, started, state, now, true)
 }
 
 fn bridge_snapshot(
@@ -336,6 +389,7 @@ fn bridge_snapshot(
     started: Instant,
     state: &ReaderState,
     now: Instant,
+    include_camera: bool,
 ) -> K1Snapshot {
     let snapshot_for = |status, reason| {
         let mut snapshot = K1Snapshot::new(Connection {
@@ -461,17 +515,19 @@ fn bridge_snapshot(
             reason: Reason::NoBatterySample,
         },
     };
-    snapshot.camera = state
-        .telemetry
-        .bridge_camera
-        .as_ref()
-        .filter(|frame| now.duration_since(frame.instant) < LOW_STATE_TTL)
-        .map_or_else(
-            || Readout::Unavailable {
-                reason: Reason::NoCameraFrame,
-            },
-            |frame| Readout::from_sample(source, frame, frame.value.clone()),
-        );
+    if include_camera {
+        snapshot.camera = state
+            .telemetry
+            .bridge_camera
+            .as_ref()
+            .filter(|frame| now.duration_since(frame.instant) < LOW_STATE_TTL)
+            .map_or_else(
+                || Readout::Unavailable {
+                    reason: Reason::NoCameraFrame,
+                },
+                |frame| Readout::from_sample(source, frame, frame.value.clone()),
+            );
+    }
     snapshot.odometry = state
         .telemetry
         .bridge_odometry
