@@ -539,10 +539,30 @@ test("total preparation reaches 100% only when simulator is ready", async (t) =>
   const page = await openDialog(t, "build");
   await page.locator("#simulator-start").click();
   await page.locator("#simulator-prepare").click();
-  await page.evaluate(() => {
-    window.buildProgress = { stage: "launching" };
-  });
   const progress = page.locator("#simulator-download-percent");
+  const detail = page.locator("#simulator-download-overall-detail");
+  const count = 132_800_000;
+  await page.evaluate((overallDownloadedBytes) => {
+    window.buildProgress = {
+      stage: "saving",
+      overallDownloadedBytes,
+      overallTotalBytes: overallDownloadedBytes,
+    };
+  }, count);
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#simulator-download-overall-detail")
+      .textContent.includes("132,8"),
+  );
+  assert.equal(await progress.textContent(), "95%");
+  await page.evaluate((overallDownloadedBytes) => {
+    window.buildProgress = {
+      stage: "launching",
+      overallDownloadedBytes,
+      overallTotalBytes: overallDownloadedBytes,
+    };
+  }, count);
+
   await page.waitForFunction(
     () =>
       document.querySelector("#simulator-download-percent").textContent ===
@@ -558,6 +578,7 @@ test("total preparation reaches 100% only when simulator is ready", async (t) =>
       "100%",
   );
   assert.equal(await progress.textContent(), "100%");
+  assert.equal(await detail.textContent(), "Скачано: 132,8 МБ из 132,8 МБ");
   await page.locator("#simulator-download-dialog").waitFor({ state: "hidden" });
   await page.locator("#simulator-stop").click();
   await stopped(page);
