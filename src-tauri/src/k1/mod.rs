@@ -133,6 +133,18 @@ impl K1Core {
         }
     }
 
+    pub fn disconnect_studio_bridge(&self, robot_id: &str, pin: (Ipv4Addr, Instant)) -> bool {
+        let mut session = self.session();
+        if matches!(&*session, Session::Studio { profile, host, started, .. }
+            if profile.id == robot_id && (*host, *started) == pin)
+        {
+            *session = Session::disconnected(Reason::SerialMismatch);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn connected_studio_bridge(&self, robot_id: &str) -> Option<(Ipv4Addr, Instant)> {
         let session = self.session();
         let Session::Studio {

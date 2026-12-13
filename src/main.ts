@@ -370,6 +370,7 @@ const sshWorking = element("k1-ssh-working");
 const sshSubmit = element<HTMLButtonElement>("k1-ssh-submit");
 const sshCancel = element<HTMLButtonElement>("k1-ssh-cancel");
 let sshTarget: string | undefined;
+let sshSwitchEpoch: number | undefined;
 const robotList = element("k1-robots");
 const newDialog = element<HTMLDialogElement>("k1-new-dialog");
 const newForm = element<HTMLFormElement>("k1-new-form");
@@ -387,7 +388,15 @@ const savedStatus = element("k1-saved-status");
 const savedSave = element<HTMLButtonElement>("k1-saved-save");
 const savedDelete = element<HTMLButtonElement>("k1-saved-delete");
 const deleteWarning = element("k1-delete-warning");
-const serialRead = new Map<string, number>();
+let serialRead:
+  | {
+      id: string;
+      epoch: number;
+      pending: boolean;
+      verified: boolean;
+      retryAt: number;
+    }
+  | undefined;
 let savedBusy = false;
 let savedRobots: K1Profile[] = [];
 let newTarget: string | undefined;
@@ -553,22 +562,62 @@ savedForm.addEventListener("submit", async (event) => {
     refreshSavedForm(id);
   }
 });
+const serialMismatchMessage =
+  "По этому адресу отвечает K1 с другим серийным номером. Подключение прекращено.";
 function loadSerial(id: string) {
-  const robot = savedRobots.find((p) => p.id === id);
-  if (!robot?.canPrepareBridges || serialRead.get(id) === liveEpoch) return;
-  serialRead.set(id, liveEpoch);
+  if (!savedRobots.some((p) => p.id === id && p.canPrepareBridges)) return;
+  if (serialRead?.id !== id || serialRead.epoch !== liveEpoch)
+    serialRead = {
+      id,
+      epoch: liveEpoch,
+      pending: false,
+      verified: false,
+      retryAt: 0,
+    };
+  const attempt = serialRead;
+  if (
+    attempt.pending ||
+    attempt.verified ||
+    attempt.retryAt > performance.now()
+  )
+    return;
+  attempt.pending = true;
+  const stillCurrent = () =>
+    serialRead === attempt &&
+    attempt.epoch === liveEpoch &&
+    snapshot?.profile?.id === id &&
+    savedRobots.some((p) => p.id === id);
   void readK1Serial(id)
-    .then((value) => {
-      if (!value || !savedRobots.some((p) => p.id === id)) return;
+    .then((result) => {
+      if (!stillCurrent()) return;
+      if (result?.status === "deferred") return; // Retry during the next live poll.
+      if (result?.status === "mismatch") {
+        // The native side disconnected only the matching generation.
+        leaveDisplayedSource();
+        sessionStatus(serialMismatchMessage);
+        settleNewRobot(id, false, serialMismatchMessage);
+        notice(serialMismatchMessage);
+        return;
+      }
+      if (result?.status !== "verified") {
+        attempt.retryAt = performance.now() + 5_000;
+        return;
+      }
+      attempt.verified = true;
       setProfileList(
         savedRobots.map((p) =>
-          p.id === id ? { ...p, serialNumber: value } : p,
+          p.id === id ? { ...p, serialNumber: result.serial } : p,
         ),
         profile.value,
       );
     })
     .catch((error) => {
+      if (!stillCurrent()) return;
+      attempt.retryAt = performance.now() + 5_000;
       if (typeof error === "string") notice(error);
+    })
+    .finally(() => {
+      attempt.pending = false;
     });
 }
 function setNewBusy(busy: boolean) {
@@ -723,6 +772,7 @@ function cancelLivePoll(): void {
   repaintHistory("battery");
   repaintHistory("temperatures");
   liveEpoch++;
+  serialRead = undefined;
   clearTimeout(liveTimer);
   clearTimeout(sampleExpiry);
   liveLabel = null;
@@ -823,6 +873,7 @@ function showLiveStatus(next: K1Snapshot): void {
   const charge = valueOf(next.battery)?.percent;
   const reasons: Record<string, string> = {
     target_identity_unverified: "Источник K1 не подтверждён",
+    serial_mismatch: serialMismatchMessage,
     sdk_reader_not_configured: "В сборке нет подписчика K1",
     sdk_reader_start_failed: "Не удалось запустить подписчик K1",
     sdk_reader_exited: "Подписчик K1 завершился",
@@ -836,7 +887,12 @@ function showLiveStatus(next: K1Snapshot): void {
         (next.stockPreviewAtMs === undefined
           ? " · только чтение"
           : " · камера и заряд") +
-        (charge === undefined ? "" : ` · заряд ${charge}%`)
+        (charge === undefined ? "" : ` · заряд ${charge}%`) +
+        (next.profile &&
+        bridgeProfiles.has(next.profile.id) &&
+        !(serialRead?.id === next.profile.id && serialRead.verified)
+          ? " · серийный номер не подтверждён"
+          : "")
       : status === "connecting"
         ? "Ожидаем данные выбранного K1…"
         : (next.connection.reason && reasons[next.connection.reason]) ||
@@ -989,7 +1045,14 @@ async function pollLive(
   try {
     const next = await currentK1Snapshot();
     if (epoch !== liveEpoch) return;
-    if (publishLive(next, epoch, id, label)) {
+    // While SSH prepares/replaces the reader, do not call a transient
+    // change of source an outage of the previous profile.
+    if (
+      (sshSwitchEpoch === epoch &&
+        (next.profile?.id !== id ||
+          !["connecting", "connected"].includes(next.connection.status))) ||
+      publishLive(next, epoch, id, label)
+    ) {
       liveTimer = window.setTimeout(
         () => void pollLive(epoch, id, label),
         pollIntervalMs,
@@ -997,6 +1060,13 @@ async function pollLive(
     }
   } catch {
     if (epoch !== liveEpoch) return;
+    if (sshSwitchEpoch === epoch) {
+      liveTimer = window.setTimeout(
+        () => void pollLive(epoch, id, label),
+        pollIntervalMs,
+      );
+      return;
+    }
     uncertain("Нет свежих данных K1");
     notice("Не удалось получить состояние K1. Отключись перед новой попыткой.");
   }
@@ -1024,15 +1094,18 @@ async function startK1(id: string | null, ssh?: K1SshRequest) {
     return;
   const label =
     id === null ? "Симулятор K1" : (profile.selectedOptions[0]?.text ?? id);
-  leaveDisplayedSource();
-  const epoch = liveEpoch;
-  sessionStatus(
-    id === null
-      ? "Ожидаем данные симулятора…"
-      : ssh
-        ? "Подключаюсь к K1 по SSH…"
-        : "Ожидаем данные выбранного K1…",
-  );
+  const previous = ssh && liveLabel && snapshot?.profile;
+  if (!previous) leaveDisplayedSource();
+  let epoch = liveEpoch;
+  if (previous) sshSwitchEpoch = epoch;
+  else
+    sessionStatus(
+      id === null
+        ? "Ожидаем данные симулятора…"
+        : ssh
+          ? "Подключаюсь к K1 по SSH…"
+          : "Ожидаем данные выбранного K1…",
+    );
   if (sshDialog.open) sshError.textContent = "";
   if (newTarget === id) setNewBusy(true);
   updateConnectBusy(true);
@@ -1046,6 +1119,10 @@ async function startK1(id: string | null, ssh?: K1SshRequest) {
         next.stockPreviewAtMs !== undefined)
     )
       throw new Error("Свежая телеметрия от ROS-моста ещё не поступила.");
+    if (previous) {
+      leaveDisplayedSource();
+      epoch = liveEpoch;
+    }
     if (publishLive(next, epoch, id, label)) {
       if (sshDialog.open) sshDialog.close();
       if (next.credentialWarning) notice(next.credentialWarning);
@@ -1061,6 +1138,29 @@ async function startK1(id: string | null, ssh?: K1SshRequest) {
       return;
     }
     const message = k1ErrorText(error);
+    let unchanged = false;
+    if (previous) {
+      // Authentication errors happen before replacement, but an error waiting
+      // for fresh bridge data can happen after it. Use the actual reader state.
+      try {
+        const current = await currentK1Snapshot();
+        if (epoch !== liveEpoch) return;
+        unchanged =
+          current.profile?.id === previous.id &&
+          current.connection.source === "stock_sdk" &&
+          ["connected", "connecting"].includes(current.connection.status);
+        if (!unchanged) {
+          leaveDisplayedSource();
+          if (current.connection.status === "disconnected")
+            showLiveStatus(current);
+          else uncertain("Не удалось подтвердить подключение K1");
+        }
+      } catch {
+        if (epoch !== liveEpoch) return;
+        leaveDisplayedSource();
+        uncertain("Не удалось подтвердить состояние K1");
+      }
+    }
     if (
       ssh &&
       error &&
@@ -1073,15 +1173,18 @@ async function startK1(id: string | null, ssh?: K1SshRequest) {
           ? error.username
           : "booster";
       askForSsh(id, username, message);
-      sessionStatus("Нужны данные входа SSH");
+      if (!previous) sessionStatus("Нужны данные входа SSH");
     } else if (sshDialog.open) {
       sshError.textContent = message;
-      sessionStatus("Нет подключения по SSH");
+      if (!previous) sessionStatus("Нет подключения по SSH");
+    } else if (unchanged) {
+      notice(message);
     } else {
       uncertain("Не удалось подтвердить подключение K1");
       notice(message);
     }
   } finally {
+    sshSwitchEpoch = undefined;
     updateConnectBusy(false);
     if (sshDialog.open) sshPassword.focus();
     if (!newBusy) updateBridgeForm();

@@ -114,33 +114,47 @@ async fn k1_remove_profile(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum SerialRead {
+    Deferred,
+    Unavailable,
+    Verified { serial: String },
+    Mismatch,
+}
+
 #[tauri::command]
 async fn k1_read_serial(
     app: tauri::AppHandle,
     core: State<'_, K1Core>,
     robot_id: String,
-) -> Result<Option<String>, String> {
+) -> Result<SerialRead, String> {
     let path = k1_profile_path(&app)?;
     let Some((ip, generation)) = core.connected_studio_bridge(&robot_id) else {
-        return Ok(None);
+        return Ok(SerialRead::Unavailable);
     };
     static READING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let Ok(_lock) = READING.try_lock() else {
-        return Ok(None);
+        return Ok(SerialRead::Deferred);
     };
     let found = tokio::task::spawn_blocking(move || pacmahs::k1::read_studio_serial(ip))
         .await
         .ok()
         .flatten();
     let Some(serial) = found else {
-        return Ok(None);
+        return Ok(SerialRead::Unavailable);
+    };
+    // Do not race profile edits or another pinned connection while persisting
+    // identity. Never block a switch on the network serial probe above.
+    let Ok(_operation) = K1_CONNECTION_OPERATION.try_lock() else {
+        return Ok(SerialRead::Deferred);
     };
     if core.selected_bridge(&robot_id) != Some((ip, generation)) {
-        return Ok(None);
+        return Ok(SerialRead::Deferred);
     }
     let bindings = RobotBindings::load(&path)?;
     if bindings.studio_bridge_ipv4(&robot_id) != Some(ip) {
-        return Ok(None);
+        return Ok(SerialRead::Unavailable);
     }
     let old = bindings
         .choices()
@@ -148,17 +162,19 @@ async fn k1_read_serial(
         .find(|profile| profile.id == robot_id)
         .and_then(|profile| profile.serial_number);
     if let Some(old) = old {
-        if old != serial && core.selected_bridge(&robot_id) == Some((ip, generation)) {
-            core.disconnect();
-            return Err(
-                "По этому адресу отвечает K1 с другим серийным номером. Подключение прекращено."
-                    .into(),
+        if old != serial {
+            return Ok(
+                if core.disconnect_studio_bridge(&robot_id, (ip, generation)) {
+                    SerialRead::Mismatch
+                } else {
+                    SerialRead::Deferred
+                },
             );
         }
     } else {
         RobotBindings::record_serial(&path, &robot_id, ip, &serial)?;
     }
-    Ok(Some(serial))
+    Ok(SerialRead::Verified { serial })
 }
 
 #[tauri::command]
@@ -359,6 +375,7 @@ fn main() {
             dualsense_snapshot,
             app_update::check_app_update,
             app_update::download_app_update,
+            app_update::cancel_app_update_download,
             app_update::install_app_update,
             app_update::open_update_notes
         ])

@@ -83,7 +83,12 @@ export const renameK1Profile = (
 ): Promise<K1Profile> => invoke("k1_rename_profile", { robotId, label });
 export const removeK1Profile = (robotId: string): Promise<void> =>
   invoke("k1_remove_profile", { robotId });
-export const readK1Serial = (robotId: string): Promise<string | null> =>
+export type K1SerialRead =
+  | { status: "deferred" }
+  | { status: "unavailable" }
+  | { status: "verified"; serial: string }
+  | { status: "mismatch" };
+export const readK1Serial = (robotId: string): Promise<K1SerialRead> =>
   invoke("k1_read_serial", { robotId });
 export const availableK1Profiles = (): Promise<K1Profiles | null> =>
   isTauri() ? invoke("k1_list_profiles") : Promise.resolve(null);
