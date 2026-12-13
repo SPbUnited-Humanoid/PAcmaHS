@@ -1,0 +1,256 @@
+//! One local, app-owned K1 simulator. Telemetry still uses the read-only
+//! simulator profile; world edits travel only over this child's private stdin.
+mod runtime;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, SyncSender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use tauri::State;
+use tokio::sync::oneshot;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Phase {
+    #[default]
+    Stopped,
+    Starting,
+    Running,
+    Stopping,
+    Error,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    phase: Phase,
+    message: Option<String>,
+    needs_build: bool,
+}
+
+impl Status {
+    fn new(phase: Phase, message: impl Into<Option<String>>) -> Self {
+        Self {
+            phase,
+            message: message.into(),
+            needs_build: false,
+        }
+    }
+
+    fn error(error: impl Into<String>) -> Self {
+        Self::new(Phase::Error, Some(error.into()))
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Request {
+    Snapshot {},
+    SetRobotCount { count: u8 },
+    MoveRobot { id: String, x: f64, y: f64 },
+    MoveBall { x: f64, y: f64 },
+    ApplyPreset { id: String },
+    ResetRobot { id: String },
+}
+
+impl Request {
+    fn valid(&self) -> bool {
+        let robot = |id: &str| matches!(id, "1" | "2" | "3" | "4" | "5");
+        match self {
+            Self::Snapshot {} => true,
+            Self::SetRobotCount { count } => (1..=5).contains(count),
+            Self::MoveRobot { id, x, y } => robot(id) && x.abs() <= 6.7 && y.abs() <= 4.2,
+            Self::MoveBall { x, y } => x.abs() <= 6.85 && y.abs() <= 4.4,
+            Self::ApplyPreset { id } => matches!(id.as_str(), "attack" | "defense" | "kickoff"),
+            Self::ResetRobot { id } => robot(id),
+        }
+    }
+}
+
+const OFFLINE: &str = "Симулятор не запущен.";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+
+struct Call {
+    request: Request,
+    expires: Instant,
+    reply: oneshot::Sender<Result<Value, String>>,
+}
+
+struct Worker {
+    calls: SyncSender<Call>,
+    cancel: Arc<AtomicBool>,
+    handle: thread::JoinHandle<()>,
+}
+
+#[derive(Default)]
+pub struct Simulator {
+    worker: Mutex<Option<Worker>>,
+    state: Arc<Mutex<Status>>,
+    closed: AtomicBool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Simulator {
+    fn status(&self) -> Status {
+        lock(&self.state).clone()
+    }
+
+    pub fn active(&self) -> bool {
+        matches!(
+            self.status().phase,
+            Phase::Starting | Phase::Running | Phase::Stopping
+        )
+    }
+
+    fn start(&self, prepare: bool) -> Status {
+        self.launch(move |session| runtime::run(session, prepare))
+    }
+
+    fn launch(
+        &self,
+        run: impl FnOnce(runtime::Session) -> Result<(), Status> + Send + 'static,
+    ) -> Status {
+        let mut slot = lock(&self.worker);
+        if self.closed.load(Ordering::Acquire) || self.active() {
+            return self.status();
+        }
+        // Terminal state is published only after the previous session cleaned up.
+        if let Some(old) = slot.take() {
+            let _ = old.handle.join();
+        }
+        let starting = Status::new(Phase::Starting, None);
+        *lock(&self.state) = starting.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (calls, receiver) = mpsc::sync_channel(4);
+        let state = self.state.clone();
+        let session = runtime::Session {
+            state: state.clone(),
+            cancel: cancel.clone(),
+            calls: receiver,
+        };
+        match thread::Builder::new()
+            .name("k1-simulator".into())
+            .spawn(move || {
+                let result = run(session);
+                *lock(&state) = result.err().unwrap_or_default();
+            }) {
+            Ok(handle) => {
+                *slot = Some(Worker {
+                    calls,
+                    cancel,
+                    handle,
+                });
+                starting
+            }
+            Err(_) => {
+                *lock(&self.state) = Status::error("Не удалось создать поток симулятора.");
+                self.status()
+            }
+        }
+    }
+
+    pub fn stop(&self) -> Status {
+        let mut slot = lock(&self.worker);
+        if let Some(task) = slot.take() {
+            task.cancel.store(true, Ordering::Release);
+            let active = {
+                let mut state = lock(&self.state);
+                if matches!(state.phase, Phase::Starting | Phase::Running) {
+                    *state = Status::new(Phase::Stopping, None);
+                    true
+                } else {
+                    false
+                }
+            };
+            if task.handle.join().is_err() {
+                *lock(&self.state) = Status::error("Симулятор аварийно завершился.");
+                return self.status();
+            }
+            if active {
+                return self.status();
+            }
+        }
+        *lock(&self.state) = Status::default();
+        self.status()
+    }
+
+    pub fn shutdown(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.stop();
+    }
+
+    async fn request(&self, request: Request) -> Result<Value, String> {
+        if !request.valid() {
+            return Err("Недопустимая команда поля.".into());
+        }
+        let (reply, result) = oneshot::channel();
+        {
+            let slot = self.worker.try_lock().map_err(|_| OFFLINE)?;
+            if self.status().phase != Phase::Running {
+                return Err(OFFLINE.into());
+            }
+            slot.as_ref()
+                .ok_or(OFFLINE)?
+                .calls
+                .try_send(Call {
+                    request,
+                    expires: Instant::now() + REQUEST_TIMEOUT,
+                    reply,
+                })
+                .map_err(|_| "Симулятор занят, повтори команду.")?;
+        }
+        tokio::time::timeout(REQUEST_TIMEOUT, result)
+            .await
+            .map_err(|_| "Симулятор не ответил вовремя.")?
+            .map_err(|_| OFFLINE)?
+    }
+}
+
+impl Drop for Simulator {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+#[tauri::command(async)]
+pub fn k1_sim_start(
+    sim: State<'_, Simulator>,
+    updates: State<'_, crate::app_update::Updates>,
+    prepare: Option<bool>,
+) -> Status {
+    let gate = updates.installing.lock();
+    if let Ok(installing) = gate
+        && !*installing
+    {
+        return sim.start(prepare.unwrap_or(false));
+    }
+    Status::error("Дождись завершения обновления приложения.")
+}
+
+#[tauri::command]
+pub fn k1_sim_status(sim: State<'_, Simulator>) -> Status {
+    sim.status()
+}
+
+#[tauri::command]
+pub async fn k1_sim_stop(app: tauri::AppHandle) -> Result<Status, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<Simulator>().stop())
+        .await
+        .map_err(|_| "Не удалось дождаться остановки симулятора.".into())
+}
+
+#[tauri::command]
+pub async fn k1_sim_request(sim: State<'_, Simulator>, request: Request) -> Result<Value, String> {
+    sim.request(request).await
+}
