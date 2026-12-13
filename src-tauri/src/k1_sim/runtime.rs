@@ -1,6 +1,7 @@
 use super::{Call, MatchConfig, Phase, Status, lock};
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     env,
     ffi::OsString,
     fs,
@@ -26,6 +27,9 @@ const DOCKER_ERROR: &str =
     "Не удалось связаться с локальным Docker. Запусти Docker в режиме Linux-контейнеров.";
 const EXITED: &str = "Симулятор остановился. Проверь Docker и доступность 127.0.0.1:8765.";
 const MAX_LINE: u64 = 16 * 1024;
+const MAX_CONSECUTIVE_TIMEOUTS: usize = 3;
+const MAX_LATE_REPLIES: usize = 32;
+const REPLY_TIMEOUT: &str = "Симулятор не ответил вовремя.";
 
 pub(super) struct Session {
     pub state: Arc<Mutex<Status>>,
@@ -434,15 +438,19 @@ fn receive(
     session: &Session,
     lines: &Receiver<String>,
     deadline: Instant,
-) -> Result<String, Status> {
-    while !session.cancelled() && Instant::now() < deadline {
-        match lines.recv_timeout(TICK) {
-            Ok(line) => return Ok(line),
+) -> Result<Option<String>, Status> {
+    while !session.cancelled() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match lines.recv_timeout(TICK.min(remaining)) {
+            Ok(line) => return Ok(Some(line)),
             Err(RecvTimeoutError::Disconnected) => return Err(Status::error(EXITED)),
             Err(RecvTimeoutError::Timeout) => (),
         }
     }
-    Err(Status::error("Симулятор не ответил вовремя."))
+    Ok(None)
 }
 
 fn serve(session: &Session, mut command: Command, name: &str) -> Result<(), Status> {
@@ -470,7 +478,8 @@ fn exchange(
     lines: &Receiver<String>,
     name: &str,
 ) -> Result<(), Status> {
-    let ready = receive(session, lines, Instant::now() + Duration::from_secs(45))?;
+    let ready = receive(session, lines, Instant::now() + Duration::from_secs(45))?
+        .ok_or_else(|| Status::error(REPLY_TIMEOUT))?;
     if ready != format!("K1-SIM {name}") {
         return Err(Status::error(
             "Не удалось подтвердить запуск своей сессии K1.",
@@ -478,6 +487,8 @@ fn exchange(
     }
     session.publish(Status::new(Phase::Running, None));
     let mut id = 0u32;
+    let mut late = VecDeque::new();
+    let mut consecutive_timeouts = 0;
     while !session.cancelled() {
         if !matches!(child.try_wait(), Ok(None)) {
             return Err(Status::error(EXITED));
@@ -493,24 +504,61 @@ fn exchange(
         id = id % i32::MAX as u32 + 1;
         let envelope = json!({"id":id, "request":call.request});
         writeln!(child.stdin.as_mut().unwrap(), "{envelope}").map_err(|_| Status::error(EXITED))?;
-        let line = receive(session, lines, call.expires)?;
-        let reply =
-            decode(&line, id).ok_or_else(|| Status::error("Некорректный ответ симулятора."))?;
+        let reply = loop {
+            let Some(line) = receive(session, lines, call.expires)? else {
+                if session.cancelled() {
+                    return Ok(());
+                }
+                if late.len() == MAX_LATE_REPLIES {
+                    late.pop_front();
+                }
+                late.push_back(id);
+                consecutive_timeouts += 1;
+                // The caller sees the failure. In particular, never replay a
+                // mutating request whose acknowledgement may have been lost.
+                break Err(REPLY_TIMEOUT.to_owned());
+            };
+            let (response_id, response) = decode_reply(&line)
+                .ok_or_else(|| Status::error("Некорректный ответ симулятора."))?;
+            if response_id == id {
+                consecutive_timeouts = 0;
+                break response;
+            }
+            if let Some(position) = late.iter().position(|&old| old == response_id) {
+                late.remove(position);
+                continue;
+            }
+            return Err(Status::error("Неизвестный ответ симулятора."));
+        };
         let _ = call.reply.send(reply);
+        if consecutive_timeouts >= MAX_CONSECUTIVE_TIMEOUTS {
+            return Err(Status::error("Симулятор не ответил на три запроса подряд."));
+        }
     }
     Ok(())
 }
 
-fn decode(line: &str, id: u32) -> Option<Result<Value, String>> {
+fn decode_reply(line: &str) -> Option<(u32, Result<Value, String>)> {
     let mut data: Value = serde_json::from_str(line).ok()?;
-    if data["kind"] != "pacmahs-sim-response" || data["id"] != id {
+    if data["kind"] != "pacmahs-sim-response" {
         return None;
     }
-    match (data["snapshot"].is_object(), data["error"].as_str()) {
-        (true, None) => Some(Ok(data["snapshot"].take())),
-        (false, Some(error)) => Some(Err(error.to_owned())),
-        _ => None,
+    let id = u32::try_from(data["id"].as_u64()?).ok()?;
+    if !(1..=i32::MAX as u32).contains(&id) {
+        return None;
     }
+    let reply = match (data["snapshot"].is_object(), data["error"].as_str()) {
+        (true, None) => Ok(data["snapshot"].take()),
+        (false, Some(error)) => Err(error.to_owned()),
+        _ => return None,
+    };
+    Some((id, reply))
+}
+
+#[cfg(test)]
+fn decode(line: &str, id: u32) -> Option<Result<Value, String>> {
+    let (observed, reply) = decode_reply(line)?;
+    (observed == id).then_some(reply)
 }
 
 #[cfg(test)]

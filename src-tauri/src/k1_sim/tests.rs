@@ -100,6 +100,72 @@ fn fake_program(source: &str) -> Command {
 }
 
 #[tokio::test]
+async fn timed_out_reply_does_not_stop_match_or_replay_an_edit() {
+    let sim = Simulator::default();
+    sim.launch(|s| {
+        serve(
+            &s,
+            fake_program(
+                r#"
+        const lines = require('node:readline').createInterface({ input: process.stdin });
+        console.log('K1-SIM mine');
+        let edits = 0;
+        lines.on('line', line => {
+          const {id,request} = JSON.parse(line);
+          if (request.type === 'moveBall') edits++;
+          const send = () => console.log(JSON.stringify({
+            kind:'pacmahs-sim-response', id, snapshot:{id, edits}
+          }));
+          if (id <= 2) setTimeout(send, 3250);
+          else setTimeout(send, 400);
+        });
+    "#,
+            ),
+            "mine",
+        )
+    });
+    wait_for(&sim, Phase::Running);
+    assert_eq!(
+        sim.request(Request::Snapshot {}).await.unwrap_err(),
+        REPLY_TIMEOUT
+    );
+    // Let the late first read be queued before sending the edit.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        sim.request(Request::MoveBall { x: 1.0, y: 1.0 })
+            .await
+            .unwrap_err(),
+        REPLY_TIMEOUT
+    );
+    let snapshot = sim.request(Request::Snapshot {}).await.unwrap();
+    assert_eq!(snapshot["id"], 3);
+    assert_eq!(snapshot["edits"], 1);
+    assert_eq!(sim.status().phase, Phase::Running);
+    assert_eq!(sim.stop().phase, Phase::Stopped);
+}
+
+#[tokio::test]
+async fn repeated_reply_timeouts_close_an_unresponsive_match() {
+    let sim = Simulator::default();
+    sim.launch(|s| {
+        serve(
+            &s,
+            fake_program("process.stdin.resume(); console.log('K1-SIM mine')"),
+            "mine",
+        )
+    });
+    wait_for(&sim, Phase::Running);
+    for _ in 0..MAX_CONSECUTIVE_TIMEOUTS {
+        assert_eq!(
+            sim.request(Request::Snapshot {}).await.unwrap_err(),
+            REPLY_TIMEOUT
+        );
+    }
+    wait_for(&sim, Phase::Error);
+    assert!(sim.request(Request::Snapshot {}).await.is_err());
+}
+
+#[tokio::test]
 async fn session_requires_own_ready_signal_and_private_channel() {
     let sim = Simulator::default();
     assert!(sim.request(Request::Snapshot {}).await.is_err());
