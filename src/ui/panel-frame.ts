@@ -1,3 +1,4 @@
+import { icon } from "./icons";
 import type { Panel } from "../layout";
 
 export function createPanelFrame(
@@ -16,7 +17,7 @@ export function createPanelFrame(
   const grip = document.createElement("span");
   grip.className = "grip";
   grip.setAttribute("aria-hidden", "true");
-  grip.textContent = "⠿";
+  grip.innerHTML = icon(id);
   const heading = document.createElement("strong");
   heading.textContent = title;
   const close = document.createElement("button");

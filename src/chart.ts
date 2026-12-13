@@ -51,6 +51,26 @@ function valueLabel(kind: Kind, plotY: number): string {
   );
 }
 
+// Both the SVG and its inspection cursor must use the same demo sample.
+function demoSeries(kind: Kind, charge?: number) {
+  const { series } = definitions[kind];
+  if (kind !== "battery" || charge === undefined) return series;
+  const samples = series[0].samples;
+  const last = height * (1 - charge / 100);
+  return [
+    {
+      label: series[0].label,
+      samples: samples.map((y, i) =>
+        clamp(
+          y + ((last - samples[samples.length - 1]) * i) / (samples.length - 1),
+          0,
+          height,
+        ),
+      ),
+    },
+  ];
+}
+
 class ChartPlot extends HTMLElement {
   connectedCallback(): void {
     const kind = this.dataset.chart;
@@ -59,7 +79,12 @@ class ChartPlot extends HTMLElement {
       this.onResize?.observe(this);
       return;
     }
-    const { series } = definitions[kind];
+    const series = demoSeries(
+      kind,
+      this.dataset.charge === undefined
+        ? undefined
+        : Number(this.dataset.charge),
+    );
     const overlay = document.createElement("div");
     overlay.className = "chart-inspection";
     overlay.hidden = true;
@@ -186,8 +211,9 @@ class ChartPlot extends HTMLElement {
 
 customElements.define("k1-chart-plot", ChartPlot);
 
-export function chart(kind: Kind, demo: boolean): string {
-  const { title, unit, high, low, series } = definitions[kind];
+export function chart(kind: Kind, demo: boolean, charge?: number): string {
+  const { title, unit, high, low } = definitions[kind];
+  const series = demoSeries(kind, charge);
   const axis = Array.from({ length: 5 }, (_, i) => {
     const value =
       kind === "temperature" && !demo
@@ -198,6 +224,7 @@ export function chart(kind: Kind, demo: boolean): string {
   const plot = demo
     ? '<k1-chart-plot class="plot" data-chart="' +
       kind +
+      (charge === undefined ? "" : '" data-charge="' + charge) +
       '" tabindex="0" role="group" aria-label="' +
       title +
       '. Демо. Стрелки перемещают курсор по графику, Escape скрывает его.">' +
@@ -238,7 +265,9 @@ export function chart(kind: Kind, demo: boolean): string {
     axis +
     "</div>" +
     plot +
-    '<div class="chart-time"><span>−5 мин</span><span>−2 мин</span><span>Сейчас</span></div></div>' +
+    '<div class="chart-time"><span>−5 мин</span><span>−2 мин</span><span>' +
+    (demo && charge === undefined ? "Пример" : "Сейчас") +
+    "</span></div></div>" +
     legend
   );
 }

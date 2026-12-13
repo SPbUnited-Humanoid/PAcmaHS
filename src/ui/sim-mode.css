@@ -1,5 +1,5 @@
 #simulator-dialog {
-  width: min(406px, 95vw);
+  width: min(474px, 95vw);
 }
 #simulator-dialog form > p {
   margin: 0 0 14px;
@@ -61,16 +61,12 @@
   color: var(--muted);
   font-size: 12px;
 }
-[data-sim-session]
-  :is(#robot, #k1-robots, #k1-profile-form, #k1-stop, #preview, #demo) {
+
+[data-sim-session] #source-toggle {
   display: none;
 }
-[data-sim-session] #k1-profile-message {
-  color: var(--fg);
-  font-size: 12px;
-}
 :is([data-sim-session="starting"], [data-sim-session="stopping"])
-  #k1-profile-message::before {
+  #state::before {
   content: "";
   display: inline-block;
   vertical-align: middle;
@@ -80,47 +76,81 @@
   border: 2px solid var(--line);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: sim-wait 1s linear infinite;
-}
-@keyframes sim-wait {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: k1-spin 1s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-sim-session] #k1-profile-message::before {
+  [data-sim-session] #state::before {
     animation: none;
   }
-}
-[data-simulator] .sidebar .side-label {
-  color: var(--accent);
 }
 #simulator-panel {
   flex: 1;
   min-height: 0;
   min-width: 0;
 }
-
-@media (max-width: 535px) {
-  [data-sim-session] .k1-sidebar button {
-    font-size: 11px;
-    padding-inline: 1px;
-  }
+#simulator-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-
-@media (width < 520px) {
-  /* The status is repeated in the footer; avoid wrapping it letter by letter. */
-  [data-simulator] [data-sim-session="running"] #k1-profile-message {
-    display: none;
+#simulator-title .ui-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--accent);
+}
+#simulator-intro,
+#simulator-demo {
+  color: var(--muted);
+}
+#simulator-dialog section:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 14px;
+  justify-content: space-between;
+}
+#simulator-dialog section p {
+  margin: 0;
+}
+#simulator-dialog section button {
+  font-size: 12px;
+}
+#sim-formats,
+#sim-workers {
+  gap: 2px;
+  background: var(--input);
+  padding: 3px;
+  border-radius: 6px;
+}
+#simulator-match button:not([aria-pressed="true"]):not(:hover) {
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+}
+#simulator-match button[aria-pressed="true"]:enabled {
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+}
+#simulator-dialog #simulator-match {
+  margin: 20px 0;
+}
+#simulator-dialog #sim-worker-count {
+  color: var(--accent);
+}
+@media (max-height: 570px) {
+  #simulator-dialog {
+    padding: 14px 16px;
   }
-  [data-simulator] [data-sim-session="running"] .side-label {
-    display: block;
-    text-align: center;
+  #simulator-dialog #simulator-match,
+  #simulator-dialog section {
+    margin: 10px 0 0;
+  }
+  #simulator-title {
     margin-bottom: 8px;
   }
 }
 #simulator-download-dialog {
-  width: min(406px, 95vw);
+  width: min(474px, 95vw);
 }
 #simulator-download-stage {
   margin-bottom: 8px;
@@ -162,4 +192,33 @@
 #simulator-download-percent {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+#sim-lineup {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin-left: auto;
+  margin-right: 8px;
+}
+#sim-lineup i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--sim-blue);
+  color: var(--sim-blue);
+}
+#sim-lineup i[data-team="red"] {
+  color: var(--sim-red);
+  border-color: currentColor;
+}
+#sim-lineup i[data-team="blue"] + i[data-team="red"] {
+  margin-left: 4px;
+}
+#sim-lineup i[data-active] {
+  background: currentColor;
+}
+#simulator-build {
+  color: var(--warning);
+  font-size: 12px;
 }

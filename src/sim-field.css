@@ -13,6 +13,7 @@
   align-items: center;
   justify-content: space-between;
   min-height: 30px;
+  background: var(--toolbar);
   border-bottom: 1px solid var(--panel-divider);
   padding: 0 10px;
 }
@@ -218,6 +219,7 @@
 .sim-field-controls select {
   min-width: 0;
   padding-inline: 5px;
+  background-color: var(--input);
 }
 .sim-field-presets select {
   text-overflow: ellipsis;
@@ -244,6 +246,7 @@
 .sim-field-coordinates {
   white-space: pre;
   font-family: ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
 }
 .sim-field-presets {
   border-top: 1px solid var(--line);

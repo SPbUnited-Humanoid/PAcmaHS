@@ -56,7 +56,7 @@ export function sensorContent(snapshot: K1Snapshot | null): string {
   if (odometry) {
     content += `<table aria-label="Одометрия"><thead><tr><th>Одометрия</th><th>X, м</th><th>Y, м</th><th>θ, рад</th></tr></thead><tbody><tr><td title="Локальная система координат, не координаты на поле">Локальная СК</td><td>${reading(odometry.x)}</td><td>${reading(odometry.y)}</td><td>${reading(odometry.theta)}</td></tr></tbody></table>`;
   }
-  return content || offline("Состояние датчиков пока недоступно");
+  return content || offline("Нет данных датчиков");
 }
 
 function jointContent(demo: boolean, snapshot: K1Snapshot | null): string {
@@ -77,7 +77,14 @@ function jointContent(demo: boolean, snapshot: K1Snapshot | null): string {
         : example
           ? 35 + ((index * 7) % 13)
           : temperatures.get(index);
-      return `<tr><td>${label}</td><td>${reading(positionRad)}</td><td>${reading(velocityRadS)}</td><td>${check}</td><td>${celsius?.toFixed(0) ?? "—"}</td><td>${check}</td></tr>`;
+      const values = [
+        reading(positionRad),
+        reading(velocityRadS),
+        check,
+        celsius?.toFixed(0) ?? "—",
+        check,
+      ];
+      return `<tr><td>${label}</td>${values.map((v) => (v === "—" ? '<td class="missing">—</td>' : `<td>${v}</td>`)).join("")}</tr>`;
     })
     .join("");
   return `<table><thead><tr><th>Joint</th><th title="Положение сустава">q, рад</th><th title="Угловая скорость">dq, рад/с</th><th aria-label="Состояние CAN">CAN</th><th>°C</th><th>Limit</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -110,7 +117,7 @@ export function panelContent(
         ? jointContent(demo, snapshot)
         : status === "Sensors"
           ? sensorContent(snapshot)
-          : offline("Состояние сервисов пока недоступно");
+          : offline("Диагностика сервисов недоступна");
     return (
       '<div class="subtabs">' +
       tabs +
@@ -127,9 +134,13 @@ export function panelContent(
         <rect width="620" height="246" fill="#242a2c"/><path d="M0 19H620M0 42H620M80 0V107M216 0V107M405 0V107M540 0V107" stroke="#383f41" fill="none"/>
         <path d="M0 97H620V246H0Z" fill="url(#turf)"/><path d="M0 243 192 113M620 243 428 113M0 219H620M0 138H620" fill="none" stroke="#a9b5a7" stroke-opacity=".67" stroke-width="2"/>
         <rect x="253" y="46" width="114" height="62" fill="url(#net)" stroke="#d1d2c8" stroke-width="4"/><ellipse cx="310" cy="199" rx="26" ry="9" fill="#263428"/><circle cx="310" cy="183" r="20" fill="#c98442"/><path d="m303 169 13 3 5 10-10 8-11-6zM296 189l-4 5m29-12 8 7m-18 1 4 11" fill="none" stroke="#523524" stroke-width="3"/>
-      </svg><span class="camera-tag">ДЕМОНСТРАЦИОННЫЙ КАДР</span></div>`;
+      </svg><span class="camera-tag">Демо · условный кадр</span></div>`;
   }
   if (id === "motion" || id === "head")
     return joystickMarkup(id, valueOf(snapshot?.head.feedback));
-  return chart(id === "battery" ? "battery" : "temperature", demo);
+  return chart(
+    id === "battery" ? "battery" : "temperature",
+    demo,
+    demo && id === "battery" ? valueOf(snapshot?.battery)?.percent : undefined,
+  );
 }

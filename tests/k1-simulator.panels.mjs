@@ -95,10 +95,6 @@ test("K1 panels display the simulator reader and clear on disconnect at both wid
         { samples, off },
       );
       await page.goto(fixture.url, { waitUntil: "networkidle" });
-      const openConnection = async () => {
-        const tab = page.locator('[data-page="connection"]');
-        if (await tab.count()) await tab.click();
-      };
       const show = async (index) => {
         await page.waitForFunction(() => !!window.nextFrame);
         await page.evaluate((i) => window.nextFrame(i), index);
@@ -114,7 +110,7 @@ test("K1 panels display the simulator reader and clear on disconnect at both wid
       assert.equal(await image.count(), 0);
       assert.equal(await rows.first().locator("td").nth(1).textContent(), "—");
 
-      await openConnection();
+      await page.locator("#source-toggle").click();
       await page.locator("#k1-simulator").click();
       await page.locator("#simulator-connect").click();
       await image.waitFor({ state: "visible" });
@@ -161,7 +157,6 @@ test("K1 panels display the simulator reader and clear on disconnect at both wid
           .odometry.sample.value.x.toFixed(3)
           .replace(/^-0\.000$/, "0.000"),
       );
-      await openConnection();
       await page.locator("#k1-stop").click();
       await page
         .locator("#state")

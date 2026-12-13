@@ -7,14 +7,26 @@
 }
 
 .behavior-map-toolbar {
-  padding: 10px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
-
-.behavior-map-toolbar h1 {
-  margin: 0;
-  font-size: 15px;
+.behavior-map-toolbar strong {
+  margin-left: 10px;
+  color: var(--warning);
+  font-weight: 500;
+}
+.behavior-map-toolbar code {
+  color: var(--fg);
+}
+.behavior-map-scroll .behavior-map-art > text:nth-child(-n + 4),
+.behavior-map-mini-scroll .behavior-map-art > text:nth-child(4) {
+  display: none;
 }
 
 .behavior-map-toolbar p,
@@ -29,7 +41,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
-  margin-top: 6px;
+  margin-top: 0;
 }
 
 .behavior-map-zoom output {

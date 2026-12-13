@@ -38,3 +38,12 @@ export function workspaceBrowser() {
   });
   return fixture;
 }
+
+export async function openSources(page) {
+  if (!(await page.locator("#connection").isVisible()))
+    await page.locator("#source-toggle").click();
+}
+export async function openDemo(page) {
+  await openSources(page);
+  await page.locator("#demo").click();
+}

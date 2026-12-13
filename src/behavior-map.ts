@@ -14,10 +14,9 @@ const artwork = (svg: string, label: string) =>
   );
 
 export const behaviorMapPage = `
-  <section id="behavior-map" hidden aria-labelledby="behavior-map-title">
+  <section id="behavior-map" hidden aria-label="Карта поведения">
     <header class="behavior-map-toolbar">
-      <h1 id="behavior-map-title">Карта поведения</h1>
-      <p>RoboCup Demo · game.xml · 9 деревьев · 164 узла · без телеметрии</p>
+      <p><code>game.xml</code> · RoboCup Demo · 9 деревьев · 164 узла <strong>Без телеметрии</strong></p>
       <div class="behavior-map-zoom" role="group" aria-label="Масштаб карты">
         <button type="button" data-map-zoom="out" aria-label="Уменьшить карту">−</button>
         <output aria-live="polite"></output>
@@ -34,6 +33,10 @@ export function bindBehaviorMap(page: HTMLElement): void {
   if (viewport.firstElementChild) return;
   viewport.innerHTML = `${artwork(fullMap, "Полная карта RoboCup Demo: MainTree и восемь поддеревьев. Вложенные блоки показывают действия, условия и переменные.")}`;
   const image = viewport.querySelector<SVGSVGElement>(".behavior-map-art")!;
+  // The XML summary now lives in the toolbar. Trim only its original
+  // title strip at every scale, preserving all node coordinates.
+  image.setAttribute("viewBox", "0 92 1830 3923");
+  image.setAttribute("height", "3923");
   const output = page.querySelector("output")!;
   const fit = page.querySelector<HTMLButtonElement>('[data-map-zoom="fit"]')!;
   const plus = page.querySelector<HTMLButtonElement>('[data-map-zoom="in"]')!;

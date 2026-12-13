@@ -88,6 +88,50 @@ const viewport = element("canvas");
 const picker = element<HTMLSelectElement>("layouts");
 const adder = element<HTMLSelectElement>("add");
 const demoButton = element<HTMLButtonElement>("demo");
+const sources = element("connection");
+const statusDetails = element("session-details");
+statusDetails.textContent = element("state").textContent;
+sources.addEventListener(
+  "click",
+  (event) => {
+    if (
+      (event.target as Element).closest(
+        "#robot, #demo, #k1-simulator, #k1-ssh-connect",
+      )
+    ) {
+      sources.hidePopover();
+      element("source-toggle").focus();
+    }
+  },
+  true,
+);
+for (const popover of [sources, statusDetails]) {
+  popover.addEventListener("focusout", (event) => {
+    if (
+      event.relatedTarget instanceof Node &&
+      !popover.contains(event.relatedTarget)
+    )
+      popover.hidePopover();
+  });
+  window.addEventListener("blur", () => popover.hidePopover());
+}
+const backup = element<HTMLDetailsElement>("backup");
+document.addEventListener("pointerdown", (event) => {
+  if (!backup.contains(event.target as Node)) backup.open = false;
+});
+backup.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    backup.open = false;
+    backup.querySelector("summary")!.focus();
+  }
+});
+backup.addEventListener("focusout", (event) => {
+  if (
+    event.relatedTarget instanceof Node &&
+    !backup.contains(event.relatedTarget)
+  )
+    backup.open = false;
+});
 const freshWorkspace = (): Workspace => ({
   active: structuredClone(presets[0].tree),
   saved: [],
@@ -135,10 +179,19 @@ const motorsView = new WeakMap<
 let statusTab: StatusTab = "Joints";
 let compactSource: Layout | null = null;
 let compactTree: Layout | null = null;
-const shouldCompact = () =>
-  workspace.active !== null &&
-  viewport.clientWidth > 0 &&
-  minimum(workspace.active)[0] > viewport.clientWidth - 8;
+function shouldCompact() {
+  // Retain the original breakpoints for saved layouts. Give the space
+  // formerly occupied by the rail to the panels only after choosing the grid.
+  const rail =
+    window.innerWidth > 940
+      ? 152
+      : Math.max(46, Math.min(116, window.innerWidth - 434));
+  return (
+    workspace.active !== null &&
+    viewport.clientWidth > 0 &&
+    minimum(workspace.active)[0] > viewport.clientWidth - rail - 15
+  );
+}
 
 const notice = (message: string) => {
   element("notice").textContent = message;
@@ -898,7 +951,20 @@ function applyLive(next: K1Snapshot | null): void {
 function sessionStatus(message: string): void {
   sessionMessage = message;
   element("state").textContent = message;
-  element("k1-profile-message").textContent = message;
+  const state = element("state");
+  state.title = message;
+  state.dataset.mode = demo
+    ? "demo"
+    : (snapshot?.connection.status ?? "offline");
+  statusDetails.textContent = demo
+    ? (snapshot ? "Демо Rust" : "Веб-превью") +
+      " · команды отключены" +
+      (valueOf(snapshot?.battery)
+        ? " · заряд " + valueOf(snapshot?.battery)?.percent + "%"
+        : "")
+    : message;
+  demoButton.hidden = demo;
+  disconnect.textContent = demo ? "Выйти из демо" : "Отключиться";
 }
 
 function leaveDisplayedSource(): void {
@@ -917,6 +983,7 @@ function uncertain(message: string): void {
   clearTimeout(sampleExpiry);
   applyLive(null);
   sessionStatus(message);
+  element("state").dataset.mode = "error";
   if (newTarget) settleNewRobot(newTarget, false, message);
   disconnect.hidden = false; // The operation may have failed before the reader was stopped.
   simulator.lost(message);
@@ -1253,8 +1320,9 @@ async function startK1(id: string | null, ssh?: K1SshRequest) {
     } else if (unchanged) {
       notice(message);
     } else {
-      uncertain("Не удалось подтвердить подключение K1");
-      notice(message);
+      uncertain("Подключение K1 не подтверждено. Проверь адрес и сеть.");
+      statusDetails.append(document.createElement("hr"), message);
+      notice("Подробности ошибки доступны в строке источника.");
     }
   } finally {
     sshSwitchEpoch = undefined;
@@ -1266,6 +1334,8 @@ async function startK1(id: string | null, ssh?: K1SshRequest) {
 
 profileForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  sources.hidePopover();
+  element("source-toggle").focus();
   void startK1(profile.value);
 });
 sshConnect.addEventListener(
@@ -1287,6 +1357,8 @@ sshForm.addEventListener("submit", (event) => {
 const simulator = bindSimulator({
   available: canUseSimulator(),
   busy: () => demoButton.disabled,
+  demo: () => demo,
+  exitDemo: () => setDemo(false),
   idle: () => !demo && disconnect.hidden && !liveLabel,
   connect: () => startK1(null),
   clear: leaveDisplayedSource,
@@ -1329,19 +1401,18 @@ async function setDemo(on: boolean): Promise<void> {
     cancelDockDrag?.();
     snapshot = on ? next : null;
     demo = on;
-    disconnect.hidden = !on || !canUseSimulator();
+    disconnect.hidden = !on;
     panelElements.clear();
     demoButton.setAttribute("aria-pressed", String(on));
     const charge = valueOf(snapshot?.battery)?.percent;
     sessionStatus(
       on
         ? snapshot
-          ? "Демо Rust · " +
+          ? "Демо · " +
             (charge === undefined
               ? "нет данных заряда"
-              : "заряд " + charge + "%") +
-            " · команды отключены"
-          : "Веб-превью · команды отключены"
+              : "заряд " + charge + "%")
+          : "Демо · веб-превью"
         : "Нет подключения.",
     );
     draw();
@@ -2039,8 +2110,7 @@ input.addEventListener("change", async () => {
 for (const tab of document.querySelectorAll<HTMLButtonElement>("[data-page]"))
   tab.addEventListener("click", () => switchPage(tab.dataset.page!));
 void loadK1Profiles();
-demoButton.addEventListener("click", () => setDemo(!demo));
-element("preview").addEventListener("click", () => {
+demoButton.addEventListener("click", () => {
   switchPage("dashboard");
   setDemo(true);
 });

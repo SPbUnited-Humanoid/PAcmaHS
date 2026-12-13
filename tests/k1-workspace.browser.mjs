@@ -268,3 +268,13 @@ test("reopening a named layout preserves working edits and Update targets it by 
     await page.locator("#dock").waitFor();
     assert.equal(await page.locator("#update").isVisible(), false);
   }));
+
+test("Services is still reachable and panel headers have no placement button", () =>
+  withPage(async (page) => {
+    assert.equal(
+      await page.locator(".panel-header button:not(.close)").count(),
+      0,
+    );
+    await page.locator('[data-status="Services"]').click();
+    await page.getByText("Диагностика сервисов недоступна").waitFor();
+  }));

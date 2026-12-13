@@ -78,8 +78,9 @@ export function initializeAppearance() {
     const syncAccent = () => {
       const id = selected.accentId ?? "";
       for (const radio of radios) radio.checked = radio.value === id;
-      accentName.textContent =
-        choices.find((choice) => choice.id === id)?.label ?? "";
+      accentName.textContent = id
+        ? (choices.find((choice) => choice.id === id)?.label ?? "")
+        : "";
     };
 
     const open = () => {

@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { workspaceBrowser } from "./browser-fixture.mjs";
+import { workspaceBrowser, openSources } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
 const status = (page, text) =>
   page.locator("#state").filter({ hasText: text }).waitFor();
-const selectConnection = async (page) => {
-  const tab = page.locator('[data-page="connection"]');
-  if (await tab.count()) await tab.click();
-};
 const selectSimulator = async (page) => {
-  await selectConnection(page);
+  await openSources(page);
   await page.locator("#k1-simulator").click();
   await page.locator("#simulator-connect").click();
 };
@@ -19,7 +15,7 @@ test("a browser without Tauri cannot start the simulator", async (t) => {
   const page = await fixture.browser.newPage();
   t.after(() => page.close());
   await page.goto(fixture.url);
-  await selectConnection(page);
+  await openSources(page);
   assert.equal(await page.locator("#k1-simulator").isVisible(), false);
 });
 
@@ -77,7 +73,7 @@ test("simulator selection has no access parameters; stale replies cannot leak in
     };
   });
   await page.goto(fixture.url);
-  await selectConnection(page);
+  await openSources(page);
   await page.locator("#k1-simulator").click();
   const dialog = page.locator("#simulator-dialog");
   assert.match(await dialog.textContent(), /127\.0\.0\.1:8765/);
@@ -99,7 +95,7 @@ test("simulator selection has no access parameters; stale replies cannot leak in
     ["k1_connect", { request: { source: "simulator" } }],
     ["k1_get_snapshot", {}],
   ]);
-  await selectConnection(page);
+  await openSources(page);
   await page.locator('#k1-profile-form [type="submit"]').click();
   await waitRow("robot_joint");
   await page.evaluate(() => window.pending.shift()());
@@ -111,7 +107,7 @@ test("simulator selection has no access parameters; stale replies cannot leak in
   await selectSimulator(page);
   await waitRow("sim_joint_2");
   await waitPoll();
-  await selectConnection(page);
+  await openSources(page);
   await page.locator("#k1-stop").click();
   await status(page, "Нет подключения.");
   await selectSimulator(page);

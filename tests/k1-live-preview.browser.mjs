@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { workspaceBrowser } from "./browser-fixture.mjs";
+import { workspaceBrowser, openSources } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
 const camera = '[data-panel="camera"]';
@@ -89,6 +89,7 @@ async function withPreview(run, stock = false) {
     await page.goto(fixture.url);
     await page.locator("[data-native-layouts]").waitFor();
     const bounds = await page.locator(camera).boundingBox();
+    await openSources(page);
     await page.locator('#k1-profile-form button[type="submit"]').click();
     await page.locator(frame).waitFor({ timeout: 5000 });
     await run(page, bounds);
