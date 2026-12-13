@@ -61,8 +61,8 @@
   line-height: 1;
 }
 .sim-field-map {
-  /* Maintain the field aspect ratio but reserve room for all controls. */
-  width: min(100%, max(222px, (100cqh - 274px) * 14 / 9 + 36px));
+  /* Leave room for the native select heights and status line across WebViews. */
+  width: min(100%, max(222px, (100cqh - 290px) * 14 / 9 + 36px));
   justify-self: center;
   background: color-mix(in srgb, var(--ok) 9%, var(--camera-bg));
   border-radius: 4px;

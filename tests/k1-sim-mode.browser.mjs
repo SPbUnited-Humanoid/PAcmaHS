@@ -526,6 +526,7 @@ test("field, feedback and live data stay reachable at 800×600, 480×520 and des
   for (const [width, height] of [
     [800, 600],
     [480, 520],
+    [500, 535],
     [1360, 820],
   ]) {
     await page.setViewportSize({ width, height });
