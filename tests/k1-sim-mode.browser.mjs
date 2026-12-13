@@ -142,8 +142,15 @@ async function openDialog(t, scenario = "") {
             throw new Error("Симулятор не ответил вовремя.");
           return world;
         }
-        if (method === "k1_disconnect")
+        if (method === "k1_disconnect") {
+          if (scenario === "lateDisconnect")
+            return new Promise(
+              (resolve) =>
+                (window.finishDisconnect = () =>
+                  resolve({ connection: { status: "disconnected" } })),
+            );
           return { connection: { status: "disconnected" } };
+        }
         if (method === "k1_sim_stop")
           return window.failedStop
             ? { phase: "error", message: "Cleanup failed" }
@@ -348,7 +355,7 @@ test("managed K1 starts only on request, uses a temporary palette and stops both
   await stopped(page);
   assert.equal(await surfaces(), bg);
   assert.equal(await page.locator("html").getAttribute("data-accent"), "amber");
-  assert.deepEqual((await commands(page)).slice(-2), [
+  assert.deepEqual((await commands(page)).slice(-2).sort(), [
     "k1_disconnect",
     "k1_sim_stop",
   ]);
@@ -421,7 +428,7 @@ for (const event of ["process exit", "identity loss"]) {
         (await commands(page)).filter((m) => m === "k1_connect").length,
         1,
       );
-      assert.equal((await commands(page)).at(-1), "k1_sim_stop");
+      assert.ok((await commands(page)).includes("k1_sim_stop"));
     },
   );
 }
@@ -481,14 +488,38 @@ test("a late reader is disconnected without repopulating a stopped field", async
   await page.evaluate(() => (window.phase = "running"));
   await page.waitForFunction(() => !!window.finishReader);
   await page.locator("#simulator-stop").click();
+  await page.waitForFunction(() =>
+    window.calls.some(([m]) => m === "k1_sim_stop"),
+  );
+  assert.ok(!(await commands(page)).includes("k1_disconnect"));
   await page.evaluate(() => window.finishReader());
   await stopped(page);
   assert.deepEqual((await commands(page)).slice(-2), [
-    "k1_disconnect",
     "k1_sim_stop",
+    "k1_disconnect",
   ]);
   assert.ok(!(await commands(page)).includes("k1_sim_request"));
 });
+test("a hung disconnect does not delay stopping Docker or start a duplicate detach", async (t) => {
+  const page = await open(t, "lateDisconnect");
+  await run(page);
+  await page.locator("#simulator-stop").click();
+  await page.waitForFunction(() =>
+    window.calls.some(([m]) => m === "k1_sim_stop"),
+  );
+  await page
+    .locator("#state")
+    .filter({ hasText: "Отключение телеметрии не подтверждено." })
+    .waitFor();
+  await page.locator("#simulator-stop").click();
+  await page.evaluate(() => window.finishDisconnect());
+  await stopped(page);
+  assert.equal(
+    (await commands(page)).filter((m) => m === "k1_disconnect").length,
+    1,
+  );
+});
+
 test("page teardown removes session colors and reload does not start a process", async (t) => {
   const page = await open(t);
   await run(page);

@@ -33,6 +33,24 @@ function errorText(error: unknown) {
       : "Нет ответа от службы симулятора.";
 }
 
+async function waitFor<T>(work: Promise<T>, timeout: number): Promise<T> {
+  let timer: number | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(
+          () =>
+            reject(new Error("Телеметрия не подтвердила отключение вовремя.")),
+          timeout,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const formats = [
   { title: "Один", total: 1, choices: [{ format: "solo", working: "one" }] },
   {
@@ -141,6 +159,7 @@ export function bindSimulator(session: Session) {
   let firstSample: number | undefined;
   let starting: Promise<Status> | undefined;
   let reader: Promise<void> | undefined;
+  let detach: Promise<void> | undefined;
   let field: SimFieldHandle | undefined;
   let needsBuild = false;
   let fresh = false;
@@ -258,26 +277,40 @@ export function bindSimulator(session: Session) {
     setPhase("stopping");
     session.clear();
     session.status("Выключаем симулятор…");
-    // A native start/connect may still be in flight. Never let a late reader
-    // attach after shutdown, even when cancelling from the first status poll.
-    await starting?.catch(() => undefined);
-    await reader?.catch(() => undefined);
-    let problem = "";
-    if (reader) {
-      try {
-        await switchFixture(false);
-        reader = undefined;
-      } catch {
-        problem = "Отключение телеметрии не подтверждено.";
-      }
-    }
-    try {
+    // A native start may still be registering the process, but the
+    // telemetry reader must never delay stopping that owned process.
+    const stopOwned = async () => {
+      await starting?.catch(() => undefined);
       const result = await invoke<Status>("k1_sim_stop");
       if (result.phase !== "stopped")
-        problem = result.message || "Выключение симулятора не подтверждено.";
-    } catch (error) {
-      problem = errorText(error);
-    }
+        throw new Error(
+          result.message || "Выключение симулятора не подтверждено.",
+        );
+      starting = undefined;
+    };
+    const stopReader = async () => {
+      if (!reader) return;
+      // Do not start a second disconnect if a late one is still pending.
+      // Keep other sources blocked until this exact attempt has settled.
+      detach ??= reader
+        .catch(() => undefined)
+        .then(async () => {
+          await switchFixture(false);
+          reader = undefined;
+        })
+        .finally(() => (detach = undefined));
+      await waitFor(detach, 4_000);
+    };
+    const [stand, telemetry] = await Promise.allSettled([
+      stopOwned(),
+      stopReader(),
+    ]);
+    const problem =
+      stand.status === "rejected"
+        ? errorText(stand.reason)
+        : telemetry.status === "rejected"
+          ? "Отключение телеметрии не подтверждено."
+          : "";
     if (problem) {
       setPhase("unconfirmed");
       session.status(problem);
