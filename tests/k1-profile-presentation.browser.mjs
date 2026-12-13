@@ -46,9 +46,24 @@ test("duplicate K1 names retain the selected ID and long names fit a small windo
       };
     });
     await page.goto(fixture.url);
-    const connection = page.locator('[data-page="connection"]');
-    await connection.click();
-    await page.locator("#k1-profile").selectOption("red");
+    const sidebar = page.locator("#connection");
+    const dialog = page.locator("#k1-new-dialog");
+    assert.equal(await sidebar.isVisible(), true);
+    assert.equal(await dialog.isVisible(), false);
+    await page
+      .getByRole("button", { name: "Новый робот", exact: true })
+      .click();
+    await dialog.waitFor();
+    assert.equal(await page.locator("#k1-new-form").isVisible(), true);
+    assert.equal(await page.locator("#k1-saved-form").isVisible(), false);
+    await page.locator("#k1-new-cancel").click();
+    assert.equal(await sidebar.isVisible(), true);
+    await page
+      .getByRole("button", { name: "Карта поведения", exact: true })
+      .click();
+    assert.equal(await sidebar.isVisible(), true);
+    await page.getByRole("button", { name: "Booster K1", exact: true }).click();
+    await page.locator(`[data-k1-profile-id="${"red"}"]`).click();
     const fits = () =>
       page
         .locator("#connection")
@@ -62,7 +77,7 @@ test("duplicate K1 names retain the selected ID and long names fit a small windo
     assert.match(await option("blue"), /^blue/);
     assert.match(await option("red"), /^red/);
     assert.equal(await option("other"), "K1 один");
-    await page.locator("#k1-profile-form button").click();
+    await page.locator('#k1-profile-form button[type="submit"]').click();
     await page.locator("#state").filter({ hasText: "red" }).waitFor();
     assert.equal(await page.evaluate(() => window.selectedId), "red");
     await page.locator('[data-panel="head"] button.close').click();
@@ -75,7 +90,7 @@ test("duplicate K1 names retain the selected ID and long names fit a small windo
           (el) => el.textContent && el.clientWidth >= el.scrollWidth - 1,
         ),
     );
-    await connection.click();
+    assert.equal(await sidebar.isVisible(), true);
     assert.ok(await fits(), "the full active profile name must wrap");
     assert.match(
       await page.locator("#k1-profile-message").textContent(),

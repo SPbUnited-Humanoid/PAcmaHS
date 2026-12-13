@@ -30,11 +30,17 @@ import { bindMotors } from "./motors/panel";
 import { createLayoutMenu } from "./layout-menu";
 import {
   availableK1Profiles,
+  addK1Profile,
+  renameK1Profile,
+  removeK1Profile,
+  readK1Serial,
+  type K1Profile,
   connectK1Profile,
   currentK1Snapshot,
   switchFixture,
   valueOf,
   type K1Snapshot,
+  type K1SshRequest,
 } from "./k1-client";
 import {
   compactLayout,
@@ -348,6 +354,319 @@ const profile = element<HTMLSelectElement>("k1-profile");
 const profileForm = element<HTMLFormElement>("k1-profile-form");
 const disconnect = element<HTMLButtonElement>("k1-stop");
 let listedLabels = new Map<string, string>();
+let bridgeProfiles = new Set<string>();
+const sshConnect = element<HTMLButtonElement>("k1-ssh-connect");
+const robotButton = element<HTMLButtonElement>("robot");
+const sshDialog = element<HTMLDialogElement>("k1-ssh-dialog");
+const sshForm = element<HTMLFormElement>("k1-ssh-form");
+const sshUser = element<HTMLInputElement>("k1-ssh-user");
+const sshPassword = element<HTMLInputElement>("k1-ssh-password");
+const sshError = element("k1-ssh-error");
+const sshWorking = element("k1-ssh-working");
+const sshSubmit = element<HTMLButtonElement>("k1-ssh-submit");
+const sshCancel = element<HTMLButtonElement>("k1-ssh-cancel");
+let sshTarget: string | undefined;
+const robotList = element("k1-robots");
+const newDialog = element<HTMLDialogElement>("k1-new-dialog");
+const newForm = element<HTMLFormElement>("k1-new-form");
+const newName = element<HTMLInputElement>("k1-new-name");
+const newAddress = element<HTMLInputElement>("k1-new-address");
+const newError = element("k1-new-error");
+const newSubmit = element<HTMLButtonElement>("k1-new-submit");
+const newCancel = element<HTMLButtonElement>("k1-new-cancel");
+const newTab = element<HTMLButtonElement>("k1-tab-new");
+const savedTab = element<HTMLButtonElement>("k1-tab-saved");
+const savedForm = element<HTMLFormElement>("k1-saved-form");
+const savedPicker = element<HTMLSelectElement>("k1-saved-profile");
+const savedName = element<HTMLInputElement>("k1-saved-name");
+const savedStatus = element("k1-saved-status");
+const savedSave = element<HTMLButtonElement>("k1-saved-save");
+const savedDelete = element<HTMLButtonElement>("k1-saved-delete");
+const deleteWarning = element("k1-delete-warning");
+const serialRead = new Map<string, number>();
+let savedBusy = false;
+let savedRobots: K1Profile[] = [];
+let newTarget: string | undefined;
+let newBusy = false;
+function updateBridgeForm() {
+  const id = profile.value;
+  const connected =
+    snapshot?.connection.status === "connected" && snapshot.profile?.id === id;
+  sshConnect.hidden = !(
+    connected &&
+    snapshot?.stockPreviewAtMs !== undefined &&
+    bridgeProfiles.has(id)
+  );
+  for (const button of robotList.querySelectorAll<HTMLButtonElement>(
+    "[data-k1-profile-id]",
+  )) {
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.k1ProfileId === id),
+    );
+    button.classList.toggle(
+      "live",
+      snapshot?.connection.status === "connected" &&
+        snapshot.profile?.id === button.dataset.k1ProfileId,
+    );
+  }
+}
+function setProfileList(profiles: K1Profile[], selected: string) {
+  const list = [
+    ...new Map(profiles.map((profile) => [profile.id, profile])).values(),
+  ];
+  savedRobots = list;
+  listedLabels = new Map(list.map(({ id, label }) => [id, label]));
+  bridgeProfiles = new Set(
+    list.filter((p) => p.canPrepareBridges).map(({ id }) => id),
+  );
+  const options = list.map(({ id, label }) => {
+    const duplicate = list.some((p) => p.id !== id && p.label === label);
+    return new Option(duplicate ? `${id} · ${label}` : label, id);
+  });
+  profile.replaceChildren(...options);
+  if (list.some(({ id }) => id === selected)) profile.value = selected;
+  robotList.replaceChildren(
+    ...options.map((option) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.k1ProfileId = option.value;
+      const robot = list.find(({ id }) => id === option.value)!;
+      const number = document.createElement("span");
+      number.className = "k1-robot-serial";
+      number.textContent = robot.serialNumber ?? "Номер не прочитан";
+      const name = document.createElement("small");
+      name.textContent = option.text;
+      button.title = robot.serialNumber
+        ? `${robot.serialNumber} · ${option.text}`
+        : option.text;
+      button.append(number, name);
+      return button;
+    }),
+  );
+  updateBridgeForm();
+}
+robotList.addEventListener("click", (event) => {
+  const button = (event.target as Element).closest<HTMLButtonElement>(
+    "[data-k1-profile-id]",
+  );
+  if (!button?.dataset.k1ProfileId || demoButton.disabled) return;
+  profile.value = button.dataset.k1ProfileId;
+  updateBridgeForm();
+});
+profile.addEventListener("change", updateBridgeForm);
+
+function refreshSavedForm(prefer = savedPicker.value || profile.value) {
+  savedPicker.replaceChildren(
+    ...savedRobots.map(
+      (p) =>
+        new Option(
+          p.serialNumber ? `${p.serialNumber} · ${p.label}` : p.label,
+          p.id,
+        ),
+    ),
+  );
+  if (savedRobots.some((p) => p.id === prefer)) savedPicker.value = prefer;
+  savedName.value =
+    savedRobots.find((p) => p.id === savedPicker.value)?.label ?? "";
+  savedPicker.disabled =
+    savedName.disabled =
+    savedSave.disabled =
+    savedDelete.disabled =
+      savedBusy || !savedPicker.value;
+  deleteWarning.hidden = true;
+}
+function showRobotForm(saved: boolean) {
+  if (newBusy || savedBusy) return;
+  newForm.hidden = saved;
+  savedForm.hidden = !saved;
+  newTab.setAttribute("aria-pressed", String(!saved));
+  savedTab.setAttribute("aria-pressed", String(saved));
+  if (saved) {
+    savedStatus.textContent = savedRobots.length
+      ? ""
+      : "Пока нет сохранённых роботов.";
+    refreshSavedForm();
+  }
+}
+newTab.addEventListener("click", () => showRobotForm(false));
+savedTab.addEventListener("click", () => showRobotForm(true));
+savedPicker.addEventListener("change", () => refreshSavedForm());
+element("k1-saved-close").addEventListener("click", () => {
+  if (!savedBusy) newDialog.close();
+});
+savedDelete.addEventListener("click", () => {
+  deleteWarning.hidden = false;
+});
+element("k1-delete-no").addEventListener("click", () => {
+  deleteWarning.hidden = true;
+});
+element("k1-delete-yes").addEventListener("click", async () => {
+  const id = savedPicker.value;
+  if (!id || savedBusy) return;
+  savedBusy = true;
+  refreshSavedForm(id);
+  savedStatus.textContent = "Удаляю…";
+  try {
+    await removeK1Profile(id);
+    if (snapshot?.profile?.id === id) {
+      leaveDisplayedSource();
+      sessionStatus("Нет подключения.");
+    }
+    setProfileList(
+      savedRobots.filter((robot) => robot.id !== id),
+      profile.value,
+    );
+    profileForm.hidden = !savedRobots.length;
+    refreshSavedForm();
+    savedStatus.textContent = "Робот удалён из списка.";
+  } catch (error) {
+    savedStatus.textContent = k1ErrorText(error);
+  } finally {
+    savedBusy = false;
+    refreshSavedForm();
+  }
+});
+savedForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const id = savedPicker.value;
+  const label = savedName.value;
+  if (!id || savedBusy) return;
+  savedBusy = true;
+  refreshSavedForm(id);
+  savedStatus.textContent = "Сохраняю…";
+  try {
+    const next = await renameK1Profile(id, label);
+    setProfileList(
+      savedRobots.map((robot) => (robot.id === id ? next : robot)),
+      profile.value,
+    );
+    savedStatus.textContent = "Имя сохранено.";
+  } catch (error) {
+    savedStatus.textContent = k1ErrorText(error);
+  } finally {
+    savedBusy = false;
+    refreshSavedForm(id);
+  }
+});
+function loadSerial(id: string) {
+  const robot = savedRobots.find((p) => p.id === id);
+  if (!robot?.canPrepareBridges || serialRead.get(id) === liveEpoch) return;
+  serialRead.set(id, liveEpoch);
+  void readK1Serial(id)
+    .then((value) => {
+      if (!value || !savedRobots.some((p) => p.id === id)) return;
+      setProfileList(
+        savedRobots.map((p) =>
+          p.id === id ? { ...p, serialNumber: value } : p,
+        ),
+        profile.value,
+      );
+    })
+    .catch((error) => {
+      if (typeof error === "string") notice(error);
+    });
+}
+function setNewBusy(busy: boolean) {
+  newBusy = busy;
+  newForm.setAttribute("aria-busy", String(busy));
+  newTab.disabled = savedTab.disabled = busy;
+  newSubmit.disabled = newCancel.disabled = busy;
+  newName.disabled = newAddress.disabled = busy || !!newTarget;
+  newSubmit.textContent = busy
+    ? "Подключаюсь…"
+    : newTarget
+      ? "Повторить подключение"
+      : "Добавить и подключить";
+}
+function settleNewRobot(
+  id: string,
+  success: boolean,
+  message = "K1 не ответил. Профиль сохранён.",
+) {
+  if (!newDialog.open || newTarget !== id) return;
+  setNewBusy(false);
+  if (success) newDialog.close();
+  else newError.textContent = message;
+}
+function showNewRobotDialog() {
+  if (demoButton.disabled || newDialog.open) return;
+  newTarget = undefined;
+  showRobotForm(false);
+  newError.textContent = "";
+  newName.value = "Booster K1";
+  newAddress.value = "";
+  setNewBusy(false);
+  newDialog.showModal();
+  newAddress.focus();
+}
+robotButton.addEventListener("click", showNewRobotDialog);
+newDialog.addEventListener("cancel", (event) => {
+  if (newBusy || savedBusy) event.preventDefault();
+});
+newCancel.addEventListener("click", () => {
+  if (!newBusy) newDialog.close();
+});
+newDialog.addEventListener("close", () => {
+  newTarget = undefined;
+});
+newForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (newBusy) return;
+  newError.textContent = "";
+  const label = newName.value;
+  const address = newAddress.value;
+  setNewBusy(true);
+  try {
+    if (!newTarget) {
+      const added = await addK1Profile(label, address);
+      newTarget = added.id;
+      setProfileList([...savedRobots, added], added.id);
+      profileForm.hidden = false;
+    }
+    await startK1(newTarget);
+  } catch (error) {
+    setNewBusy(false);
+    newError.textContent = k1ErrorText(error);
+  }
+});
+function updateConnectBusy(busy: boolean) {
+  demoButton.disabled =
+    profile.disabled =
+    sshConnect.disabled =
+    robotButton.disabled =
+      busy;
+  const direct = profileForm.querySelector<HTMLButtonElement>(
+    'button[type="submit"]',
+  )!;
+  direct.disabled = busy;
+  sshForm.setAttribute("aria-busy", String(busy));
+  sshWorking.hidden = !busy;
+  sshUser.disabled =
+    sshPassword.disabled =
+    sshSubmit.disabled =
+    sshCancel.disabled =
+      busy;
+  sshConnect.textContent = busy ? "Подключаюсь…" : "Подключиться по SSH";
+}
+function askForSsh(id: string, username: string, message: string) {
+  sshTarget = id;
+  sshUser.value = username;
+  sshPassword.value = "";
+  sshError.textContent = message;
+  element("k1-ssh-target").textContent = listedLabels.get(id) ?? id;
+  if (!sshDialog.open) sshDialog.showModal();
+}
+sshDialog.addEventListener("cancel", (event) => {
+  if (demoButton.disabled) event.preventDefault();
+});
+sshDialog.addEventListener("close", () => {
+  sshTarget = undefined;
+  sshPassword.value = "";
+});
+sshCancel.addEventListener("click", () => {
+  if (!demoButton.disabled) sshDialog.close();
+});
 
 async function loadK1Profiles(): Promise<void> {
   if (liveLabel) return;
@@ -357,22 +676,7 @@ async function loadK1Profiles(): Promise<void> {
   try {
     const list = await availableK1Profiles();
     if (epoch !== liveEpoch) return;
-    profile.replaceChildren(
-      ...(list?.profiles ?? []).map(({ id, label }, _, profiles) => {
-        const duplicate = profiles.some(
-          (p) => p.id !== id && p.label === label,
-        );
-        // Keep the unique part visible even when the name is truncated.
-        const option = new Option(duplicate ? `${id} · ${label}` : label, id);
-        option.title = option.text;
-        return option;
-      }),
-    );
-    if (Array.from(profile.options).some((o) => o.value === previously))
-      profile.value = previously;
-    listedLabels = new Map(
-      (list?.profiles ?? []).map(({ id, label }) => [id, label]),
-    );
+    setProfileList(list?.profiles ?? [], previously);
     profileForm.hidden = !list?.readerAvailable || !list.profiles.length;
     if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
       return;
@@ -381,8 +685,8 @@ async function loadK1Profiles(): Promise<void> {
       : !list.readerAvailable
         ? "В этой сборке нет подписчика K1."
         : !list.profiles.length
-          ? "Нет локальных профилей с подтверждённым источником K1."
-          : "Выбери K1 из локальных профилей. Автоподключения нет.";
+          ? "Пока нет сохранённых роботов."
+          : "";
   } catch (error) {
     if (epoch !== liveEpoch) return;
     profileForm.hidden = true;
@@ -417,6 +721,7 @@ function cancelLivePoll(): void {
 
 function applyLive(next: K1Snapshot | null): void {
   snapshot = next;
+  updateBridgeForm();
   const now = Date.now();
   liveBatteryHistory.update(next, now);
   liveTemperatureHistory.update(next, now);
@@ -474,6 +779,7 @@ function uncertain(message: string): void {
   clearTimeout(sampleExpiry);
   applyLive(null);
   sessionStatus(message);
+  if (newTarget) settleNewRobot(newTarget, false, message);
   disconnect.hidden = false; // The operation may have failed before the reader was stopped.
 }
 
@@ -492,7 +798,9 @@ function showLiveStatus(next: K1Snapshot): void {
   const msg =
     status === "connected"
       ? (liveLabel ?? "Booster K1") +
-        " · только чтение" +
+        (next.stockPreviewAtMs === undefined
+          ? " · только чтение"
+          : " · камера и заряд") +
         (charge === undefined ? "" : ` · заряд ${charge}%`)
       : status === "connecting"
         ? "Ожидаем данные выбранного K1…"
@@ -535,6 +843,7 @@ function publishLive(
       applyLive(null);
       showLiveStatus(next);
       cancelLivePoll();
+      settleNewRobot(id, false);
     }
     return false;
   }
@@ -571,9 +880,10 @@ function publishLive(
   const lowEnd =
     now +
     remaining(
-      next.joints?.status === "available"
-        ? next.joints.sample.receivedAtMs
-        : undefined,
+      next.stockPreviewAtMs ??
+        (next.joints?.status === "available"
+          ? next.joints.sample.receivedAtMs
+          : undefined),
       lowTtlMs,
     );
   const deadlines = independentTopics.flatMap((topic) => {
@@ -617,6 +927,10 @@ function publishLive(
     );
   }
   paint();
+  if (snapshot?.profile?.id === id) {
+    settleNewRobot(id, true);
+    loadSerial(id);
+  }
   return true;
 }
 
@@ -642,20 +956,41 @@ async function pollLive(
   }
 }
 
-profileForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (demoButton.disabled || !profile.value) return;
-  const id = profile.value;
-  const label = profile.selectedOptions[0].text;
+function k1ErrorText(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (
+    error &&
+    typeof error === "object" &&
+    "message" in error &&
+    typeof error.message === "string"
+  )
+    return error.message;
+  return "Не удалось подключиться к K1.";
+}
+
+async function startK1(id: string, ssh?: K1SshRequest) {
+  if (!id || demoButton.disabled) return;
+  const label = profile.selectedOptions[0]?.text ?? id;
   leaveDisplayedSource();
   const epoch = liveEpoch;
-  sessionStatus("Ожидаем данные выбранного K1…");
-  demoButton.disabled = true;
+  sessionStatus(
+    ssh ? "Подключаюсь к K1 по SSH…" : "Ожидаем данные выбранного K1…",
+  );
+  if (sshDialog.open) sshError.textContent = "";
+  if (newTarget === id) setNewBusy(true);
+  updateConnectBusy(true);
   try {
-    const next = await connectK1Profile(id);
+    const next = await connectK1Profile(id, ssh);
     if (epoch !== liveEpoch) return;
+    if (
+      ssh &&
+      (next.connection.status !== "connected" ||
+        next.stockPreviewAtMs !== undefined)
+    )
+      throw new Error("Свежая телеметрия от ROS-моста ещё не поступила.");
     if (publishLive(next, epoch, id, label)) {
-      switchPage("dashboard");
+      if (sshDialog.open) sshDialog.close();
+      if (next.credentialWarning) notice(next.credentialWarning);
       liveTimer = window.setTimeout(
         () => void pollLive(epoch, id, label),
         pollIntervalMs,
@@ -663,20 +998,64 @@ profileForm.addEventListener("submit", async (event) => {
     }
   } catch (error) {
     if (epoch !== liveEpoch) return;
-    uncertain("Не удалось подтвердить подключение K1");
-    notice(typeof error === "string" ? error : "Не удалось подключиться к K1.");
+    const message = k1ErrorText(error);
+    if (
+      ssh &&
+      error &&
+      typeof error === "object" &&
+      "kind" in error &&
+      error.kind === "credentials"
+    ) {
+      const username =
+        "username" in error && typeof error.username === "string"
+          ? error.username
+          : "booster";
+      askForSsh(id, username, message);
+      sessionStatus("Нужны данные входа SSH");
+    } else if (sshDialog.open) {
+      sshError.textContent = message;
+      sessionStatus("Нет подключения по SSH");
+    } else {
+      uncertain("Не удалось подтвердить подключение K1");
+      notice(message);
+    }
   } finally {
-    demoButton.disabled = false;
+    updateConnectBusy(false);
+    if (sshDialog.open) sshPassword.focus();
+    if (!newBusy) updateBridgeForm();
   }
+}
+
+profileForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void startK1(profile.value);
+});
+sshConnect.addEventListener(
+  "click",
+  () => void startK1(profile.value, { kind: "saved" }),
+);
+sshForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!sshTarget || demoButton.disabled || !sshPassword.value) return;
+  const password = sshPassword.value;
+  sshPassword.value = "";
+  void startK1(sshTarget, {
+    kind: "password",
+    username: sshUser.value.trim(),
+    password,
+  });
 });
 
 disconnect.addEventListener("click", () => void setDemo(false));
 
 function switchPage(page: string): void {
   cancelDockDrag?.();
-  if (page === "connection") void loadK1Profiles();
+  if (page === "connection") {
+    showNewRobotDialog();
+    return;
+  }
   if (page === "behavior-map") bindBehaviorMap(element(page));
-  for (const id of ["dashboard", "connection", "behavior-map"])
+  for (const id of ["dashboard", "behavior-map"])
     element(id).hidden = id !== page;
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "[data-page]",
@@ -1379,7 +1758,7 @@ input.addEventListener("change", async () => {
 });
 for (const tab of document.querySelectorAll<HTMLButtonElement>("[data-page]"))
   tab.addEventListener("click", () => switchPage(tab.dataset.page!));
-element("robot").addEventListener("click", () => switchPage("dashboard"));
+void loadK1Profiles();
 demoButton.addEventListener("click", () => setDemo(!demo));
 element("preview").addEventListener("click", () => {
   switchPage("dashboard");

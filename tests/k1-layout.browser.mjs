@@ -38,7 +38,7 @@ function assertGeometry(result, size) {
   assert.equal(result.panel.length, 6);
   assert(
     result.scrollWidth - result.clientWidth <= 1,
-    "standard layout must not overflow horizontally",
+    `Studio preset at ${size.width}×${size.height} has ${result.scrollWidth - result.clientWidth}px horizontal overflow (scroll width ${result.scrollWidth}px; viewport ${result.clientWidth}px; expected at most 1px).`,
   );
   assert(
     Math.abs(result.dock.right - result.canvas.right) < 26,
@@ -444,7 +444,7 @@ test("the native minimum supports the full toolbar and a scrollable default dash
     // Reproduce the wider font metrics seen in Ubuntu WebKit.
     await page.addStyleTag({
       content:
-        ':root { font-family: "DejaVu Sans", sans-serif; } .tabs button { letter-spacing: 0.06em; }',
+        ':root { font-family: "DejaVu Sans", sans-serif; } .tabs button { letter-spacing: 0.06em; } .canvas::-webkit-scrollbar { width: 17px; }',
     });
     await page.locator("#dock article").first().waitFor();
     await page.locator("#save").click();
@@ -482,7 +482,10 @@ test("the native minimum supports the full toolbar and a scrollable default dash
       };
     });
     assert(geometry.height >= 140);
-    assert(geometry.overflow <= 1);
+    assert(
+      geometry.overflow <= 1,
+      `Native minimum ${width}×${height}: dashboard overflows horizontally by ${geometry.overflow}px after saving a long layout name (expected at most 1px).`,
+    );
     assert(geometry.scroll);
     assert.deepEqual(
       geometry.buttons.filter((b) => !b.fits),
