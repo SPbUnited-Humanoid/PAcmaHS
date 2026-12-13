@@ -1,4 +1,4 @@
-use super::super::{Request, Simulator};
+use super::super::{Request, RobotMode, Simulator, Team};
 use super::*;
 
 fn wait_for(sim: &Simulator, expected: Phase) {
@@ -21,13 +21,14 @@ fn accepts_only_local_field_edits() {
     for request in [
         json!({"type":"snapshot","address":"127.0.0.1"}),
         json!({"type":"moveRobot","id":1,"x":1,"y":1}),
-        json!({"type":"moveRobot","id":"2","x":6.71,"y":1}),
+        json!({"type":"moveRobot","id":"red-2","x":6.71,"y":1}),
         json!({"type":"moveBall","x":0,"y":4.401}),
         json!({"type":"resetRobot","id":"01"}),
         json!({"type":"applyPreset","id":"unknown"}),
-        json!({"type":"setRobotCount","count":0}),
-        json!({"type":"setRobotCount","count":6}),
-        json!({"type":"setRobotCount","count":1.5}),
+        json!({"type":"addRobot","team":"green","mode":"active"}),
+        json!({"type":"addRobot","team":"red","mode":"active","script":"external"}),
+        json!({"type":"removeRobot","id":"red-4"}),
+        json!({"type":"setRobotMode","id":"blue-1","mode":"hardware"}),
         json!({"type":"move","host":"unknown"}),
     ] {
         assert!(!serde_json::from_value::<Request>(request).is_ok_and(|r| r.valid()));
@@ -36,11 +37,38 @@ fn accepts_only_local_field_edits() {
     assert!(!Request::MoveBall { x: f64::NAN, y: 0. }.valid());
     assert!(
         Request::MoveRobot {
-            id: "5".into(),
+            id: "red-3".into(),
             x: -6.7,
             y: 4.2
         }
         .valid()
+    );
+}
+
+#[test]
+fn accepts_only_the_six_managed_match_options() {
+    for format in ["solo", "duel", "teams"] {
+        for working in ["one", "team", "all"] {
+            let input = json!({"format":format,"working":working});
+            let config: MatchConfig = serde_json::from_value(input.clone()).unwrap();
+            assert_eq!(serde_json::to_value(config).unwrap(), input);
+            assert_eq!(
+                config.valid(),
+                working == "one" || format == "teams" || (format == "duel" && working == "all")
+            );
+            if !config.valid() {
+                let sim = Simulator::default();
+                assert_eq!(sim.start(false, config).phase, Phase::Error);
+                assert!(!sim.active());
+            }
+        }
+    }
+    assert!(MatchConfig::default().valid());
+    assert!(
+        serde_json::from_value::<MatchConfig>(
+            json!({"format":"solo","working":"one","endpoint":"external"})
+        )
+        .is_err()
     );
 }
 
@@ -182,7 +210,7 @@ fn missing_image_requires_consent_before_build() {
     fs::write(&docker, r#"#!/bin/sh
 case "$1" in
   image) exit 0 ;;
-  build) test "$2" = "-t" && test "$3" = "pacmahs-k1:desktop-control-v2" && test -f Dockerfile && touch built ;;
+  build) test "$2" = "-t" && test "$3" = "pacmahs-k1:desktop-control-v3" && test -f Dockerfile && touch built ;;
   *) exit 2 ;;
 esac
 "#).unwrap();
@@ -208,11 +236,14 @@ esac
 }
 
 #[tokio::test]
-#[ignore = "Requires Docker with the managed desktop-control-v2 image and loopback port 8765 free"]
+#[ignore = "Requires Docker with the managed desktop-control-v3 image and loopback port 8765 free"]
 async fn managed_telemetry_and_world() {
     use pacmahs::k1::{ConnectRequest, K1Core, Readout};
     let sim = Simulator::default();
-    assert_eq!(sim.start(false).phase, Phase::Starting);
+    assert_eq!(
+        sim.start(false, MatchConfig::default()).phase,
+        Phase::Starting
+    );
     wait_for(&sim, Phase::Running);
     let core = K1Core::default();
     core.connect_from_ui(ConnectRequest::Simulator {});
@@ -234,11 +265,16 @@ async fn managed_telemetry_and_world() {
     let world = sim.request(Request::Snapshot {}).await.unwrap();
     assert_eq!(world["robots"].as_array().unwrap().len(), 1);
     let world = sim
-        .request(Request::SetRobotCount { count: 5 })
+        .request(Request::AddRobot {
+            team: Team::Red,
+            mode: RobotMode::Static,
+        })
         .await
         .unwrap();
-    assert_eq!(world["robots"].as_array().unwrap().len(), 5);
+    assert_eq!(world["robots"].as_array().unwrap().len(), 2);
     assert_eq!(world["robots"][0]["active"], true);
+    assert_eq!(world["robots"][1]["id"], "red-1");
+    assert_eq!(world["robots"][1]["codeStatus"], "inactive");
     assert_eq!(world["robots"][1]["active"], false);
     sim.request(Request::ApplyPreset {
         id: "attack".into(),
@@ -249,14 +285,14 @@ async fn managed_telemetry_and_world() {
         .await
         .unwrap();
     sim.request(Request::MoveRobot {
-        id: "2".into(),
+        id: "red-1".into(),
         x: 5.0,
         y: 4.0,
     })
     .await
     .unwrap();
     let world = sim
-        .request(Request::ResetRobot { id: "2".into() })
+        .request(Request::ResetRobot { id: "red-1".into() })
         .await
         .unwrap();
     assert!((world["robots"][1]["x"].as_f64().unwrap() - 5.0).abs() < 0.02);
@@ -290,12 +326,22 @@ async fn managed_telemetry_and_world() {
     assert_eq!(sim.stop().phase, Phase::Stopped);
     assert!(!sim.active());
     let port = TcpListener::bind(("127.0.0.1", 8765)).unwrap();
-    sim.start(false);
+    sim.start(false, MatchConfig::default());
     wait_for(&sim, Phase::Error);
     assert!(sim.status().message.unwrap().contains("8765"));
     drop(port);
-    sim.start(false);
+    let config = serde_json::from_value(json!({"format":"teams","working":"team"})).unwrap();
+    sim.start(false, config);
     wait_for(&sim, Phase::Running);
+    let world = sim.request(Request::Snapshot {}).await.unwrap();
+    let robots = world["robots"].as_array().unwrap();
+    assert_eq!(robots.len(), 6);
+    assert_eq!(robots.iter().filter(|r| r["mode"] == "active").count(), 3);
+    assert!(
+        robots
+            .iter()
+            .all(|r| (r["mode"] == "active") == (r["team"] == "blue"))
+    );
     sim.shutdown();
     assert_eq!(sim.status().phase, Phase::Stopped);
     TcpListener::bind(("127.0.0.1", 8765)).unwrap();

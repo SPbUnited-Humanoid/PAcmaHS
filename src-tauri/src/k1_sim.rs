@@ -49,11 +49,63 @@ impl Status {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum MatchFormat {
+    #[default]
+    Solo,
+    Duel,
+    Teams,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum WorkingGroup {
+    #[default]
+    One,
+    Team,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MatchConfig {
+    format: MatchFormat,
+    working: WorkingGroup,
+}
+
+impl MatchConfig {
+    fn valid(self) -> bool {
+        matches!(
+            (self.format, self.working),
+            (_, WorkingGroup::One)
+                | (MatchFormat::Duel, WorkingGroup::All)
+                | (MatchFormat::Teams, WorkingGroup::Team | WorkingGroup::All)
+        )
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Team {
+    Blue,
+    Red,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RobotMode {
+    Static,
+    Active,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
     Snapshot {},
-    SetRobotCount { count: u8 },
+    AddRobot { team: Team, mode: RobotMode },
+    RemoveRobot { id: String },
+    SetRobotMode { id: String, mode: RobotMode },
     MoveRobot { id: String, x: f64, y: f64 },
     MoveBall { x: f64, y: f64 },
     ApplyPreset { id: String },
@@ -62,14 +114,20 @@ pub enum Request {
 
 impl Request {
     fn valid(&self) -> bool {
-        let robot = |id: &str| matches!(id, "1" | "2" | "3" | "4" | "5");
+        let robot = |id: &str| {
+            matches!(
+                id,
+                "blue-1" | "blue-2" | "blue-3" | "red-1" | "red-2" | "red-3"
+            )
+        };
         match self {
-            Self::Snapshot {} => true,
-            Self::SetRobotCount { count } => (1..=5).contains(count),
+            Self::Snapshot {} | Self::AddRobot { .. } => true,
             Self::MoveRobot { id, x, y } => robot(id) && x.abs() <= 6.7 && y.abs() <= 4.2,
             Self::MoveBall { x, y } => x.abs() <= 6.85 && y.abs() <= 4.4,
             Self::ApplyPreset { id } => matches!(id.as_str(), "attack" | "defense" | "kickoff"),
-            Self::ResetRobot { id } => robot(id),
+            Self::RemoveRobot { id } | Self::SetRobotMode { id, .. } | Self::ResetRobot { id } => {
+                robot(id)
+            }
         }
     }
 }
@@ -115,8 +173,11 @@ impl Simulator {
         ) || self.cleanup.pending()
     }
 
-    fn start(&self, prepare: bool) -> Status {
-        self.launch(move |session| runtime::run(session, prepare))
+    fn start(&self, prepare: bool, config: MatchConfig) -> Status {
+        if !config.valid() {
+            return Status::error("Такой состав не подходит для выбранного формата матча.");
+        }
+        self.launch(move |session| runtime::run(session, prepare, config))
     }
 
     fn launch(
@@ -241,12 +302,13 @@ pub fn k1_sim_start(
     sim: State<'_, Simulator>,
     updates: State<'_, crate::app_update::Updates>,
     prepare: Option<bool>,
+    match_config: Option<MatchConfig>,
 ) -> Status {
     let gate = updates.installing.lock();
     if let Ok(installing) = gate
         && !*installing
     {
-        return sim.start(prepare.unwrap_or(false));
+        return sim.start(prepare.unwrap_or(false), match_config.unwrap_or_default());
     }
     Status::error("Дождись завершения обновления приложения.")
 }

@@ -1,4 +1,4 @@
-use super::{Call, Phase, Status, lock};
+use super::{Call, MatchConfig, Phase, Status, lock};
 use serde_json::{Value, json};
 use std::{
     env,
@@ -20,7 +20,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 const ASSETS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sim_assets.rs"));
-const IMAGE: &str = "pacmahs-k1:desktop-control-v2";
+const IMAGE: &str = "pacmahs-k1:desktop-control-v3";
 const TICK: Duration = Duration::from_millis(40);
 const DOCKER_ERROR: &str =
     "Не удалось связаться с локальным Docker. Запусти Docker в режиме Linux-контейнеров.";
@@ -369,7 +369,7 @@ fn terminate(child: &mut Child) {
     let _ = child.wait();
 }
 
-pub(super) fn run(session: Session, prepare: bool) -> Result<(), Status> {
+pub(super) fn run(session: Session, prepare: bool, config: MatchConfig) -> Result<(), Status> {
     let runtime = Runtime::discover()?;
     let dir = unpack().map_err(|_| Status::error("Не удалось подготовить временную папку K1."))?;
     let context = dir.path().join("sim/k1");
@@ -391,6 +391,10 @@ pub(super) fn run(session: Session, prepare: bool) -> Result<(), Status> {
         .env("PACMAHS_SIM_NAME", &name)
         .env("PACMAHS_SIM_CID_FILE", &cid_file)
         .env("PACMAHS_SIM_IMAGE", IMAGE)
+        .env(
+            "PACMAHS_SIM_MATCH",
+            serde_json::to_string(&config).expect("fixed match configuration"),
+        )
         .args(["run.mjs", "--camera", "--scenario", "--control"]);
     session.cleanup.track(runtime, name.clone())?;
     let result = serve(&session, command, &name);

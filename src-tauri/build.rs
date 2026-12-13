@@ -5,6 +5,8 @@ fn main() {
     // the user's current directory for executable JS or a Docker build context.
     let mut files: Vec<String> = [
         "sim/k1/run.mjs",
+        "sim/k1/controllers.mjs",
+        "sim/k1/controller.mjs",
         "sim/k1/cdr.mjs",
         "sim/k1/bridge.mjs",
         "sim/k1/measure.mjs",
