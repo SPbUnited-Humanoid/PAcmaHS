@@ -5,26 +5,28 @@
 #include <nlohmann/json.hpp>
 #include <thread>
 
-#include "camera.hpp"
-#include "odometry.hpp"
 #include "module/Simulation/src/SimCore.hpp"
 #include "shared/util/Config.hpp"
 #include "walk.hpp"
+#include "world.hpp"
 
 using namespace std::chrono_literals;
 
 int main(int argc, char** argv) try {
-    bool smoke = false, camera = false, scenario = false, loop = false, odometry_test = false;
+    bool control = false, smoke = false, camera = false, scenario = false, loop = false, odometry_test = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--smoke") smoke = true;
+        if (arg == "--control") control = true;
+        else if (arg == "--smoke") smoke = true;
         else if (arg == "--camera") camera = true;
         else if (arg == "--scenario") scenario = true;
         else if (arg == "--loop") loop = true;
         else if (arg == "--odometry-test") odometry_test = true;
-        else throw std::invalid_argument("expected --camera, --scenario, --smoke, --loop or --odometry-test");
+        else throw std::invalid_argument("expected --control, --camera, --scenario, --smoke, --loop or --odometry-test");
     }
 
+    if (control && (smoke || loop || odometry_test))
+        throw std::invalid_argument("--control requires dedicated stdin and real-time pacing");
     if (odometry_test && (loop || smoke || scenario || camera))
         throw std::invalid_argument("--odometry-test is a standalone fixed-step fixture");
 
@@ -33,44 +35,37 @@ int main(int argc, char** argv) try {
     const auto gains = k1sim::config::load("gains.yaml");
     config.kp = gains["kp"].as<decltype(config.kp)>();
     config.kd = gains["kd"].as<decltype(config.kd)>();
-    k1sim::SimCore sim(config);
-    sim.load_model();
-    const auto* model = sim.model();
-    if (model->nu != 22 || model->opt.timestep != 0.001 ||
-        mj_name2id(model, mjOBJ_BODY, "goal_pos_x") < 0 ||
-        mj_name2id(model, mjOBJ_BODY, "goal_neg_x") < 0) {
-        throw std::runtime_error("unexpected K1 scene");
+    World world(config, camera, control);
+    std::unique_ptr<WorldInput> input;
+    if (control) {
+        input = std::make_unique<WorldInput>();
+        std::cout << nlohmann::json{{"kind", "pacmahs-sim-ready"},
+                                    {"snapshot", world.execute({{"type", "snapshot"}})}}.dump() << std::endl;
     }
     if (loop && smoke) throw std::invalid_argument("--loop requires real-time pacing");
     std::unique_ptr<MoveInput> move_input;
     std::shared_ptr<BoosterWalk> walker;
     if (loop) move_input = std::make_unique<MoveInput>();
     if (loop || odometry_test) {
-        walker = std::make_shared<BoosterWalk>(sim.model_map());
-        sim.set_robot_controller(1, walker);
+        walker = std::make_shared<BoosterWalk>(world.core().model_map());
+        world.core().set_robot_controller(1, walker);
     }
-    const auto& mapping = sim.model_map();
-    ContactOdometry odometry(model, mapping.qpos_adr, mapping.dof_adr);
     std::array<double, 3> origin{};
-    std::unique_ptr<HeadCamera> head;
-    if (camera) head = std::make_unique<HeadCamera>(model);
-
-    const auto yaw_of = [](const auto& quat) {
-        const auto& [w, x, y, z] = quat;
-        return std::atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
-    };
     auto deadline = std::chrono::steady_clock::now();
     const uint64_t ticks = odometry_test ? 650 : smoke ? (scenario ? 400 : 50) : 0;
     for (uint64_t tick = 1; ticks == 0 || tick <= ticks; ++tick) {
+        if (input && !input->poll(world)) return 0;
+        auto& sim = world.core();
+        const auto* model = sim.model();
         // Test fixture only. In the closed loop, the robot can leave its spawn
         // point. Hide/restore the ball relative to the robot, never move the
         // robot or provide ground truth to its controller or detector.
-        if (scenario && (tick % 400 == 101 || tick % 400 == 251)) {
+        if (!control && scenario && (tick % 400 == 101 || tick % 400 == 251)) {
             const bool hidden = tick % 400 == 101;
             if (loop) {
                 const auto before_relocation = sim.capture_states();
                 const auto& base = before_relocation.robots.at(0).base;
-                const auto yaw = yaw_of(base.quat);
+                const auto yaw = World::yaw_of(base.quat);
                 const double dist = hidden ? -2.0 : 1.8;
                 sim.relocate_ball(base.x + dist * std::cos(yaw), base.y + dist * std::sin(yaw));
             } else {
@@ -90,13 +85,14 @@ int main(int argc, char** argv) try {
         const auto& robot = batch.robots.at(0);
         const auto& base = robot.base;
         const auto& imu = robot.imu;
-        if (batch.robots.size() != 1 || !batch.ball_valid || !robot.head.valid ||
-            (!walker && (base.z < 0.50 || base.z > 0.60))) {
-            throw std::runtime_error("expected one standing K1 and a ball");
+        if ((!control && batch.robots.size() != 1) || !batch.ball_valid || !robot.head.valid ||
+            (!control && !walker && (base.z < 0.50 || base.z > 0.60))) {
+            throw std::runtime_error("invalid K1 scene or sensor state");
         }
-        const auto& odom = odometry.update(robot.sim_time, imu, robot.joints, sim.data());
+        std::unique_lock lock(sim.mutex());
+        const auto& odom = world.odometry().update(robot.sim_time, imu, robot.joints, sim.data());
         if (loop || odometry_test) {
-            const double yaw = yaw_of(base.quat);
+            const double yaw = World::yaw_of(base.quat);
             // Diagnostics on a separate stream. Telemetry and the actor never consume this pose.
             std::cerr << nlohmann::json{
                 {"ns", robot.step_count * 1000000ULL},
@@ -106,7 +102,7 @@ int main(int argc, char** argv) try {
             }.dump() << '\n';
         }
         if (smoke && scenario) {
-            const double yaw = yaw_of(base.quat);
+            const double yaw = World::yaw_of(base.quat);
             if (tick == 1) origin = {base.x, base.y, yaw};
             if (tick == 400) {
                 const double c = std::cos(origin[2]), s = std::sin(origin[2]);
@@ -123,7 +119,8 @@ int main(int argc, char** argv) try {
             }
         }
         nlohmann::json sample = {
-            {"ns", robot.step_count * 1000000ULL},
+            // Compiling a new roster resets NUSim step_count, not the bridge clock.
+            {"ns", tick * 20000000ULL},
             {"rpy", imu.rpy}, {"gyro", imu.gyro}, {"acc", imu.acc},
             {"head_pos", robot.head.position}, {"head_quat", robot.head.quat},
             {"odom", odom},
@@ -132,7 +129,8 @@ int main(int argc, char** argv) try {
             sample["q"].push_back(joint.q);
             sample["dq"].push_back(joint.dq);
         }
-        if (head && tick % 10 == 0) sample["jpeg"] = head->capture(model, sim.data());
+        if (world.head() && tick % 10 == 0) sample["jpeg"] = world.head()->capture(model, sim.data());
+        lock.unlock();
         std::cout << sample.dump() << std::endl;
         if (!std::cout) return 1;
         if (!smoke && !odometry_test) {

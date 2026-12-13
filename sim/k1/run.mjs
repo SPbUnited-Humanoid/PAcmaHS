@@ -1,28 +1,34 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { bridge } from "./bridge.mjs";
 import { measure } from "./measure.mjs";
 
 const measuring = process.argv[2] === "--measure" && process.argv.length === 3;
 const args = measuring ? ["--camera", "--scenario"] : process.argv.slice(2);
-if (args.some((arg) => !["--camera", "--scenario"].includes(arg)))
+if (args.some((arg) => !["--camera", "--scenario", "--control"].includes(arg)))
   throw new Error(
-    "Usage: node sim/k1/run.mjs [--camera] [--scenario] | --measure",
+    "Usage: node sim/k1/run.mjs [--camera] [--scenario] [--control] | --measure",
   );
 const camera = args.includes("--camera");
-const image = process.env.PACMAHS_SIM_IMAGE || "pacmahs-k1:sim";
+const managed = args.includes("--control");
+const image =
+  process.env.PACMAHS_SIM_IMAGE ||
+  (managed ? "pacmahs-k1:desktop-control-v1" : "pacmahs-k1:sim");
 if (!/^[a-z0-9][a-z0-9._/-]*:[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(image))
   throw new Error("PACMAHS_SIM_IMAGE must name a tagged local image");
+const name =
+  (managed && process.env.PACMAHS_SIM_NAME) || "pacmahs-sim-" + randomUUID();
+if (!/^pacmahs-sim-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(name))
+  throw new Error("Invalid managed K1 simulator name");
 const server = await bridge({ camera });
-const name = "pacmahs-sim-" + randomUUID();
 const sim = spawn(
   "docker",
   [
     "run",
     "--rm",
     "--init",
+    ...(managed ? ["--pull=never", "-i"] : []),
     "--network",
     "none",
     "--read-only",
@@ -33,30 +39,68 @@ const sim = spawn(
     image,
     ...args,
   ],
-  { stdio: ["ignore", "pipe", "inherit"] },
+  { stdio: [managed ? "pipe" : "ignore", "pipe", "inherit"] },
 );
-const done = once(sim, "close");
+let launchError;
+sim.on("error", (error) => {
+  launchError = error;
+});
+const done = new Promise((resolve) => sim.once("close", resolve));
 let stopping = false;
-function stop() {
-  if (stopping || sim.exitCode !== null) return;
-  stopping = true;
-  if (ready) {
+let ready = false;
+let initialized = !managed;
+let fallback;
+function stopContainer() {
+  if (sim.exitCode !== null || sim.signalCode !== null) return;
+  if (ready || (managed && initialized)) {
     // Terminating docker.exe alone can leave a running container on Windows.
-    spawn("docker", ["stop", "-t", "2", name], { stdio: "ignore" });
+    spawn("docker", ["stop", "-t", "2", name], { stdio: "ignore" }).on(
+      "error",
+      () => sim.kill("SIGTERM"),
+    );
   } else {
     sim.kill("SIGTERM");
   }
 }
+function stop() {
+  if (stopping || sim.exitCode !== null || sim.signalCode !== null) return;
+  stopping = true;
+  if (!managed) return stopContainer();
+  // Even if the parent exits during startup, EOF travels all the way to
+  // NUSim. Only stop a named container after this run has identified itself.
+  process.stdin.unpipe(sim.stdin);
+  sim.stdin.end();
+  fallback = setTimeout(stopContainer, 2000);
+}
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);
-let ready = false;
-const timeout = setTimeout(stop, 30_000);
+if (managed) {
+  sim.stdin.on("error", stop);
+  process.stdin.on("error", stop);
+  process.stdin.on("end", stop);
+  process.stdin.pipe(sim.stdin, { end: false });
+}
+const timeout = setTimeout(() => {
+  console.error("K1-SIM: timed out waiting for the first simulation frame");
+  process.exitCode = 1;
+  stop();
+}, 30_000);
 try {
   const lines = createInterface({ input: sim.stdout });
   for await (const line of lines) {
     const sample = JSON.parse(line);
+    if (managed && sample.kind === "pacmahs-sim-ready" && sample.snapshot) {
+      initialized = true;
+      continue;
+    }
+    if (!initialized)
+      throw new Error("Incompatible K1 image: rebuild with --control support");
+    if (managed && sample.kind === "pacmahs-sim-response") {
+      console.log(line);
+      continue;
+    }
     server.publish(sample);
-    if (!ready && (!camera || sample.jpeg)) {
+    if (!ready && !stopping && (!camera || sample.jpeg)) {
       clearTimeout(timeout);
       ready = true;
       console.log("K1-SIM " + name);
@@ -74,12 +118,19 @@ try {
       }
     }
   }
-  const [code] = await done;
-  // Ctrl+C and docker stop propagate SIGINT / SIGTERM through docker --init.
-  if (!ready || ![0, 130, 143].includes(code))
+  const code = await done;
+  if (launchError) throw launchError;
+  if (!initialized && !stopping)
+    throw new Error(
+      "K1-SIM: could not initialize --control. Check Docker and rebuild the managed image.",
+    );
+  if ((!ready && !stopping) || ![0, 130, 143].includes(code))
     throw new Error("NUSim exited: " + code);
 } finally {
   clearTimeout(timeout);
   server.close();
   stop();
+  if (managed) process.stdin.pause();
+  await done;
+  clearTimeout(fallback);
 }
