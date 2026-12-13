@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { channels } from "./cdr.mjs";
 
-function launch(t) {
+function launch(t, match = { format: "solo", working: "one" }) {
   const name = "pacmahs-sim-" + randomUUID();
   const directory = mkdtempSync(join(tmpdir(), "pacmahs-sim-test-"));
   const cidFile = join(directory, "container.id");
@@ -29,6 +29,7 @@ function launch(t) {
       env: {
         ...process.env,
         PACMAHS_SIM_NAME: name,
+        PACMAHS_SIM_MATCH: JSON.stringify(match),
         PACMAHS_SIM_CID_FILE: cidFile,
       },
       stdio: ["pipe", "pipe", "inherit"],
@@ -82,10 +83,23 @@ test(
         return;
       }
       assert.ok(result.snapshot, result.error);
-      assert.deepEqual(
-        result.snapshot.robots.filter((r) => r.active).map((r) => r.id),
-        ["1"],
+      const { robots } = result.snapshot;
+      assert.equal(
+        robots.filter((r) => r.active).length,
+        1,
+        "exactly one telemetry source",
       );
+      for (const robot of robots) {
+        assert.match(robot.id, /^(blue|red)-[1-3]$/);
+        assert.equal(robot.id.split("-")[0], robot.team);
+        assert.equal(typeof robot.fallen, "boolean");
+        if (robot.mode === "static") assert.equal(robot.codeStatus, "inactive");
+        else
+          assert.ok(
+            ["starting", "running"].includes(robot.codeStatus),
+            JSON.stringify(robot),
+          );
+      }
       return result.snapshot;
     }
 
@@ -140,65 +154,87 @@ test(
     await nextFrame();
     const initial = await send({ type: "snapshot" });
     assert.deepEqual(initial.field, { length: 14, width: 9 });
-    assert.deepEqual(initial.robotCount, { min: 1, max: 5 });
+    assert.deepEqual(initial.robotCount, { min: 1, max: 6 });
     assert.deepEqual(
       initial.presets.map((p) => p.id),
       ["kickoff", "defense", "attack"],
     );
     assert.equal(initial.robots.length, 1);
     near(initial.ball, 0, 0);
-    // Occupy #2's normal spawn; adding another K1 must find a clear alternative.
-    await send({ type: "moveRobot", id: "1", x: -3, y: 2 });
+    const solo = initial.robots[0];
+    assert.equal(solo.id, "blue-1");
+    assert.equal(solo.mode, "active");
+    const startClock = clock;
+    while (clock - startClock < 2200000000n) await nextFrame();
+    const moving = (await send({ type: "snapshot" })).robots[0];
+    assert.equal(moving.codeStatus, "running");
+    assert.ok(
+      moving.x - solo.x > 0.15,
+      "active player did not approach the ball",
+    );
+    t.diagnostic("Active K1 advanced " + (moving.x - solo.x).toFixed(2) + " m");
+    await send({ type: "setRobotMode", id: solo.id, mode: "static" });
+    await send({ type: "resetRobot", id: solo.id });
+    // Occupy blue-2's normal spawn. Adding another K1 needs a clear alternative.
+    await send({ type: "moveRobot", id: solo.id, x: -3, y: 2 });
     await send({ type: "moveBall", x: 1, y: -1 });
-    async function resize(from, count) {
-      await nextFrame();
+    async function add(team) {
       const start = performance.now();
-      const result = await send({ type: "setRobotCount", count });
-      const ms = performance.now() - start;
-      t.diagnostic(
-        "Roster " + from + "→" + count + ": " + Math.round(ms) + " ms",
+      const result = await send({ type: "addRobot", team, mode: "static" });
+      assert.ok(
+        performance.now() - start < 3000,
+        "Roster edit exceeded the command deadline",
       );
-      assert.ok(ms < 3000, "Roster edit exceeded the command deadline");
-      assert.equal(result.robots.length, count);
-      await nextFrame();
       return result;
     }
-    const team = await resize(1, 5);
+    const ids = ["blue-1", "blue-2", "blue-3", "red-1", "red-2", "red-3"];
+    const first = await add("blue");
+    assert.ok(Math.hypot(first.robots[1].x + 3, first.robots[1].y - 2) > 0.59);
+    await add("blue");
+    await add("red");
+    await add("red");
+    const team = await add("red");
     assert.deepEqual(
       team.robots.map((r) => r.id),
-      ["1", "2", "3", "4", "5"],
+      ids,
     );
-    near(team.robots[0], -3, 2);
+    assert.ok(team.robots.every((r) => r.codeStatus === "inactive"));
     near(team.ball, 1, -1);
-    assert.ok(Math.hypot(team.robots[1].x + 3, team.robots[1].y - 2) > 0.59);
-    await resize(5, 4);
-    await send({ type: "resetRobot", id: "5" }, true);
-    await resize(4, 5);
+    await send({ type: "removeRobot", id: "red-2" });
+    await send({ type: "resetRobot", id: "red-2" }, true);
+    const readded = await add("red");
+    assert.notEqual(team.robots[4].generation, readded.robots[4].generation);
+    await nextFrame();
     t.diagnostic("Maximum inter-frame gap: " + Math.round(maxGap) + " ms");
     assert.ok(
       maxGap > 0 && maxGap < 3000,
       "Camera stalled during roster changes",
     );
-    await send({ type: "moveRobot", id: "5", x: 2, y: 2 });
-    await send({ type: "resetRobot", id: "5" });
-    // Pass the old 2s scripted ball relocation while the user is in control.
-    while (clock < 2400000000n) await nextFrame();
+    await send({ type: "moveRobot", id: "red-3", x: 2, y: 2 });
+    await send({ type: "resetRobot", id: "red-3" });
+    const settledAt = clock;
+    while (clock - settledAt < 1200000000n) await nextFrame();
     const latest = await send({ type: "snapshot" });
-    near(latest.robots[4], 2, 2);
+    assert.ok(
+      Math.hypot(latest.robots[5].x - 2, latest.robots[5].y - 2) < 0.08,
+      "static player drift exceeded settling tolerance",
+    );
     near(latest.ball, 1, -1);
     for (const invalid of [
-      { type: "setRobotCount", count: 0 },
-      { type: "setRobotCount", count: 6 },
-      { type: "setRobotCount", count: 1.5 },
-      { type: "moveRobot", id: "1", x: 6.8, y: 0 },
-      { type: "moveRobot", id: "1", x: 2, y: 2 },
-      { type: "moveRobot", id: "1", x: 1, y: -1 },
+      { type: "addRobot", team: "blue", mode: "active" },
+      { type: "addRobot", team: "red", mode: "active" },
+      { type: "setRobotMode", id: "blue-1", mode: "execute" },
+      { type: "configureMatch", format: "teams", working: "unknown" },
+      { type: "moveRobot", id: "blue-1", x: 6.8, y: 0 },
+      { type: "moveRobot", id: "blue-1", x: 2, y: 2 },
+      { type: "moveRobot", id: "blue-1", x: 1, y: -1 },
       { type: "moveBall", x: 0, y: 4.5 },
       { type: "moveBall", x: 2, y: 2 },
       { type: "moveBall", x: "3", y: 0 },
-      { type: "resetRobot", id: "6" },
+      { type: "resetRobot", id: "red-4" },
       { type: "applyPreset", id: "missing" },
-      { type: "toppleRobot", id: "1" },
+      { type: "toppleRobot", id: "blue-1" },
+      { type: "pacmahs-sim-control", id: "blue-1" },
       { type: "publish" },
     ])
       await send(invalid, true);
@@ -212,11 +248,35 @@ test(
       near(placed.ball, ballX, 0);
       near(placed.robots[0], robotX, 0);
     }
-    assert.equal(
-      (await send({ type: "setRobotCount", count: 1 })).robots.length,
-      1,
+    const all = await send({
+      type: "configureMatch",
+      format: "teams",
+      working: "all",
+    });
+    assert.equal(all.robots.length, 6);
+    const rosterClock = clock;
+    let active;
+    do {
+      await nextFrame();
+      active = await send({ type: "snapshot" });
+    } while (
+      active.robots.some((r) => r.codeStatus !== "running") &&
+      clock - rosterClock < 3000000000n
     );
-    await send({ type: "resetRobot", id: "5" }, true);
+    assert.ok(active.robots.every((r) => r.codeStatus === "running"));
+    await send({ type: "removeRobot", id: "blue-1" });
+    for (const id of ids.slice(1, -1)) await send({ type: "removeRobot", id });
+    await send({ type: "removeRobot", id: "red-3" }, true);
+    const remaining = await send({
+      type: "setRobotMode",
+      id: "red-3",
+      mode: "static",
+    });
+    assert.deepEqual(
+      remaining.robots.map((r) => r.id),
+      ["red-3"],
+    );
+    await send({ type: "moveBall", x: 0, y: 0 });
     await nextFrame();
     const disconnected = once(client, "close");
     client.send(JSON.stringify({ type: "moveBall", x: 1, y: 1 }));

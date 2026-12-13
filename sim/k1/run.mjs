@@ -5,6 +5,7 @@ import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { bridge } from "./bridge.mjs";
 import { measure } from "./measure.mjs";
+import { supervise } from "./controllers.mjs";
 
 const measuring = process.argv[2] === "--measure" && process.argv.length === 3;
 const args = measuring ? ["--camera", "--scenario"] : process.argv.slice(2);
@@ -16,7 +17,7 @@ const camera = args.includes("--camera");
 const managed = args.includes("--control");
 const image =
   process.env.PACMAHS_SIM_IMAGE ||
-  (managed ? "pacmahs-k1:desktop-control-v2" : "pacmahs-k1:sim");
+  (managed ? "pacmahs-k1:desktop-control-v3" : "pacmahs-k1:sim");
 if (!/^[a-z0-9][a-z0-9._/-]*:[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(image))
   throw new Error("PACMAHS_SIM_IMAGE must name a tagged local image");
 const name =
@@ -39,6 +40,17 @@ function ownedContainer() {
   }
 }
 
+const match = managed ? process.env.PACMAHS_SIM_MATCH : undefined;
+const startup = match === undefined ? null : JSON.parse(match);
+if (
+  match !== undefined &&
+  (!["solo", "duel", "teams"].includes(startup?.format) ||
+    !["one", "team", "all"].includes(startup.working) ||
+    (startup.format === "solo" && startup.working !== "one") ||
+    (startup.format === "duel" && startup.working === "team") ||
+    Object.keys(startup).length !== 2)
+)
+  throw new Error("Invalid initial K1 match");
 const server = await bridge({ camera });
 const sim = spawn(
   "docker",
@@ -74,6 +86,48 @@ let stopping = false;
 let ready = false;
 let initialized = !managed;
 let fallback;
+let configuring = false;
+const startupId = 2147483647;
+const requests = [];
+const controls = new Map();
+let writing = false;
+const agents = managed
+  ? supervise((control) => {
+      controls.set(control.id, control);
+      flush();
+    })
+  : null;
+
+// One writer owns this pipe. Never splice an IPC response into an unfinished
+// JSONL edit. Under backpressure keep just the latest control per player.
+function flush() {
+  if (stopping || writing || sim.stdin.destroyed) return;
+  let next = requests.shift();
+  if (!next) {
+    const first = controls.keys().next();
+    if (first.done) return;
+    next = controls.get(first.value);
+    controls.delete(first.value);
+  }
+  writing = true;
+  sim.stdin.write(JSON.stringify(next) + "\n", (error) => {
+    writing = false;
+    if (error) stop();
+    else flush();
+  });
+}
+
+function enqueue(message) {
+  if (requests.length >= 8) {
+    console.error("K1-SIM: excessive edit backlog");
+    stop();
+    return;
+  }
+  requests.push(message);
+  flush();
+}
+
+let input;
 function stopContainer() {
   if (sim.exitCode !== null || sim.signalCode !== null) return;
   const target =
@@ -94,7 +148,11 @@ function stop() {
   if (!managed) return stopContainer();
   // Even if the parent exits during startup, EOF travels all the way to
   // NUSim. Only stop a named container after this run has identified itself.
-  process.stdin.unpipe(sim.stdin);
+  input?.close();
+  process.stdin.pause();
+  requests.length = 0;
+  controls.clear();
+  void agents.stop();
   sim.stdin.end();
   fallback = setTimeout(stopContainer, 2000);
 }
@@ -104,7 +162,27 @@ if (managed) {
   sim.stdin.on("error", stop);
   process.stdin.on("error", stop);
   process.stdin.on("end", stop);
-  process.stdin.pipe(sim.stdin, { end: false });
+  input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  input.on("line", (line) => {
+    if (stopping) return;
+    // The Rust caller may send world requests, never private velocity packets.
+    try {
+      if (!ready || line.length > 4096) throw new Error();
+      const { id, request } = JSON.parse(line);
+      if (
+        !Number.isInteger(id) ||
+        id < 1 ||
+        id > 2147483647 ||
+        !request ||
+        typeof request !== "object"
+      )
+        throw new Error();
+      enqueue({ id, request });
+    } catch {
+      console.error("K1-SIM: invalid private edit envelope");
+      stop();
+    }
+  });
 }
 const timeout = setTimeout(() => {
   console.error("K1-SIM: timed out waiting for the first simulation frame");
@@ -116,13 +194,34 @@ try {
   for await (const line of lines) {
     const sample = JSON.parse(line);
     if (managed && sample.kind === "pacmahs-sim-ready" && sample.snapshot) {
+      agents.snapshot(sample.snapshot);
       initialized = true;
+      if (startup && !stopping) {
+        configuring = true;
+        enqueue({
+          id: startupId,
+          request: { type: "configureMatch", ...startup },
+        });
+      }
       continue;
     }
     if (!initialized)
       throw new Error("Incompatible K1 image: rebuild with --control support");
     if (managed && sample.kind === "pacmahs-sim-response") {
-      console.log(line);
+      if (configuring) {
+        if (sample.id !== startupId || !sample.snapshot)
+          throw new Error("K1 simulator rejected the initial roster");
+        configuring = false;
+        agents.snapshot(sample.snapshot);
+        continue;
+      }
+      if (sample.snapshot) sample.snapshot = agents.snapshot(sample.snapshot);
+      console.log(JSON.stringify(sample));
+      continue;
+    }
+    if (configuring || stopping) continue;
+    if (managed && sample.kind === "pacmahs-sim-tick") {
+      agents.tick(sample);
       continue;
     }
     server.publish(sample);
@@ -156,7 +255,11 @@ try {
   clearTimeout(timeout);
   server.close();
   stop();
-  if (managed) process.stdin.pause();
+  if (managed) {
+    input?.close();
+    process.stdin.pause();
+    await agents.stop();
+  }
   await done;
   clearTimeout(fallback);
 }
