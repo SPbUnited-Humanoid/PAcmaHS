@@ -6,3 +6,4 @@
 !smoke.py
 !walk.hpp
 !walk_weights.py
+!odometry.hpp

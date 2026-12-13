@@ -35,6 +35,7 @@ help:
 	  '  sim-brain     Проверить решения RoboCup Demo и остановку игры' \
 	  '  sim-vision    Передать 40 кадров NUSim через vision в brain' \
 	  '  sim-movement  Проверить ходьбу, поворот, остановку и обрыв Move' \
+	  '  sim-odometry  Измерить ошибки одометрии в шести фазах' \
 	  '  sim-loop      Проверить цикл камера → brain → походка → MuJoCo' \
 	  '  sim-match     Показать тот же сценарий в PAcmaHS через локальный мост' \
 	  '' 'Сборка и установка' \
@@ -74,7 +75,7 @@ test-ui:
 build:
 	@npm run build
 
-.PHONY: sim-build sim-smoke sim sim-camera sim-test sim-panels sim-scenario sim-measure sim-brain sim-vision sim-vision-build sim-movement sim-loop sim-match
+.PHONY: sim-build sim-smoke sim sim-camera sim-test sim-panels sim-scenario sim-measure sim-brain sim-vision sim-vision-build sim-movement sim-loop sim-match sim-odometry
 sim-build:
 	docker build -t "$(PACMAHS_SIM_IMAGE)" sim/k1
 
@@ -112,6 +113,9 @@ sim-vision: sim-build sim-vision-build
 
 sim-movement: sim-build
 	python3 sim/k1/check_movement.py "$(PACMAHS_SIM_IMAGE)"
+
+sim-odometry: sim-build
+	python3 sim/k1/check_odometry.py "$(PACMAHS_SIM_IMAGE)"
 
 sim-loop: sim-build sim-vision-build
 	python3 sim/k1/loop.py

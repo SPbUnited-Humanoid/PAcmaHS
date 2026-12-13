@@ -15,9 +15,9 @@ COPY sources.py .
 RUN python sources.py
 COPY walk_weights.py .
 RUN python walk_weights.py
-COPY main.cpp camera.hpp walk.hpp ./
+COPY main.cpp camera.hpp walk.hpp odometry.hpp ./
 RUN g++ -std=c++20 -O2 -pthread -DK1SIM_SOURCE_DIR='"/sim"' -Iupstream -I/deps/mujoco/include \
-    main.cpp upstream/module/Simulation/src/SimCore.cpp upstream/module/SdkBridge/src/OdometryModel.cpp \
+    main.cpp upstream/module/Simulation/src/SimCore.cpp \
     /deps/mujoco/libmujoco.so.3.10.0 -lyaml-cpp -lEGL -ljpeg -lcrypto -o k1
 
 FROM base
@@ -27,7 +27,7 @@ COPY --from=build /sim/upstream/models/k1/meshes/livery/ models/k1/meshes/livery
 COPY --from=build /sim/upstream/models/k1/K1_22dof.xml /sim/upstream/models/k1/k1_scene_robocup_middle.xml models/k1/
 COPY --from=build /sim/upstream/models/k1/LICENSE.booster_assets /sim/upstream/models/k1/VENDORED.md licenses/
 COPY --from=build /deps/mujoco-3.10.0.dist-info/licenses/ licenses/mujoco/
-COPY --from=build /sim/upstream/config/gains.yaml /sim/upstream/config/odometry.yaml config/
+COPY --from=build /sim/upstream/config/gains.yaml config/
 COPY --from=build /sim/licenses/ licenses/
 COPY --from=build /sim/k1 /sim/walk_weights.f32 ./
 COPY smoke.py .

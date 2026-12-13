@@ -41,9 +41,13 @@ def check_standing_drift():
     samples = [json.loads(line) for line in result.stdout.splitlines()]
     assert len(samples) == 400 and samples[-1]["ns"] == 8_000_000_000
     stats = json.loads(result.stderr)
-    assert stats["base_displacement_m"] < 0.02
+    assert stats["base_displacement_m"] < 0.002, f"standing fixture moved: {stats}"
     assert math.isclose(stats["odometry_displacement_m"], math.hypot(*samples[-1]["odom"][:2]))
-    assert 0 < stats["position_error_m"] <= stats["odometry_displacement_m"] + stats["base_displacement_m"]
+    assert stats["position_error_m"] < 0.002, (
+        f"standing estimate differs from MuJoCo by more than 2 mm: {stats}"
+    )
+    yaw_error = abs(math.remainder(stats["odom"][2] - stats["pose"][2], math.tau))
+    assert yaw_error < 0.002, f"standing estimate differs by more than 2 mrad: {stats}"
     print("Stationary test (0.02 to 8.00 s):", stats)
 
 
