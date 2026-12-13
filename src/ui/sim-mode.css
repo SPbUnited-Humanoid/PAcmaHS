@@ -1,0 +1,121 @@
+#simulator-dialog {
+  width: min(406px, 95vw);
+}
+#simulator-dialog form > p {
+  margin: 0 0 14px;
+}
+#simulator-match {
+  display: block;
+  margin-bottom: 16px;
+}
+#simulator-match p {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  padding: 0;
+  font-weight: 500;
+}
+#simulator-match p:not(:first-child) {
+  margin-top: 12px;
+}
+#sim-worker-count {
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+#simulator-match button {
+  flex: 1;
+  min-height: 32px;
+}
+#simulator-match button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+#simulator-match button:focus-visible {
+  outline-color: var(--fg);
+  outline-offset: 1px;
+}
+#simulator-match button:disabled {
+  opacity: 1;
+  color: var(--fg);
+  background: var(--input);
+  border-color: var(--line);
+}
+#simulator-match small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#simulator-dialog section {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+#simulator-dialog form div {
+  flex-wrap: wrap;
+}
+#simulator-busy {
+  color: var(--warning);
+}
+#appearance-simulator {
+  color: var(--muted);
+  font-size: 12px;
+}
+[data-sim-session]
+  :is(#robot, #k1-robots, #k1-profile-form, #k1-stop, #preview, #demo) {
+  display: none;
+}
+[data-sim-session] #k1-profile-message {
+  color: var(--fg);
+  font-size: 12px;
+}
+:is([data-sim-session="starting"], [data-sim-session="stopping"])
+  #k1-profile-message::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: sim-wait 1s linear infinite;
+}
+@keyframes sim-wait {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-sim-session] #k1-profile-message::before {
+    animation: none;
+  }
+}
+[data-simulator] .sidebar .side-label {
+  color: var(--accent);
+}
+#simulator-panel {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+@media (max-width: 535px) {
+  [data-sim-session] .k1-sidebar button {
+    font-size: 11px;
+    padding-inline: 1px;
+  }
+}
+
+@media (width < 520px) {
+  /* The status is repeated in the footer; avoid wrapping it letter by letter. */
+  [data-simulator] [data-sim-session="running"] #k1-profile-message {
+    display: none;
+  }
+  [data-simulator] [data-sim-session="running"] .side-label {
+    display: block;
+    text-align: center;
+    margin-bottom: 8px;
+  }
+}

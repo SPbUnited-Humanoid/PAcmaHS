@@ -1,0 +1,4 @@
+# Only the native MuJoCo headers and library are used. CPython 3.12, Linux arm64 and amd64.
+mujoco==3.10.0 \
+    --hash=sha256:cb7f0d7c148a588f3633020807fc0ec3f3a9aff1f647406e3e0ffe96b05dfd57 \
+    --hash=sha256:966d12f88e77e2b188e7530667b519d6963b9b906cff83bab534e5e4279325a0

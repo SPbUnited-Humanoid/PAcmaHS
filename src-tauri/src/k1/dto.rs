@@ -12,6 +12,7 @@ use super::telemetry::{Battery, ImuReading, JointReading, Received};
 )]
 pub enum ConnectRequest {
     Demo {},
+    Simulator {},
     StockSdk {
         host_ipv4: String,
         #[serde(default)]
@@ -30,6 +31,7 @@ pub struct SdkTarget {
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Demo,
+    Simulator,
     StockSdk,
 }
 
@@ -52,6 +54,7 @@ pub enum Reason {
     InvalidHostIpv4,
     InvalidDomainId,
     TargetIdentityUnverified,
+    SerialMismatch,
     SdkReaderNotConfigured,
     SdkReaderStartFailed,
     SdkReaderExited,
@@ -60,6 +63,9 @@ pub enum Reason {
     LowStateTimeout,
     LowStateStale,
     NoBatterySample,
+    NoImuSample,
+    NoOdometrySample,
+    NoCameraFrame,
     BatteryStale,
     TemperatureMappingUnverified,
     CameraTransportUnverified,
@@ -99,7 +105,7 @@ impl<T> Readout<T> {
         };
         match source {
             Source::Demo => Self::Demo { sample },
-            Source::StockSdk => Self::Available { sample },
+            Source::Simulator | Source::StockSdk => Self::Available { sample },
         }
     }
 }
@@ -129,18 +135,62 @@ pub struct JointTemperature {
     pub celsius: u8,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraFrame {
+    pub jpeg_base64: String,
+    pub fps: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Odometry {
+    pub x: f32,
+    pub y: f32,
+    pub theta: f32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatteryDisplay {
+    pub percent: f32,
+    pub voltage_v: Option<f32>,
+    pub current_a: Option<f32>,
+}
+impl From<Battery> for BatteryDisplay {
+    fn from(value: Battery) -> Self {
+        Self {
+            percent: value.percent,
+            voltage_v: Some(value.voltage_v),
+            current_a: Some(value.current_a),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SimulatorPlayer {
+    pub id: String,
+    pub epoch: u64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct K1Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<super::RobotChoice>,
     pub connection: Connection,
+    #[serde(rename = "simulatorPlayer", skip_serializing_if = "Option::is_none")]
+    pub simulator_player: Option<SimulatorPlayer>,
+    #[serde(rename = "stockPreviewAtMs", skip_serializing_if = "Option::is_none")]
+    pub stock_preview_at_ms: Option<u64>,
+    #[serde(rename = "credentialWarning", skip_serializing_if = "Option::is_none")]
+    pub credential_warning: Option<&'static str>,
     pub joints: Readout<Vec<JointReading>>,
-    pub camera: Unavailable,
+    pub camera: Readout<CameraFrame>,
     pub motion: Unavailable,
     pub head: HeadModule,
-    pub battery: Readout<Battery>,
+    pub battery: Readout<BatteryDisplay>,
     pub temperatures: Readout<Vec<JointTemperature>>,
     pub imu: Readout<ImuReading>,
+    pub odometry: Readout<Odometry>,
 }
 
 impl K1Snapshot {
@@ -148,9 +198,12 @@ impl K1Snapshot {
         let reason = connection.reason.unwrap_or(Reason::WaitingForLowState);
         Self {
             profile: None,
+            simulator_player: None,
+            stock_preview_at_ms: None,
+            credential_warning: None,
             connection,
             joints: Readout::Unavailable { reason },
-            camera: Unavailable::Unavailable {
+            camera: Readout::Unavailable {
                 reason: Reason::CameraTransportUnverified,
             },
             motion: Unavailable::Unavailable {
@@ -165,6 +218,7 @@ impl K1Snapshot {
             battery: Readout::Unavailable { reason },
             temperatures: Readout::Unavailable { reason },
             imu: Readout::Unavailable { reason },
+            odometry: Readout::Unavailable { reason },
         }
     }
 }

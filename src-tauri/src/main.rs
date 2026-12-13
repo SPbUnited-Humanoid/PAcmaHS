@@ -2,6 +2,11 @@
 
 mod app_update;
 mod dualsense;
+mod k1_bootstrap;
+mod k1_credentials;
+mod k1_sim;
+
+static K1_CONNECTION_OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 mod layout_export;
 mod layout_menu;
 
@@ -60,29 +65,239 @@ fn k1_list_profiles(app: tauri::AppHandle) -> Result<K1Choices, String> {
         .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
     Ok(K1Choices {
         profiles: profiles.choices(),
-        reader_available: packaged_k1_reader()?.is_file(),
+        reader_available: packaged_k1_reader()?.is_file() || profiles.has_studio_profiles(),
     })
 }
 
 #[tauri::command(async)]
-fn k1_connect_pinned(
+fn k1_add_profile(
+    app: tauri::AppHandle,
+    label: String,
+    address: String,
+) -> Result<RobotChoice, String> {
+    RobotBindings::add_studio_profile(&k1_profile_path(&app)?, &label, &address)
+        .map_err(str::to_string)
+}
+
+#[tauri::command(async)]
+fn k1_rename_profile(
+    app: tauri::AppHandle,
+    core: State<'_, K1Core>,
+    robot_id: String,
+    label: String,
+) -> Result<RobotChoice, String> {
+    let choice = RobotBindings::rename_profile(&k1_profile_path(&app)?, &robot_id, &label)?;
+    core.rename_selected(&robot_id, choice.clone());
+    Ok(choice)
+}
+
+#[tauri::command]
+async fn k1_remove_profile(
+    app: tauri::AppHandle,
+    core: State<'_, K1Core>,
+    robot_id: String,
+) -> Result<(), String> {
+    let _operation = K1_CONNECTION_OPERATION
+        .try_lock()
+        .map_err(|_| "Дождись завершения подключения K1.")?;
+    let path = k1_profile_path(&app)?;
+    let address = RobotBindings::load(&path)
+        .ok()
+        .and_then(|r| r.studio_bridge_ipv4(&robot_id));
+    RobotBindings::remove_profile(&path, &robot_id)?;
+    if core.snapshot().profile.is_some_and(|p| p.id == robot_id) {
+        core.disconnect();
+    }
+    if let Some(address) = address {
+        k1_credentials::remove(format!("{robot_id}@{address}")).await;
+    }
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum SerialRead {
+    Deferred,
+    Unavailable,
+    Verified { serial: String },
+    Mismatch,
+}
+
+#[tauri::command]
+async fn k1_read_serial(
+    app: tauri::AppHandle,
+    core: State<'_, K1Core>,
+    robot_id: String,
+) -> Result<SerialRead, String> {
+    let path = k1_profile_path(&app)?;
+    let Some((ip, generation)) = core.connected_studio_bridge(&robot_id) else {
+        return Ok(SerialRead::Unavailable);
+    };
+    static READING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let Ok(_lock) = READING.try_lock() else {
+        return Ok(SerialRead::Deferred);
+    };
+    let found = tokio::task::spawn_blocking(move || pacmahs::k1::read_studio_serial(ip))
+        .await
+        .ok()
+        .flatten();
+    let Some(serial) = found else {
+        return Ok(SerialRead::Unavailable);
+    };
+    // Do not race profile edits or another pinned connection while persisting
+    // identity. Never block a switch on the network serial probe above.
+    let Ok(_operation) = K1_CONNECTION_OPERATION.try_lock() else {
+        return Ok(SerialRead::Deferred);
+    };
+    if core.selected_bridge(&robot_id) != Some((ip, generation)) {
+        return Ok(SerialRead::Deferred);
+    }
+    let bindings = RobotBindings::load(&path)?;
+    if bindings.studio_bridge_ipv4(&robot_id) != Some(ip) {
+        return Ok(SerialRead::Unavailable);
+    }
+    let old = bindings
+        .choices()
+        .into_iter()
+        .find(|profile| profile.id == robot_id)
+        .and_then(|profile| profile.serial_number);
+    if let Some(old) = old {
+        if old != serial {
+            return Ok(
+                if core.disconnect_studio_bridge(&robot_id, (ip, generation)) {
+                    SerialRead::Mismatch
+                } else {
+                    SerialRead::Deferred
+                },
+            );
+        }
+    } else {
+        RobotBindings::record_serial(&path, &robot_id, ip, &serial)?;
+    }
+    Ok(SerialRead::Verified { serial })
+}
+
+#[tauri::command]
+async fn k1_connect_pinned(
     app: tauri::AppHandle,
     core: State<'_, K1Core>,
     updates: State<'_, app_update::Updates>,
     robot_id: String,
-) -> Result<K1Snapshot, String> {
-    let gate = updates
-        .installing
-        .lock()
-        .map_err(|_| "Не удалось проверить состояние обновления.")?;
-    if *gate {
-        return Err("Дождись завершения обновления приложения.".into());
+    ssh: Option<k1_credentials::SshRequest>,
+) -> Result<K1Snapshot, k1_credentials::ConnectError> {
+    use k1_credentials::{ConnectError, SshRequest};
+    let path = k1_profile_path(&app)?;
+    let _operation = K1_CONNECTION_OPERATION
+        .try_lock()
+        .map_err(|_| "Дождись завершения команды K1.")?;
+    if let Some(ssh) = ssh {
+        if !updates
+            .installing
+            .lock()
+            .is_ok_and(|installing| !*installing)
+        {
+            return Err("Дождись завершения обновления приложения.".into());
+        }
+        let ip = RobotBindings::load(&path)
+            .ok()
+            .and_then(|profiles| profiles.studio_bridge_ipv4(&robot_id))
+            .ok_or("Запуск мостов доступен только для локального профиля K1.")?;
+        let key = format!("{robot_id}@{ip}");
+        let (credentials, save) = match ssh {
+            SshRequest::Saved => (k1_credentials::load(key.clone()).await?, false),
+            SshRequest::Password { username, password } => {
+                (k1_credentials::Credentials::new(username, password)?, true)
+            }
+        };
+        let known_hosts = app
+            .path()
+            .home_dir()
+            .map_err(|_| "Не удалось найти known_hosts.")?
+            .join(".ssh")
+            .join("known_hosts");
+        k1_bootstrap::start(
+            ip,
+            known_hosts,
+            &credentials.username,
+            credentials.secret_copy(),
+        )
+        .await
+        .map_err(|error| {
+            if error == k1_bootstrap::BAD_PASSWORD {
+                ConnectError::credentials(credentials.username.clone(), error)
+            } else {
+                error.into()
+            }
+        })?;
+        let snapshot = {
+            let gate = updates
+                .installing
+                .lock()
+                .map_err(|_| "Не удалось проверить состояние обновления.")?;
+            if *gate {
+                return Err("Дождись завершения обновления приложения.".into());
+            }
+            core.connect_pinned(&robot_id, || {
+                let profiles =
+                    RobotBindings::load(&path).map_err(|_| "Не удалось перечитать профиль K1.")?;
+                if profiles.studio_bridge_ipv4(&robot_id) != Some(ip) {
+                    return Err("Профиль K1 изменился во время подготовки.".into());
+                }
+                Ok((profiles, packaged_k1_reader()?))
+            })?
+        };
+        let pin = core
+            .selected_bridge(&robot_id)
+            .ok_or("Не удалось начать чтение телеметрии K1.")?;
+        let mut next = snapshot;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
+        loop {
+            if core.selected_bridge(&robot_id) != Some(pin) {
+                return Err("Подключение K1 прервалось до получения телеметрии.".into());
+            }
+            if next.connection.status == pacmahs::k1::ConnectionStatus::Connected
+                && next.stock_preview_at_ms.is_none()
+            {
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                core.disconnect();
+                return Err(
+                    "Мост не прислал свежую телеметрию K1. Проверь соединение и попробуй снова."
+                        .into(),
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            next = core.snapshot();
+        }
+        let saved = !save || k1_credentials::save(key, credentials).await;
+        next = core.snapshot();
+        if core.selected_bridge(&robot_id) != Some(pin)
+            || next.connection.status != pacmahs::k1::ConnectionStatus::Connected
+            || next.stock_preview_at_ms.is_some()
+        {
+            return Err("Подключение K1 прервалось.".into());
+        }
+        if !saved {
+            next.credential_warning =
+                Some("K1 подключён, но системное хранилище не сохранило пароль.");
+        }
+        Ok(next)
+    } else {
+        let gate = updates
+            .installing
+            .lock()
+            .map_err(|_| "Не удалось проверить состояние обновления.")?;
+        if *gate {
+            return Err("Дождись завершения обновления приложения.".into());
+        }
+        let next = core.connect_pinned(&robot_id, || {
+            let profiles = RobotBindings::load(&path)
+                .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
+            Ok((profiles, packaged_k1_reader()?))
+        })?;
+        Ok(next)
     }
-    core.connect_pinned(&robot_id, || {
-        let profiles = RobotBindings::load(&k1_profile_path(&app)?)
-            .map_err(|_| "Файл k1-bindings.json не читается или содержит неверные привязки.")?;
-        Ok((profiles, packaged_k1_reader()?))
-    })
 }
 
 #[tauri::command(async)]
@@ -118,11 +333,15 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(app_update::Updates::default())
         .manage(K1Core::default())
+        .manage(k1_sim::Simulator::default())
         .manage(DualSense::default())
         // A reloaded/replaced renderer has lost its source identity and poll timer.
         // Do not keep a subscriber running behind a UI that starts disconnected.
         .on_page_load(|view, load| {
             reset_reader_on_page_load(&view.state::<K1Core>(), view.label(), load.event());
+            if view.label() == "main" && matches!(load.event(), tauri::webview::PageLoadEvent::Started) {
+                view.state::<k1_sim::Simulator>().stop();
+            }
         })
         .setup(|app| {
             if app.config().plugins.0.contains_key("updater") {
@@ -138,23 +357,35 @@ fn main() {
             app_update::dispatch(app, event.id().as_ref());
         })
         .invoke_handler(tauri::generate_handler![
+            k1_sim::k1_sim_start,
+            k1_sim::k1_sim_status,
+            k1_sim::k1_sim_stop,
+            k1_sim::k1_sim_request,
             k1_get_snapshot,
             k1_connect,
             k1_disconnect,
             k1_list_profiles,
             k1_connect_pinned,
+            k1_add_profile,
+            k1_rename_profile,
+            k1_remove_profile,
+            k1_read_serial,
             export_layout_backup,
             layout_menu::sync_layout_menu,
             dualsense_snapshot,
             app_update::check_app_update,
             app_update::download_app_update,
+            app_update::cancel_app_update_download,
             app_update::install_app_update,
             app_update::open_update_notes
         ])
         .build(tauri::generate_context!())
         .expect("failed to build PAcmaHS")
         .run(|app, event| {
-            if matches!(event, RunEvent::Exit) {
+            if matches!(event, RunEvent::Exit)
+                || matches!(&event, RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main")
+            {
+                app.state::<k1_sim::Simulator>().shutdown();
                 app.state::<K1Core>().disconnect();
             }
         });

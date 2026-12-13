@@ -1,0 +1,23 @@
+name: CI Failure Summary
+
+on:
+  workflow_call:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  explain:
+    name: Explain failed jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Check out summary formatter
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Write failure summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-failure-summary.mjs

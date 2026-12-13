@@ -90,10 +90,12 @@ export function motorValues(
 ): Values {
   const status = demo ? "demo" : "available";
   if (snapshot?.connection.status !== (demo ? "demo" : "connected")) return {};
-  // Serial ankle pitch/roll describe a linkage, not either individual crank.
-  if (isCrank(id)) return {};
+  // Only live parallel temperatures identify the physical cranks. Neither
+  // serial ankle kinematics nor the serial demo fixture measures a crank.
+  const crank = isCrank(id);
+  if (crank && demo) return {};
   const j =
-    snapshot.joints?.status === status
+    !crank && snapshot.joints?.status === status
       ? snapshot.joints.sample.value.find((j) => j.index === id)
       : undefined;
   const temperature =

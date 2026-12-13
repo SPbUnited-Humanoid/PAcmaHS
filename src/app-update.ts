@@ -3,7 +3,9 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 type Version = { current: string; version: string };
+type DownloadOutcome = "downloaded" | "cancelled";
 type Progress = {
+  downloadId: string;
   received: number;
   total: number | null;
   bytesPerSecond: number | null;
@@ -29,12 +31,18 @@ export function startAppUpdates(report: (message: string) => void): void {
     import.meta.env.DEV &&
     new URLSearchParams(location.search).has("update-preview");
   if (!isTauri() && !preview) return;
-  let previewDownload: (() => Promise<void>) | undefined;
-  const call = <T>(name: string): Promise<T> => {
-    if (!preview) return invoke<T>(name);
+  let previewDownload: ((id: string) => Promise<DownloadOutcome>) | undefined;
+  let previewCancelled: string | null = null;
+  const call = <T>(name: string, args?: Record<string, string>): Promise<T> => {
+    if (!preview) return invoke<T>(name, args);
     if (name === "check_app_update")
       return Promise.resolve({ current: "0.2.0", version: "0.3.0" } as T);
-    if (name === "download_app_update") return previewDownload!() as Promise<T>;
+    if (name === "download_app_update")
+      return previewDownload!(args!.downloadId) as Promise<T>;
+    if (name === "cancel_app_update_download") {
+      previewCancelled = args!.downloadId;
+      return Promise.resolve(true as T);
+    }
     if (name === "install_app_update")
       return Promise.reject("Это предпросмотр. Приложение не будет обновлено.");
     return Promise.resolve(undefined as T);
@@ -71,6 +79,9 @@ export function startAppUpdates(report: (message: string) => void): void {
   let release: Version | null = null;
   let dismissed: string | null = null;
   let phase: Phase = "available";
+  let downloadId: string | null = null;
+  let sequence = 0;
+  let cancelling = false;
   let checking: "startup" | "manual" | null = null;
 
   function message(value: string, rate = "") {
@@ -78,11 +89,12 @@ export function startAppUpdates(report: (message: string) => void): void {
     speed.textContent = rate;
   }
   function progress(
+    id: string,
     received: number,
     total: number | null,
     bytesPerSecond: number | null,
   ) {
-    if (phase !== "downloading") return;
+    if (id !== downloadId || phase !== "downloading" || cancelling) return;
     if (total && total > 0) bar.value = Math.min(100, (100 * received) / total);
     else bar.removeAttribute("value");
     const amount =
@@ -95,16 +107,19 @@ export function startAppUpdates(report: (message: string) => void): void {
         : `${formatBytes(bytesPerSecond)}/с`;
     message(amount, rate);
   }
-  previewDownload = async () => {
+  previewDownload = async (id) => {
     const total = 72_000_000;
     for (let step = 0; step <= 20; step++) {
+      if (previewCancelled === id) return "cancelled";
       progress(
+        id,
         (total * step) / 20,
         total,
         step ? 15_000_000 + 900_000 * (step % 5) : null,
       );
       await new Promise((resolve) => setTimeout(resolve, 210));
     }
+    return previewCancelled === id ? "cancelled" : "downloaded";
   };
 
   function show(next: Version) {
@@ -158,30 +173,70 @@ export function startAppUpdates(report: (message: string) => void): void {
     );
   });
   button.addEventListener("click", async () => {
-    if (
-      checking ||
-      !release ||
-      phase === "downloading" ||
-      phase === "installing"
-    )
-      return;
-    if (phase === "available") {
-      phase = "downloading";
+    if (checking || !release || phase === "installing") return;
+    if (phase === "downloading") {
+      if (!downloadId || cancelling) return;
+      const id = downloadId;
+      cancelling = true;
       button.disabled = true;
+      message("Отменяем загрузку…");
+      try {
+        const accepted = await call<boolean>("cancel_app_update_download", {
+          downloadId: id,
+        });
+        if (!accepted && id === downloadId) {
+          cancelling = false;
+          button.disabled = false;
+          message("Не удалось отменить загрузку. Попробуй ещё раз.");
+        }
+      } catch {
+        if (id === downloadId) {
+          cancelling = false;
+          button.disabled = false;
+          message("Не удалось отменить загрузку. Попробуй ещё раз.");
+        }
+      }
+      return;
+    }
+    if (phase === "available") {
+      const id = `${Date.now()}-${++sequence}`;
+      downloadId = id;
+      phase = "downloading";
+      button.textContent = "Отменить";
+      button.setAttribute("aria-label", "Отменить загрузку");
       bar.removeAttribute("data-inactive");
       feedback.hidden = false;
-      progress(0, null, null);
+      progress(id, 0, null, null);
       try {
-        await call("download_app_update");
-        phase = "ready";
-        button.textContent = "Установить";
-        message("Обновление скачано и проверено.");
+        const result = await call<DownloadOutcome>("download_app_update", {
+          downloadId: id,
+          version: release.version,
+        });
+        if (id !== downloadId) return;
+        if (result === "cancelled") {
+          phase = "available";
+          button.textContent = "Обновить";
+          message("Загрузка отменена.");
+        } else if (result === "downloaded") {
+          phase = "ready";
+          button.textContent = "Установить";
+          message("Обновление скачано и проверено.");
+        } else {
+          throw new Error("Скачивание не подтверждено.");
+        }
       } catch (error) {
+        if (id !== downloadId) return;
         phase = "available";
+        button.textContent = "Обновить";
         message(errorText(error, "Не удалось скачать обновление."));
       } finally {
-        bar.setAttribute("data-inactive", "");
-        button.disabled = false;
+        if (id === downloadId) {
+          downloadId = null;
+          cancelling = false;
+          bar.setAttribute("data-inactive", "");
+          button.removeAttribute("aria-label");
+          button.disabled = false;
+        }
       }
     } else {
       phase = "installing";
@@ -204,7 +259,12 @@ export function startAppUpdates(report: (message: string) => void): void {
     return;
   }
   void listen<Progress>("app-update-progress", ({ payload }) => {
-    progress(payload.received, payload.total, payload.bytesPerSecond);
+    progress(
+      payload.downloadId,
+      payload.received,
+      payload.total,
+      payload.bytesPerSecond,
+    );
   }).catch(() => {});
   void check(false);
 }

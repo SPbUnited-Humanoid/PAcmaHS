@@ -112,7 +112,6 @@ test("DualSense shows connection, drives both joystick panels, and drops input o
     await page.locator('[data-panel="motion"] .close').click();
     await page.locator('[data-panel="head"] .close').click();
     assert.equal(await page.locator("[data-controller]").count(), 0);
-    await page.locator('[data-page="connection"]').click();
     await apply({
       ...neutral,
       walkY: 1,

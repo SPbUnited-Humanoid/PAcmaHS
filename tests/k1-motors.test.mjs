@@ -98,6 +98,46 @@ test("no measured current from battery, stale samples or virtual ankle angles", 
   );
 });
 
+test("physical cranks use only confirmed live temperatures, never serial ankle feedback", () => {
+  const cranks = [14, 15, 20, 21];
+  const source = (demo) => {
+    const status = demo ? "demo" : "available";
+    return {
+      connection: { status: demo ? "demo" : "connected" },
+      joints: {
+        status,
+        sample: {
+          value: cranks.map((index) => ({
+            index,
+            positionRad: 1,
+            velocityRadS: 2,
+            motorModeRaw: 3,
+            motorTemperatureRaw: 180,
+          })),
+        },
+      },
+      temperatures: {
+        status,
+        sample: {
+          value: cranks.map((index) => ({ index, celsius: index + 20 })),
+        },
+      },
+    };
+  };
+  const live = source(false);
+  for (const id of cranks) {
+    assert.deepEqual(motorValues(id, false, live), { temperature: id + 20 });
+    assert.deepEqual(motorValues(id, true, source(true)), {});
+    assert.deepEqual(
+      motorValues(id, false, {
+        ...live,
+        temperatures: { status: "unavailable" },
+      }),
+      {},
+    );
+  }
+});
+
 test("CAD atlas has 22 separately addressable actuator IDs in manual/SDK order, with physical cranks above the foot", async () => {
   const { readFile } = await import("node:fs/promises");
   const atlas = JSON.parse(
