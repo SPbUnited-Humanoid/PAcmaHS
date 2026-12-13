@@ -12,9 +12,50 @@
 
 using namespace std::chrono_literals;
 
+// Isolated regression fixture. Toppling is deliberately not a pipe command.
+static void test_world(World& world) {
+    world.execute({{"type", "setRobotCount"}, {"count", 3}});
+    auto& sim = world.core();
+    for (int i = 0; i < 250; ++i) sim.step_once();
+    for (const int id : {1, 3}) {
+        sim.topple_robot(id);
+        for (int i = 0; i < 20; ++i) sim.step_once();
+        const auto before = sim.capture_states();
+        const auto& fallen = before.robots[id - 1];
+        const double x = id, y = 1.25;
+        world.execute({{"type", "moveRobot"}, {"id", std::to_string(id)}, {"x", x}, {"y", y}});
+        const auto moved = sim.capture_states().robots[id - 1];
+        if (moved.base.x != x || moved.base.y != y || moved.base.z >= .4 ||
+            moved.base.z != fallen.base.z || moved.base.quat != fallen.base.quat)
+            throw std::runtime_error("Dragging changed a fallen robot's orientation or height");
+        for (std::size_t i = 0; i < moved.joints.size(); ++i)
+            if (moved.joints[i].q != fallen.joints[i].q || moved.joints[i].dq != 0)
+                throw std::runtime_error("Dragging changed joint angles or retained momentum");
+        world.execute({{"type", "resetRobot"}, {"id", std::to_string(id)}});
+        const auto after = sim.capture_states();
+        const auto& robot = after.robots[id - 1];
+        if (robot.base.x != x || robot.base.y != y || robot.base.z < .5 ||
+            robot.base.quat[1] != 0 || robot.base.quat[2] != 0 ||
+            mju_norm3(robot.base.lin_vel.data()) != 0 || mju_norm3(robot.base.ang_vel.data()) != 0)
+            throw std::runtime_error("Reset failed to stand the selected robot still at its position");
+        for (const auto& joint : robot.joints)
+            if (joint.dq != 0) throw std::runtime_error("Reset retained joint velocity");
+        if (after.ball_centre != before.ball_centre ||
+            after.robots[1].base.x != before.robots[1].base.x ||
+            after.robots[1].reset_count != before.robots[1].reset_count ||
+            after.robots[1].sim_time != before.robots[1].sim_time)
+            throw std::runtime_error("Reset disturbed the surrounding world");
+        for (int i = 0; i < 500; ++i) sim.step_once();
+        if (sim.capture_states().robots[id - 1].base.z < .5)
+            throw std::runtime_error("Reset robot did not hold the ready posture");
+    }
+    std::cout << "Active and passive K1: fallen pose retained on drag, scoped upright reset OK" << std::endl;
+}
+
 int main(int argc, char** argv) try {
     bool control = false, smoke = false, camera = false, scenario = false, loop = false, odometry_test = false;
-    for (int i = 1; i < argc; ++i) {
+    const bool world_test = argc == 2 && std::string(argv[1]) == "--world-test";
+    for (int i = 1; !world_test && i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--control") control = true;
         else if (arg == "--smoke") smoke = true;
@@ -35,7 +76,11 @@ int main(int argc, char** argv) try {
     const auto gains = k1sim::config::load("gains.yaml");
     config.kp = gains["kp"].as<decltype(config.kp)>();
     config.kd = gains["kd"].as<decltype(config.kd)>();
-    World world(config, camera, control);
+    World world(config, camera, control || world_test);
+    if (world_test) {
+        test_world(world);
+        return 0;
+    }
     std::unique_ptr<WorldInput> input;
     if (control) {
         input = std::make_unique<WorldInput>();

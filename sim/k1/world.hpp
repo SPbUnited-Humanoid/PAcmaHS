@@ -63,15 +63,25 @@ class World {
 
     // Use NUSim's scoped reset to clear joint targets, velocity, applied
     // forces, controller state and solver warm starts for just this body.
-    void stand(int id, XY pos, double yaw) {
+    void place_robot(int id, XY pos, double yaw, const k1sim::message::SimStateUpdate* pose = nullptr) {
         core_->reset_robot(id);
         std::lock_guard lock(core_->mutex());
-        double* root = core_->data()->qpos + core_->model_map(id).root_qpos_adr;
+        const auto& map = core_->model_map(id);
+        double* root = core_->data()->qpos + map.root_qpos_adr;
         root[0] = pos[0];
         root[1] = pos[1];
-        root[3] = std::cos(yaw / 2);
-        root[4] = root[5] = 0;
-        root[6] = std::sin(yaw / 2);
+        if (pose) {
+            // Dragging a fallen robot must not stand it up. Keep all pose
+            // coordinates except x/y, without reapplying any momentum.
+            root[2] = pose->base.z;
+            std::copy_n(pose->base.quat.begin(), 4, root + 3);
+            for (std::size_t i = 0; i < map.qpos_adr.size(); ++i)
+                core_->data()->qpos[map.qpos_adr[i]] = pose->joints[i].q;
+        } else {
+            root[3] = std::cos(yaw / 2);
+            root[4] = root[5] = 0;
+            root[6] = std::sin(yaw / 2);
+        }
         mj_forward(core_->model(), core_->data());
         if (id == 1) reset_odometry();
     }
@@ -238,7 +248,7 @@ public:
             const auto preset = std::find_if(std::begin(formations), std::end(formations),
                 [&](const auto& item) { return item.id == request["id"]; });
             if (preset == std::end(formations)) throw std::invalid_argument("Unknown formation");
-            for (int i = 0; i < config_.robots; ++i) stand(i + 1, preset->robots[i], 0);
+            for (int i = 0; i < config_.robots; ++i) place_robot(i + 1, preset->robots[i], 0);
             place_ball(preset->ball);
             formation_ = preset;
         } else if (type == "moveBall" && request.size() == 3) {
@@ -246,9 +256,9 @@ public:
         } else if ((type == "moveRobot" && request.size() == 4) ||
                    (type == "resetRobot" && request.size() == 2)) {
             const int id = robot_id(request);
-            const auto base = core_->capture_states().robots[id - 1].base;
-            const XY pos = type == "moveRobot" ? destination(request, id) : XY{base.x, base.y};
-            stand(id, pos, yaw_of(base.quat));
+            const auto pose = core_->capture_states().robots[id - 1];
+            if (type == "moveRobot") place_robot(id, destination(request, id), 0, &pose);
+            else place_robot(id, {pose.base.x, pose.base.y}, yaw_of(pose.base.quat));
         } else {
             throw std::invalid_argument("Invalid simulation command or arguments");
         }
