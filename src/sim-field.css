@@ -1,0 +1,179 @@
+.sim-field {
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.sim-field-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  border-bottom: 1px solid var(--panel-divider);
+  padding: 0 10px;
+}
+.sim-field-heading strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.sim-field-heading span,
+.sim-field-coordinates {
+  color: var(--muted);
+  font-size: 11px;
+}
+.sim-field-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
+  max-width: 620px;
+  margin: auto;
+}
+.sim-field-team {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px 28px 28px;
+  align-items: center;
+}
+.sim-field-team button {
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+.sim-field-team output {
+  text-align: center;
+}
+.sim-field-map {
+  background: color-mix(in srgb, var(--ok) 9%, var(--camera-bg));
+  border-radius: 4px;
+  padding: 18px max(18px, 5%);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sim-field-pitch {
+  position: relative;
+  isolation: isolate;
+}
+.sim-field-pitch svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  fill: none;
+  color: color-mix(in srgb, var(--ok) 55%, var(--camera-bg));
+  stroke: currentColor;
+  overflow: visible;
+  pointer-events: none;
+}
+.sim-field-pitch svg > * {
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.sim-field-pitch .sim-field-goals {
+  stroke: var(--fg);
+}
+.sim-field-pitch button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  min-height: 0;
+  width: clamp(17px, 6.6cqi, 23px);
+  aspect-ratio: 1;
+  border: 1.5px solid var(--fg);
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 650;
+  color: var(--fg);
+  background: var(--bg);
+  cursor: grab;
+  touch-action: none;
+}
+.sim-field-pitch button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+}
+.sim-field-pitch button:not([data-entity="ball"])::before {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 7px;
+  background: var(--fg);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  transform: rotate(var(--heading)) translateX(clamp(12px, 4.4cqi, 15px));
+  pointer-events: none;
+}
+.sim-field-pitch button[data-entity="ball"] {
+  width: clamp(13px, 5cqi, 17px);
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--bg);
+  z-index: 1;
+}
+.sim-field-pitch button[data-entity="ball"]::before {
+  content: "";
+  width: 58%;
+  height: 58%;
+  background: currentColor;
+  clip-path: polygon(50% 0, 100% 40%, 80% 100%, 20% 100%, 0 40%);
+}
+.sim-field-pitch button[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 3px var(--accent);
+  z-index: 2;
+}
+.sim-field-pitch button:hover,
+.sim-field-pitch button:focus-visible,
+.sim-field-pitch button.dragging {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+  z-index: 3;
+}
+.sim-field-pitch button.dragging {
+  cursor: grabbing;
+}
+.sim-field-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 6px;
+}
+.sim-field-controls select {
+  min-width: 0;
+  padding-inline: 5px;
+  text-overflow: ellipsis;
+}
+.sim-field-coordinates {
+  white-space: pre;
+  font-family: ui-monospace, monospace;
+}
+.sim-field-presets {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.sim-field-feedback:not(:empty) {
+  padding: 6px 10px;
+  color: var(--notice);
+  overflow-wrap: anywhere;
+}
+@container (width < 265px) {
+  .sim-field-body {
+    padding: 8px;
+  }
+  .sim-field-presets {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.sim-field-body[aria-busy="true"] .sim-field-pitch button {
+  cursor: progress;
+}
+.sim-field-body[aria-busy="true"] .sim-field-pitch button[aria-pressed="true"] {
+  opacity: 0.75;
+}

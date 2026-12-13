@@ -1,0 +1,271 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { workspaceBrowser } from "./browser-fixture.mjs";
+
+const fixture = workspaceBrowser();
+async function panel(t, width = 300) {
+  const page = await fixture.browser.newPage({
+    viewport: { width: 860, height: 720 },
+  });
+  t.after(() => page.close());
+  await page.goto(fixture.url);
+  await page.evaluate(async (width) => {
+    const { mountSimField } = await import("/src/sim-field.ts");
+    const host = document.createElement("section");
+    Object.assign(host.style, {
+      position: "fixed",
+      inset: "0 auto auto 0",
+      width: width + "px",
+      height: "610px",
+      background: "var(--panel)",
+      zIndex: "100",
+    });
+    document.body.append(host);
+    window.testWorld = {
+      field: { length: 14, width: 9 },
+      robotCount: { min: 1, max: 3 },
+      robots: [{ id: "1", x: -3.5, y: 2.25, yaw: Math.PI / 2, active: true }],
+      ball: { x: 0, y: 0 },
+      presets: [
+        { id: "kickoff", label: "Стартовые позиции" },
+        { id: "defense", label: "Оборона" },
+      ],
+    };
+    window.edits = [];
+    window.reads = 0;
+    window.handle = mountSimField(host, async (req) => {
+      const w = window.testWorld;
+      if (req.type === "snapshot") {
+        window.reads++;
+        if (window.holdRead)
+          return new Promise((resolve) => {
+            window.releaseRead = () => resolve(structuredClone(w));
+          });
+        if (window.offline) throw new Error("Стенд недоступен");
+      } else {
+        window.edits.push(req);
+        if (window.holdEdit)
+          await new Promise((resolve) => {
+            window.releaseEdit = resolve;
+          });
+        if (window.rejectEdit) throw new Error("Пересечение объектов");
+        if (req.type === "setRobotCount") {
+          if (req.count < w.robots.length) w.robots.length = req.count;
+          else
+            w.robots.push({
+              id: String(req.count),
+              x: 3,
+              y: req.count - 1,
+              yaw: 0,
+              active: false,
+            });
+        }
+        if (req.type === "moveRobot") {
+          const robot = w.robots.find((r) => r.id === req.id);
+          // The model, not the optimistic pointer preview, has the last word.
+          Object.assign(robot, { x: Math.round(req.x), y: Math.round(req.y) });
+        }
+        if (req.type === "moveBall") w.ball = { x: req.x, y: req.y };
+        if (req.type === "applyPreset") w.ball = { x: -1, y: 0 };
+      }
+      return structuredClone(w);
+    });
+  }, width);
+  await page.locator('.sim-field [data-entity="1"]').waitFor({ timeout: 4000 });
+  return page;
+}
+
+const edits = (page) => page.evaluate(() => window.edits);
+const pitch = (page) => page.locator(".sim-field-pitch");
+const entity = (page, id) =>
+  page.locator(`.sim-field-pitch [data-entity="${id}"]`);
+const center = async (target) => {
+  const { x, y, width, height } = await target.boundingBox();
+  return { x: x + width / 2, y: y + height / 2 };
+};
+const near = (a, b, tolerance = 1) =>
+  assert.ok(Math.abs(a - b) < tolerance, `${a} vs ${b}`);
+
+test("place a robot and ball in world coordinates, reconcile with simulation, and use arrow keys", async (t) => {
+  const page = await panel(t);
+  const field = await pitch(page).boundingBox();
+  const first = entity(page, "1");
+  const ball = entity(page, "ball");
+  const start = await center(first);
+  near(start.x, field.x + field.width / 4);
+  near(start.y, field.y + field.height / 4);
+  const target = {
+    x: field.x + field.width * 0.75,
+    y: field.y + field.height * 0.75,
+  };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(target.x, target.y, { steps: 4 });
+  near((await center(first)).x, target.x, 2);
+  assert.deepEqual(await edits(page), []);
+  await page.mouse.up();
+  const move = (await edits(page))[0];
+  assert.equal(move.type, "moveRobot");
+  assert.equal(move.id, "1");
+  near(move.x, 3.5, 0.1);
+  near(move.y, -2.25, 0.1);
+  near((await center(first)).y, field.y + field.height * (0.5 + 2 / 9));
+  await ball.dragTo(pitch(page), {
+    targetPosition: { x: field.width * 0.25, y: field.height * 0.75 },
+  });
+  const shifted = (await edits(page))[1];
+  assert.equal(shifted.type, "moveBall");
+  near(shifted.x, -3.5, 0.1);
+  near(shifted.y, -2.25, 0.1);
+  await ball.press("ArrowUp");
+  near((await edits(page))[2].y, shifted.y + 0.1, 0.001);
+  await first.press("Shift+ArrowLeft");
+  near((await edits(page))[3].x, Math.round(move.x) - 0.5, 0.001);
+});
+
+test("cancel pointer gestures and recover the real position when the simulator rejects an edit", async (t) => {
+  const page = await panel(t);
+  const first = entity(page, "1");
+  const start = await center(first);
+  for (const reason of ["Escape", "blur", "pointercancel", "reject"]) {
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 54, start.y + 8);
+    if (reason === "Escape") await page.keyboard.press("Escape");
+    if (reason === "blur")
+      await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    if (reason === "pointercancel")
+      await first.evaluate((el) =>
+        el.dispatchEvent(
+          new PointerEvent("pointercancel", { pointerId: 1, bubbles: true }),
+        ),
+      );
+    if (reason === "reject")
+      await page.evaluate(() => {
+        window.rejectEdit = true;
+      });
+    await page.mouse.up();
+    if (reason === "reject")
+      await page
+        .getByText("Пересечение объектов", { exact: false })
+        .waitFor({ timeout: 2500 });
+    assert.equal(
+      (await edits(page)).length,
+      reason === "reject" ? 1 : 0,
+      reason,
+    );
+    near((await center(first)).x, start.x);
+  }
+});
+
+test("team size, passive selection, standing up, presets and a compact frame", async (t) => {
+  const page = await panel(t, 246);
+  const root = page.locator(".sim-field");
+  const add = root.getByRole("button", { name: "Добавить робота" });
+  const remove = root.getByRole("button", { name: "Убрать робота" });
+  assert.ok(await remove.isDisabled());
+  await add.click();
+  const second = entity(page, "2");
+  await second.click();
+  assert.equal(await second.getAttribute("aria-pressed"), "true");
+  await root.getByRole("button", { name: /Поставить на ноги/ }).click();
+  assert.deepEqual((await edits(page)).slice(0, 2), [
+    { type: "setRobotCount", count: 2 },
+    { type: "resetRobot", id: "2" },
+  ]);
+  await remove.click();
+  assert.equal(await second.count(), 0);
+  assert.equal(await entity(page, "1").getAttribute("aria-pressed"), "true");
+  await add.click();
+  await add.click();
+  assert.ok(await add.isDisabled());
+  const presets = root.getByRole("combobox", { name: "Расстановка" });
+  await presets.selectOption("defense");
+  await page.evaluate(() => window.handle.refresh());
+  await root.getByRole("button", { name: "Применить расстановку" }).click();
+  assert.deepEqual((await edits(page)).at(-1), {
+    type: "applyPreset",
+    id: "defense",
+  });
+  for (const width of [246, 360, 760]) {
+    await root.evaluate((el, w) => {
+      el.parentElement.style.width = w + "px";
+    }, width);
+    assert.ok(await root.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    const box = await pitch(page).boundingBox();
+    near(box.width / box.height, 14 / 9, 0.02);
+  }
+});
+
+test("world feed survives a transient error; disposal suppresses queued edits and late replies", async (t) => {
+  const page = await panel(t);
+  await page.evaluate(() => {
+    window.offline = true;
+    window.handle.refresh();
+  });
+  await page
+    .getByText("Стенд недоступен", { exact: false })
+    .waitFor({ timeout: 3000 });
+  assert.equal(await entity(page, "1").isVisible(), false);
+  await page.evaluate(() => {
+    window.offline = false;
+    window.handle.refresh();
+  });
+  await entity(page, "1").waitFor({ timeout: 3000 });
+  await page.evaluate(() => {
+    window.holdRead = true;
+    window.handle.refresh();
+  });
+  await page.waitForFunction(() => !!window.releaseRead);
+  await entity(page, "1").press("ArrowLeft");
+  await page.evaluate(() => {
+    window.handle.dispose();
+    window.releaseRead();
+  });
+  assert.deepEqual(await edits(page), []);
+  assert.equal(await page.locator(".sim-field").count(), 0);
+});
+
+test("drag and keyboard respect the different simulator boundary margins", async (t) => {
+  const page = await panel(t);
+  const field = await pitch(page).boundingBox();
+  const robot = entity(page, "1");
+  const ball = entity(page, "ball");
+  await robot.dragTo(pitch(page), { targetPosition: { x: 1, y: 1 } });
+  await ball.dragTo(pitch(page), {
+    targetPosition: { x: field.width - 1, y: field.height - 1 },
+  });
+  assert.deepEqual(await edits(page), [
+    { type: "moveRobot", id: "1", x: -6.7, y: 4.2 },
+    { type: "moveBall", x: 6.85, y: -4.4 },
+  ]);
+  await ball.press("Shift+ArrowRight");
+  const last = (await edits(page)).at(-1);
+  assert.deepEqual(last, { type: "moveBall", x: 6.85, y: -4.4 });
+  assert.ok(
+    await page
+      .locator(".sim-field")
+      .getByRole("button", { name: /Поставить на ноги/ })
+      .isDisabled(),
+  );
+});
+
+test("hold a single drop preview until a delayed simulator authorizes the position", async (t) => {
+  const page = await panel(t);
+  const ball = entity(page, "ball");
+  const field = await pitch(page).boundingBox();
+  await page.evaluate(() => {
+    window.holdEdit = true;
+  });
+  await ball.dragTo(pitch(page), {
+    targetPosition: { x: field.width * 0.75, y: field.height * 0.25 },
+  });
+  await page.waitForFunction(() => !!window.releaseEdit);
+  near((await center(ball)).x, field.x + field.width * 0.75, 2);
+  assert.equal(await page.evaluate(() => window.testWorld.ball.x), 0);
+  await ball.press("ArrowRight");
+  assert.equal((await edits(page)).length, 1);
+  await page.evaluate(() => window.releaseEdit());
+  await page.waitForFunction(() => window.testWorld.ball.x > 3);
+  near((await center(ball)).x, field.x + field.width * 0.75, 2);
+});
