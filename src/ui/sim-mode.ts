@@ -375,9 +375,6 @@ export function bindSimulator(session: Session) {
   });
   stop.addEventListener("click", () => void shutdown());
   narrow.addEventListener("change", refreshField);
-  dashboardTab.addEventListener("click", () => {
-    if (narrow.matches) expanded = false;
-  });
   toggle.addEventListener("click", () => {
     if (phase !== "running" || !fresh) return;
     expanded = narrow.matches || Boolean(panel.hidden);
@@ -393,6 +390,9 @@ export function bindSimulator(session: Session) {
   return {
     telemetry,
     refreshField,
+    showWorkspace() {
+      if (narrow.matches) expanded = false;
+    },
     get managed() {
       return phase !== "idle";
     },

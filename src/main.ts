@@ -1116,18 +1116,19 @@ const simulator = bindSimulator({
   clear: leaveDisplayedSource,
   status: sessionStatus,
   palette: setSimulator,
-  dashboard: () => switchPage("dashboard"),
+  dashboard: () => switchPage("dashboard", true),
 });
 
 disconnect.addEventListener("click", () => void setDemo(false));
 
-function switchPage(page: string): void {
+function switchPage(page: string, fromSimulator = false): void {
   cancelDockDrag?.();
   if (page === "connection") {
     showNewRobotDialog();
     return;
   }
   if (page === "behavior-map") bindBehaviorMap(element(page));
+  if (page === "dashboard" && !fromSimulator) simulator.showWorkspace();
   for (const id of ["dashboard", "behavior-map"])
     element(id).hidden = id !== page;
   for (const button of document.querySelectorAll<HTMLButtonElement>(

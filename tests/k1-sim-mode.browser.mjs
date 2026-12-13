@@ -604,6 +604,34 @@ test("field, feedback and live data stay reachable at 800×600, 480×520 and des
   }
 });
 
+test("native layout actions reveal the workspace without losing the compact field selection", async (t) => {
+  const page = await open(t, "state");
+  await run(page);
+  await page.setViewportSize({ width: 480, height: 520 });
+  const field = page.locator("#simulator-panel");
+  const fieldToggle = page.locator("#simulator-field-toggle");
+  const object = page.getByRole("combobox", { name: "Объект на поле" });
+  await object.selectOption("red-1");
+  const canvas = page.locator("#canvas");
+  for (const action of ["select:p:0", "add:motors"]) {
+    assert.equal(await field.isVisible(), true);
+    await page.evaluate((payload) => window.onLayout({ payload }), action);
+    await field.waitFor({ state: "hidden" });
+    assert.ok((await canvas.boundingBox()).width > 0);
+    assert.equal(
+      await page
+        .locator('[data-page="dashboard"]')
+        .getAttribute("aria-current"),
+      "page",
+    );
+    await fieldToggle.click();
+    await field.waitFor();
+    assert.equal(await object.inputValue(), "red-1");
+  }
+  await page.locator("#simulator-stop").click();
+  await stopped(page);
+});
+
 test("the field pauses, retaining selections and accepted edits during tab changes", async (t) => {
   const page = await open(t, "state");
   await run(page);
