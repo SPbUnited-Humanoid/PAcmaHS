@@ -19,7 +19,11 @@ export type SimRequest =
   | { type: "applyPreset"; id: string }
   | { type: "resetRobot"; id: string };
 
-export type SimFieldHandle = { refresh(): void; dispose(): void };
+export type SimFieldHandle = {
+  refresh(): void;
+  setPaused(paused: boolean): void;
+  dispose(): void;
+};
 
 const markup = `
   <div class="sim-field-heading"><strong>Поле</strong><span></span></div>
@@ -159,6 +163,7 @@ export function mountSimField(
   let drag: Gesture | undefined;
   let timer: number | undefined;
   let inFlight = false;
+  let paused = false;
   let pending: SimRequest | undefined;
   let editing: SimRequest | undefined;
 
@@ -256,7 +261,7 @@ export function mountSimField(
       signal.aborted ||
       inFlight ||
       drag ||
-      (document.hidden && world && !pending)
+      (!pending && (paused || (document.hidden && world)))
     )
       return;
     clearTimeout(timer);
@@ -284,13 +289,14 @@ export function mountSimField(
         editing = pending;
         render();
         if (pending) void pump();
-        else timer = window.setTimeout(pump, world ? 200 : 1200);
+        else if (!paused && !document.hidden)
+          timer = window.setTimeout(pump, world ? 200 : 1200);
       }
     }
   }
 
   function edit(command: SimRequest) {
-    if (!world || editing || signal.aborted || drag) return;
+    if (!world || editing || signal.aborted || paused || drag) return;
     editing = command;
     pending = command;
     feedback.textContent = "";
@@ -332,6 +338,7 @@ export function mountSimField(
     if (
       !world ||
       !id ||
+      paused ||
       drag ||
       editing ||
       event.button !== 0 ||
@@ -474,6 +481,15 @@ export function mountSimField(
   void pump();
   return {
     refresh: () => void pump(),
+    setPaused(value) {
+      if (signal.aborted || paused === value) return;
+      paused = value;
+      if (paused) {
+        // Hiding the panel cancels a preview, not a drop already queued behind a poll.
+        clearTimeout(timer);
+        cancel();
+      } else void pump();
+    },
     dispose() {
       events.abort();
       clearTimeout(timer);

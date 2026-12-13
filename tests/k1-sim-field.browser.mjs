@@ -287,3 +287,34 @@ test("initial field loads once even when the native window starts in the backgro
   });
   await page.waitForFunction(() => window.reads > 1);
 });
+
+test("a hidden pitch stops polling, retains selection and drains one accepted edit", async (t) => {
+  const page = await panel(t);
+  const object = page.getByRole("combobox", { name: "Объект на поле" });
+  const preset = page.getByRole("combobox", { name: "Расстановка" });
+  await object.selectOption("ball");
+  await preset.selectOption("defense");
+  await page.evaluate(() => {
+    window.holdRead = true;
+    window.handle.refresh();
+  });
+  await page.waitForFunction(() => !!window.releaseRead);
+  await entity(page, "ball").press("ArrowUp");
+  const reads = await page.evaluate(() => {
+    window.handle.setPaused(true);
+    window.holdRead = false;
+    window.releaseRead();
+    return window.reads;
+  });
+  await page.waitForFunction(() => window.testWorld.ball.y === 0.1);
+  await page.evaluate(() => {
+    window.handle.refresh();
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  assert.equal(await page.evaluate(() => window.reads), reads);
+  assert.deepEqual(await edits(page), [{ type: "moveBall", x: 0, y: 0.1 }]);
+  await page.evaluate(() => window.handle.setPaused(false));
+  await page.waitForFunction((reads) => window.reads > reads, reads);
+  assert.equal(await object.inputValue(), "ball");
+  assert.equal(await preset.inputValue(), "defense");
+});
