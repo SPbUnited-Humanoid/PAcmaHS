@@ -26,6 +26,8 @@ type BuildProgress = {
   downloadedBytes?: number | null;
   totalBytes?: number | null;
   percent?: number | null;
+  overallDownloadedBytes?: number;
+  overallTotalBytes?: number;
 };
 
 // A weighted estimate of preparation, not a byte total or a time estimate.
@@ -203,6 +205,23 @@ export function bindSimulator(session: Session) {
     "#simulator-download-overall",
   )!;
   const overallPercent = document.getElementById("simulator-download-percent")!;
+  const overallDetail = document.getElementById(
+    "simulator-download-overall-detail",
+  )!;
+
+  function setOverallDownload(
+    downloaded: number,
+    total: number,
+    estimated: boolean,
+  ) {
+    // Don't show the forecast with false decimal precision, or round below
+    // the already received payload.
+    const expected = estimated
+      ? Math.max(downloaded, Math.round(total / 5_000_000) * 5_000_000)
+      : total;
+    const label = `Скачано: ${downloadSize(downloaded)} из ${estimated ? "≈ " : ""}${downloadSize(expected)}`;
+    if (overallDetail.textContent !== label) overallDetail.textContent = label;
+  }
   const cancelBuild = button("simulator-download-cancel");
   let completionTimer: number | undefined;
 
@@ -218,6 +237,8 @@ export function bindSimulator(session: Session) {
     downloadedBytes,
     totalBytes,
     percent,
+    overallDownloadedBytes,
+    overallTotalBytes,
   }: BuildProgress) {
     const title = buildStages[stage];
     if (downloadStage.textContent !== title) downloadStage.textContent = title;
@@ -242,6 +263,16 @@ export function bindSimulator(session: Session) {
     // APT starts multiple transfers; BuildKit may discover more layers.
     // Those counters can go down, but the overall estimate must not.
     setOverall(Math.max(overallBar.value, estimated));
+    if (
+      overallDownloadedBytes !== undefined &&
+      overallTotalBytes !== undefined
+    ) {
+      setOverallDownload(
+        overallDownloadedBytes,
+        overallTotalBytes,
+        stage !== "launching" && stage !== "saving" && stage !== "compiling",
+      );
+    }
     const detail =
       downloadedBytes == null
         ? percent == null
@@ -481,6 +512,7 @@ export function bindSimulator(session: Session) {
     if (prepare) {
       cancelBuild.disabled = false;
       setOverall(0);
+      setOverallDownload(0, 210_000_000, true);
       showBuildProgress({ stage: "docker" });
       downloadDialog.showModal();
     }

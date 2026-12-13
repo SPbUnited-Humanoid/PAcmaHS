@@ -78,6 +78,7 @@ export const shellMarkup = `
       <progress id="simulator-download-overall" max="100" value="0" aria-labelledby="simulator-download-overall-label"></progress>
       <span id="simulator-download-percent" aria-hidden="true">0%</span>
     </div>
+    <p id="simulator-download-overall-detail"></p>
     <p id="simulator-download-stage" role="status"></p>
     <progress id="simulator-download-progress" aria-labelledby="simulator-download-stage"></progress>
     <p id="simulator-download-detail"></p>

@@ -471,22 +471,27 @@ test("image preparation is opt-in and explicitly cancellable", async (t) => {
   const bar = dialog.locator("#simulator-download-progress");
   const total = dialog.locator("#simulator-download-overall");
   const percent = dialog.locator("#simulator-download-percent");
+  const overallDetail = dialog.locator("#simulator-download-overall-detail");
   await dialog.waitFor();
   assert.equal(await bar.getAttribute("value"), null);
   assert.equal(await percent.textContent({ timeout: 1_000 }), "0%");
   assert.equal(await total.getAttribute("value"), "0");
+  assert.match(await overallDetail.textContent(), /0 МБ из ≈ 210 МБ/);
   const position = await dialog.boundingBox();
   await page.evaluate(() => {
     window.buildProgress = {
       stage: "engine",
       downloadedBytes: 12_500_000,
       totalBytes: 25_000_000,
+      overallDownloadedBytes: 112_500_000,
+      overallTotalBytes: 175_000_000,
     };
   });
   await page.waitForFunction(
     () => document.querySelector("#simulator-download-progress").value === 50,
   );
   assert.match(await dialog.innerText(), /12,5 МБ из 25 МБ/);
+  assert.match(await overallDetail.textContent(), /112,5 МБ из ≈ 175 МБ/);
   const mid = await total.evaluate((el) => el.value);
   assert.ok(mid > 0 && mid < 90);
   assert.equal(await percent.textContent(), `${mid}%`);
@@ -500,7 +505,11 @@ test("image preparation is opt-in and explicitly cancellable", async (t) => {
   assert.equal(await total.evaluate((el) => el.value), mid);
   assert.equal((await dialog.boundingBox()).height, position.height);
   await page.evaluate(() => {
-    window.buildProgress = { stage: "compiling" };
+    window.buildProgress = {
+      stage: "compiling",
+      overallDownloadedBytes: 176_000_000,
+      overallTotalBytes: 176_000_000,
+    };
   });
   await page.waitForFunction(() =>
     document
@@ -509,6 +518,7 @@ test("image preparation is opt-in and explicitly cancellable", async (t) => {
   );
   assert.equal(await bar.getAttribute("value"), null);
   assert.ok((await total.evaluate((el) => el.value)) > mid);
+  assert.match(await overallDetail.textContent(), /176 МБ из 176 МБ/);
   await page.evaluate(() => {
     window.buildProgress = { stage: "launching" };
   });

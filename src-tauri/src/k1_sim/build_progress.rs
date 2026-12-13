@@ -1,5 +1,5 @@
-//! BuildKit's machine-readable stream. Counts are for the current stage, not
-//! the whole build: cache hits and apt metadata can change its total.
+//! BuildKit's machine-readable stream. The total download forecast shrinks
+//! as cached jobs are skipped and per-stage sizes become known.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Serialize;
 use serde_json::Value;
@@ -35,16 +35,35 @@ pub(super) struct Progress {
     downloaded_bytes: Option<u64>,
     total_bytes: Option<u64>,
     percent: Option<f64>,
+    overall_downloaded_bytes: u64,
+    overall_total_bytes: u64,
 }
+
+// Cold ARM64 build was about 210 MB of payload: base layers, two APT
+// stages, the MuJoCo wheel, the K1 archive and the controller weights.
+// Initial forecast only; architecture, mirrors and the cache can differ.
+const DOWNLOAD_BUDGETS: [(Stage, u64); 6] = [
+    (Stage::BaseImage, 46_000_000),
+    (Stage::SystemPackages, 57_000_000),
+    (Stage::BuildPackages, 74_000_000),
+    (Stage::Engine, 21_000_000),
+    (Stage::Model, 11_000_000),
+    (Stage::Weights, 2_500_000),
+];
 
 impl Progress {
     pub(super) fn initial() -> Self {
-        Self::default()
+        Self {
+            overall_total_bytes: DOWNLOAD_BUDGETS.iter().map(|(_, size)| size).sum(),
+            ..Self::default()
+        }
     }
 
-    pub(super) fn launching() -> Self {
+    pub(super) fn launching(self) -> Self {
         Self {
             stage: Stage::Launching,
+            overall_downloaded_bytes: self.overall_downloaded_bytes,
+            overall_total_bytes: self.overall_downloaded_bytes,
             ..Self::default()
         }
     }
@@ -57,6 +76,11 @@ pub(super) struct Tracker {
     vertices: HashMap<String, Stage>,
     layers: HashMap<String, (u64, u64)>,
     pending: HashMap<(String, u64), Vec<u8>>,
+    completed_bytes: u64,
+    stage_completed_bytes: u64,
+    transfer_current: u64,
+    transfer_total: Option<u64>,
+    apt_planned_bytes: Option<u64>,
 }
 
 fn stage(name: &str) -> Option<Stage> {
@@ -104,6 +128,11 @@ impl Tracker {
                     && vertex["completed"].is_null()
                     && stage > self.stage
                 {
+                    self.completed_bytes = self.stage_bytes();
+                    self.stage_completed_bytes = 0;
+                    self.transfer_current = 0;
+                    self.transfer_total = None;
+                    self.apt_planned_bytes = None;
                     self.stage = stage;
                     self.progress = Progress {
                         stage,
@@ -137,6 +166,8 @@ impl Tracker {
                 let (current, total) = self.layers.values().fold((0u64, 0u64), |(c, t), (a, b)| {
                     (c.saturating_add(*a), t.saturating_add(*b))
                 });
+                self.transfer_current = current;
+                self.transfer_total = Some(total);
                 self.bytes(current, total);
             }
         }
@@ -169,7 +200,42 @@ impl Tracker {
                 }
             }
         }
+        self.update_totals();
         before != self.progress
+    }
+
+    fn stage_bytes(&self) -> u64 {
+        self.completed_bytes
+            .saturating_add(self.stage_completed_bytes)
+            .saturating_add(self.transfer_current)
+    }
+
+    fn update_totals(&mut self) {
+        let downloaded = self.stage_bytes();
+        let remaining: u64 = DOWNLOAD_BUDGETS
+            .iter()
+            .filter(|(stage, _)| *stage > self.stage)
+            .map(|(_, bytes)| bytes)
+            .sum();
+        let budget = DOWNLOAD_BUDGETS
+            .iter()
+            .find_map(|(stage, bytes)| (*stage == self.stage).then_some(*bytes))
+            .unwrap_or(0);
+        // A stage may have several downloads (e.g. apt metadata and debs).
+        // Keep its budget until completed; the observed size can exceed it.
+        let current_stage_total = budget.max(
+            self.stage_completed_bytes.saturating_add(
+                self.transfer_total
+                    .unwrap_or(self.transfer_current)
+                    .max(self.transfer_current),
+            ),
+        );
+        self.progress.overall_downloaded_bytes = downloaded;
+        self.progress.overall_total_bytes = self
+            .completed_bytes
+            .saturating_add(current_stage_total)
+            .saturating_add(remaining)
+            .max(downloaded);
     }
 
     fn bytes(&mut self, current: u64, total: u64) {
@@ -180,14 +246,29 @@ impl Tracker {
 
     fn log(&mut self, line: &str) {
         if matches!(self.stage, Stage::SystemPackages | Stage::BuildPackages) {
-            if let Some(percent) = line
+            if let Some(size) = line.strip_prefix("Need to get ").and_then(apt_size) {
+                self.apt_planned_bytes = Some(size);
+                self.transfer_total = Some(size);
+            } else if let Some(size) = line.strip_prefix("Fetched ").and_then(apt_size) {
+                // Apt rounds sizes. Use its confirmed payload instead of
+                // counting retries, package notices or previously cached debs.
+                self.stage_completed_bytes = self.stage_completed_bytes.saturating_add(size);
+                self.transfer_current = 0;
+                self.transfer_total = None;
+                self.apt_planned_bytes = None;
+                self.progress.percent = None;
+            } else if let Some(percent) = line
                 .strip_prefix("dlstatus:")
                 .and_then(|line| line.split(':').nth(1))
                 .and_then(|value| value.parse::<f64>().ok())
                 .filter(|value| (0.0..=100.0).contains(value))
             {
                 self.progress.percent = Some(percent);
-            } else if line.starts_with("pmstatus:") || line.starts_with("Fetched ") {
+                if let Some(total) = self.apt_planned_bytes {
+                    let bytes = (total as f64 * percent / 100.0).round() as u64;
+                    self.transfer_current = self.transfer_current.max(bytes);
+                }
+            } else if line.starts_with("pmstatus:") {
                 self.progress.percent = None;
             }
             return;
@@ -209,9 +290,31 @@ impl Tracker {
         if let Some((current, total)) = counts
             && let (Ok(current), Ok(total)) = (current.parse(), total.parse())
         {
+            // The Python reporter starts each HTTP response with a zero
+            // count. A new asset must not erase the bytes of its predecessor.
+            if current == 0 && matches!(self.stage, Stage::Model | Stage::Weights) {
+                self.stage_completed_bytes = self
+                    .stage_completed_bytes
+                    .saturating_add(self.transfer_current);
+            }
+            self.transfer_current = current;
+            self.transfer_total = (total > 0).then_some(total);
             self.bytes(current, total);
         }
     }
+}
+
+fn apt_size(text: &str) -> Option<u64> {
+    let mut parts = text.split_whitespace();
+    let number: f64 = parts.next()?.split('/').next()?.parse().ok()?;
+    let scale = match parts.next()? {
+        "B" => 1.0,
+        "kB" => 1_000.0,
+        "MB" => 1_000_000.0,
+        "GB" => 1_000_000_000.0,
+        _ => return None,
+    };
+    (number.is_finite() && number >= 0.0).then_some((number * scale).round() as u64)
 }
 
 pub(super) fn read(stderr: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
@@ -284,6 +387,43 @@ mod tests {
         log(&mut tracker, "apt", "dlstatus:1:99:Retrieving\n");
         assert_eq!(tracker.progress.stage, Stage::Compiling);
         assert_eq!(tracker.progress.percent, None);
+    }
+
+    #[test]
+    fn sums_downloads_across_stages_and_omits_skipped_layers_from_forecast() {
+        let mut tracker = Tracker::default();
+        assert_eq!(Progress::initial().overall_total_bytes, 211_500_000);
+        // Existing base layers: no download statuses and no extra network bytes.
+        start(&mut tracker, "[base 3/3] RUN apt-get update", "apt");
+        assert_eq!(tracker.progress.overall_total_bytes, 165_500_000);
+        log(&mut tracker, "apt", "Fetched 3000 kB in 2s\n");
+        log(&mut tracker, "apt", "Need to get 12/24 MB of archives.\n");
+        log(&mut tracker, "apt", "dlstatus:1:50:Retrieving\n");
+        assert_eq!(tracker.progress.overall_downloaded_bytes, 9_000_000);
+        log(&mut tracker, "apt", "Fetched 12 MB in 5s\n");
+        start(
+            &mut tracker,
+            "[build 3/9] RUN pip install --progress-bar raw",
+            "pip",
+        );
+        // The build-dependencies step was also cached.
+        assert_eq!(tracker.progress.overall_downloaded_bytes, 15_000_000);
+        assert!(tracker.progress.overall_total_bytes < 55_000_000);
+        log(&mut tracker, "pip", "Progress 5000000 of 5000000\n");
+        start(&mut tracker, "[build 5/9] RUN python sources.py", "model");
+        log(&mut tracker, "model", "PACMAHS_DOWNLOAD 8000000 0\n");
+        log(&mut tracker, "model", "PACMAHS_DOWNLOAD 0 1000000\n");
+        log(&mut tracker, "model", "PACMAHS_DOWNLOAD 500000 1000000\n");
+        assert_eq!(tracker.progress.overall_downloaded_bytes, 28_500_000);
+        log(&mut tracker, "model", "PACMAHS_DOWNLOAD 1000000 1000000\n");
+        start(&mut tracker, "[build 9/9] RUN g++ -o k1", "compile");
+        assert_eq!(tracker.progress.overall_downloaded_bytes, 29_000_000);
+        assert_eq!(tracker.progress.overall_total_bytes, 29_000_000);
+        let launching = tracker.progress.launching();
+        assert_eq!(
+            launching.overall_total_bytes,
+            launching.overall_downloaded_bytes
+        );
     }
 
     #[test]

@@ -147,7 +147,12 @@
   grid-template-columns: minmax(0, 1fr) 4ch;
   align-items: center;
   gap: 8px;
-  margin-bottom: 16px;
+}
+#simulator-download-overall-detail {
+  margin: 4px 0 16px;
+  min-height: 1.4em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 #simulator-download-overall {
   width: 100%;

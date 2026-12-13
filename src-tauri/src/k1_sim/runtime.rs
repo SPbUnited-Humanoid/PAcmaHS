@@ -249,6 +249,12 @@ impl Runtime {
             }
             match child.try_wait() {
                 Ok(Some(code)) if code.success() => {
+                    if building && let Some(session) = session {
+                        let mut status = Status::new(Phase::Starting, None);
+                        status.build_progress =
+                            progress.current().map(build_progress::Progress::launching);
+                        session.publish(status);
+                    }
                     let mut line = String::new();
                     if let Some(mut out) = child.stdout.take() {
                         out.read_to_string(&mut line)
@@ -299,9 +305,6 @@ impl Runtime {
             Some(session),
             Some(context),
         )?;
-        let mut status = Status::new(Phase::Starting, None);
-        status.build_progress = Some(build_progress::Progress::launching());
-        session.publish(status);
         Ok(())
     }
 }
