@@ -1,5 +1,6 @@
 //! One local, app-owned K1 simulator. Telemetry still uses the read-only
 //! simulator profile; world edits travel only over this child's private stdin.
+mod build_progress;
 mod runtime;
 
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,7 @@ pub struct Status {
     phase: Phase,
     message: Option<String>,
     needs_build: bool,
+    build_progress: Option<build_progress::Progress>,
 }
 
 impl Status {
@@ -41,6 +43,7 @@ impl Status {
             phase,
             message: message.into(),
             needs_build: false,
+            build_progress: None,
         }
     }
 

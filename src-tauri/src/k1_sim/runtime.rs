@@ -1,4 +1,4 @@
-use super::{Call, MatchConfig, Phase, Status, lock};
+use super::{Call, MatchConfig, Phase, Status, build_progress, lock};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -227,13 +227,26 @@ impl Runtime {
         command.args(args);
         let building = build_dir.is_some();
         if let Some(dir) = build_dir {
-            command.current_dir(dir).stdout(Stdio::inherit());
+            command.current_dir(dir).stderr(Stdio::piped());
         } else {
             command.stdout(Stdio::piped());
         }
         let mut child = command.spawn().map_err(|_| Status::error(DOCKER_ERROR))?;
+        let output = child.stderr.take().map(build_progress::read);
+        let mut progress = build_progress::Tracker::default();
         let deadline = Instant::now() + timeout;
         loop {
+            if let (Some(output), Some(session)) = (&output, session) {
+                let changed = output
+                    .try_iter()
+                    .take(64)
+                    .fold(false, |changed, line| progress.ingest(&line) || changed);
+                if changed {
+                    let mut status = Status::new(Phase::Starting, None);
+                    status.build_progress = progress.current();
+                    session.publish(status);
+                }
+            }
             match child.try_wait() {
                 Ok(Some(code)) if code.success() => {
                     let mut line = String::new();
@@ -277,18 +290,16 @@ impl Runtime {
             state.needs_build = true;
             return Err(state);
         }
-        session.publish(Status::new(
-            Phase::Starting,
-            Some(
-                "Подготовка образа K1. При первом запуске это может занять несколько минут.".into(),
-            ),
-        ));
+        let mut status = Status::new(Phase::Starting, None);
+        status.build_progress = Some(build_progress::Progress::initial());
+        session.publish(status);
         self.docker(
-            &["build", "-t", IMAGE, "."],
+            &["build", "--progress=rawjson", "-t", IMAGE, "."],
             Duration::from_secs(1800),
             Some(session),
             Some(context),
         )?;
+        session.publish(Status::new(Phase::Starting, None));
         Ok(())
     }
 }

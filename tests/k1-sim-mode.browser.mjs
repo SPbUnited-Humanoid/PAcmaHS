@@ -90,6 +90,8 @@ async function openDialog(t, scenario = "") {
               message: "Image missing",
               needsBuild: true,
             };
+          if (scenario === "build" && prepared && window.buildProgress)
+            return { phase: "starting", buildProgress: window.buildProgress };
           if (scenario === "pending")
             return new Promise(
               (resolve) =>
@@ -440,6 +442,10 @@ test("image preparation is opt-in and explicitly cancellable", async (t) => {
     await page.locator("#simulator-dialog").innerText(),
     /интернет/i,
   );
+  assert.match(
+    await page.locator("#simulator-build").innerText(),
+    /ориентировочно.*МБ/,
+  );
   assert.equal(
     await choice(page, "Рабочие роботы", "Все синие").getAttribute(
       "aria-pressed",
@@ -461,7 +467,34 @@ test("image preparation is opt-in and explicitly cancellable", async (t) => {
     { matchConfig },
     { prepare: true, matchConfig },
   ]);
-  await page.locator("#simulator-stop").click();
+  const dialog = page.locator("#simulator-download-dialog");
+  const bar = dialog.locator("progress");
+  await dialog.waitFor();
+  assert.equal(await bar.getAttribute("value"), null);
+  const position = await dialog.boundingBox();
+  await page.evaluate(() => {
+    window.buildProgress = {
+      stage: "engine",
+      downloadedBytes: 12_500_000,
+      totalBytes: 25_000_000,
+    };
+  });
+  await page.waitForFunction(
+    () => document.querySelector("#simulator-download-progress").value === 50,
+  );
+  assert.match(await dialog.innerText(), /12,5 МБ из 25 МБ/);
+  assert.equal((await dialog.boundingBox()).height, position.height);
+  await page.evaluate(() => {
+    window.buildProgress = { stage: "compiling" };
+  });
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#simulator-download-stage")
+      .textContent.includes("Собираем"),
+  );
+  assert.equal(await bar.getAttribute("value"), null);
+  await page.locator("#simulator-download-cancel").click();
+  await dialog.waitFor({ state: "hidden" });
   await stopped(page);
   assert.ok(!(await commands(page)).includes("k1_connect"));
 });

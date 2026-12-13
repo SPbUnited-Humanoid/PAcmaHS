@@ -8,10 +8,35 @@ import {
 import type { MatchConfig, SimulatorPlayer } from "../sim-match";
 import "./sim-mode.css";
 
+const buildStages = {
+  docker: "Проверяем Docker…",
+  baseImage: "Скачиваем базовый образ",
+  systemPackages: "Готовим системные пакеты",
+  buildPackages: "Готовим зависимости сборки",
+  engine: "Скачиваем MuJoCo",
+  model: "Скачиваем модель K1",
+  weights: "Скачиваем веса контроллера",
+  compiling: "Собираем симулятор…",
+  saving: "Сохраняем образ Docker…",
+} as const;
+
+type BuildProgress = {
+  stage: keyof typeof buildStages;
+  downloadedBytes?: number | null;
+  totalBytes?: number | null;
+  percent?: number | null;
+};
+
+const mb = new Intl.NumberFormat("ru", { maximumFractionDigits: 1 });
+function downloadSize(bytes: number) {
+  return `${mb.format(bytes / 1_000_000)} МБ`;
+}
+
 type Status = {
   phase: "stopped" | "starting" | "running" | "stopping" | "error";
   message?: string | null;
   needsBuild?: boolean;
+  buildProgress?: BuildProgress | null;
 };
 
 type Session = {
@@ -150,6 +175,49 @@ export function bindSimulator(session: Session) {
   panel.setAttribute("aria-label", "Управление симулятором K1");
   const dialog =
     document.querySelector<HTMLDialogElement>("#simulator-dialog")!;
+  const downloadDialog = document.querySelector<HTMLDialogElement>(
+    "#simulator-download-dialog",
+  )!;
+  const downloadStage = document.getElementById("simulator-download-stage")!;
+  const downloadBar = document.querySelector<HTMLProgressElement>(
+    "#simulator-download-progress",
+  )!;
+  const downloadDetail = document.getElementById("simulator-download-detail")!;
+
+  function showBuildProgress({
+    stage,
+    downloadedBytes,
+    totalBytes,
+    percent,
+  }: BuildProgress) {
+    const title = buildStages[stage];
+    if (downloadStage.textContent !== title) downloadStage.textContent = title;
+    const value =
+      downloadedBytes != null && totalBytes != null && totalBytes > 0
+        ? (100 * downloadedBytes) / totalBytes
+        : percent;
+    if (value != null && Number.isFinite(value)) {
+      downloadBar.max = 100;
+      downloadBar.value = Math.max(0, Math.min(100, value));
+    } else {
+      downloadBar.removeAttribute("value");
+    }
+    const detail =
+      downloadedBytes == null
+        ? percent == null
+          ? "Прогресс текущего этапа"
+          : `${Math.round(percent)}% текущего этапа`
+        : totalBytes != null
+          ? `${downloadSize(downloadedBytes)} из ${downloadSize(totalBytes)} на этом этапе`
+          : `${downloadSize(downloadedBytes)} скачано на этом этапе`;
+    if (downloadDetail.textContent !== detail)
+      downloadDetail.textContent = detail;
+  }
+
+  function closeBuildProgress() {
+    if (downloadDialog.open) downloadDialog.close("finished");
+  }
+
   const label = document.querySelector<HTMLElement>(".sidebar .side-label")!;
   const defaultLabel = label.textContent;
   const matchPicker = dialog.querySelector<HTMLElement>("#simulator-match")!;
@@ -263,6 +331,7 @@ export function bindSimulator(session: Session) {
   async function shutdown(reason?: string) {
     if (phase === "idle" || phase === "stopping") return;
     ++generation;
+    closeBuildProgress();
     clearTimeout(timer);
     clearTimeout(firstSample);
     setPhase("stopping");
@@ -317,9 +386,15 @@ export function bindSimulator(session: Session) {
       const state = await reply;
       if (current !== generation) return;
       if (state.phase === "starting" && phase === "starting") {
-        session.status(state.message || "Запускаем симулятор…");
+        if (state.buildProgress) showBuildProgress(state.buildProgress);
+        session.status(
+          state.buildProgress
+            ? buildStages[state.buildProgress.stage]
+            : state.message || "Запускаем симулятор…",
+        );
       } else if (state.phase === "running") {
         if (phase === "starting") {
+          closeBuildProgress();
           setPhase("running");
           firstSample = window.setTimeout(
             () => void shutdown("Симулятор не прислал телеметрию."),
@@ -355,6 +430,10 @@ export function bindSimulator(session: Session) {
     needsBuild = false;
     session.dashboard();
     setPhase("starting");
+    if (prepare) {
+      showBuildProgress({ stage: "docker" });
+      downloadDialog.showModal();
+    }
     session.status(
       prepare ? "Готовим образ симулятора…" : "Запускаем симулятор…",
     );
@@ -363,6 +442,14 @@ export function bindSimulator(session: Session) {
       ...(prepare ? { prepare } : {}),
     });
     void observe(++generation, starting);
+  });
+  downloadDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    void shutdown("Подготовка симулятора отменена.");
+  });
+  downloadDialog.addEventListener("close", () => {
+    if (downloadDialog.returnValue === "cancel")
+      void shutdown("Подготовка симулятора отменена.");
   });
   stop.addEventListener("click", () => void shutdown());
   window.addEventListener("pagehide", () => {

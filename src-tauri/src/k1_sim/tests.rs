@@ -304,7 +304,12 @@ fn missing_image_requires_consent_before_build() {
     fs::write(&docker, r#"#!/bin/sh
 case "$1" in
   image) exit 0 ;;
-  build) test "$2" = "-t" && test "$3" = "pacmahs-k1:desktop-control-v4" && test -f Dockerfile && touch built ;;
+  build)
+    test "$2" = "--progress=rawjson" && test "$3" = "-t" && test "$4" = "pacmahs-k1:desktop-control-v4" && test -f Dockerfile || exit 3
+    printf '%s\n' '{"vertexes":[{"digest":"base","name":"[base 1/3] FROM python","started":"t"}]}' >&2
+    printf '%s\n' '{"statuses":[{"id":"layer","vertex":"base","name":"downloading","current":100,"total":200}]}' >&2
+    while [ ! -f continue-build ]; do sleep 0.05; done
+    touch built ;;
   *) exit 2 ;;
 esac
 "#).unwrap();
@@ -325,8 +330,32 @@ esac
     assert!(status.needs_build);
     assert_eq!(serde_json::to_value(status).unwrap()["needsBuild"], true);
     assert!(!dir.join("built").exists());
-    rt.prepare(&session, true, &dir).unwrap();
+    let state = session.state.clone();
+    let context = dir.clone();
+    let worker = thread::spawn(move || {
+        // Receiver is live for this build; no simulated robot is started.
+        rt.prepare(&session, true, &context)
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut observed = false;
+    while Instant::now() < deadline {
+        let json = serde_json::to_value(lock(&state).clone()).unwrap();
+        if json["buildProgress"]["downloadedBytes"] == 100
+            && json["buildProgress"]["totalBytes"] == 200
+        {
+            observed = true;
+            break;
+        }
+        thread::sleep(TICK);
+    }
+    fs::write(dir.join("continue-build"), "").unwrap();
+    worker.join().unwrap().unwrap();
+    assert!(
+        observed,
+        "native status did not receive BuildKit byte counts"
+    );
     assert!(dir.join("built").exists());
+    assert!(lock(&state).build_progress.is_none());
 }
 
 #[tokio::test]

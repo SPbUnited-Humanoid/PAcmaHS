@@ -51,7 +51,7 @@ export const shellMarkup = `
     <form method="dialog">
       <h2 id="simulator-title">Симулятор K1</h2>
       <p id="simulator-intro">Локальный стенд с камерой и полем. При выходе из PAcmaHS он остановится.</p>
-      <p id="simulator-build" hidden>Для первого запуска нужно собрать образ Docker. Нужны интернет и место на диске. Это может занять 5–20 минут.</p>
+      <p id="simulator-build" hidden>Первая загрузка без кэша Docker: ориентировочно 200–300 МБ. Нужен интернет. При наличии кэша объём будет меньше. После загрузки Docker соберёт образ.</p>
       <p id="simulator-busy" hidden>Сначала отключи текущий источник, чтобы запустить новый стенд.</p>
       <div id="simulator-match">
         <p id="sim-format-label">Формат</p>
@@ -69,6 +69,15 @@ export const shellMarkup = `
         <p>Стенд уже работает на <code>127.0.0.1:8765</code>? Можно подключиться только для чтения телеметрии.</p>
         <button id="simulator-connect" value="connect">Подключить внешний стенд</button>
       </section>
+    </form>
+  </dialog>
+  <dialog id="simulator-download-dialog" aria-labelledby="simulator-download-title">
+    <h2 id="simulator-download-title">Подготовка симулятора K1</h2>
+    <p id="simulator-download-stage" role="status"></p>
+    <progress id="simulator-download-progress" aria-labelledby="simulator-download-stage"></progress>
+    <p id="simulator-download-detail"></p>
+    <form method="dialog">
+      <div><button id="simulator-download-cancel" value="cancel">Отменить запуск</button></div>
     </form>
   </dialog>
   <dialog id="k1-new-dialog" aria-labelledby="k1-new-title">

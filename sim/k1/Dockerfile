@@ -1,17 +1,17 @@
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS base
 WORKDIR /sim
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o APT::Status-Fd=1 update && apt-get -o APT::Status-Fd=1 install -y --no-install-recommends \
     libegl-mesa0=22.3.6-1+deb12u2 libgl1-mesa-dri=22.3.6-1+deb12u2 \
     libgl1=1.6.0-1 libegl1=1.6.0-1 libyaml-cpp0.7=0.7.0+dfsg-8+b1 libjpeg-turbo-progs=1:2.1.5-2 \
     && rm -rf /var/lib/apt/lists/*
 
 FROM base AS build
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o APT::Status-Fd=1 update && apt-get -o APT::Status-Fd=1 install -y --no-install-recommends \
     g++=4:12.2.0-3 libegl1-mesa-dev=22.3.6-1+deb12u2 libssl-dev \
     libjpeg62-turbo-dev=1:2.1.5-2 libyaml-cpp-dev=0.7.0+dfsg-8+b1 nlohmann-json3-dev=3.11.2-2
 COPY requirements.txt .
-RUN pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes --target=/deps -r requirements.txt
-COPY sources.py .
+RUN pip install --progress-bar raw --no-cache-dir --no-deps --only-binary=:all: --require-hashes --target=/deps -r requirements.txt
+COPY download.py sources.py .
 RUN python sources.py
 COPY walk_weights.py .
 RUN python walk_weights.py
