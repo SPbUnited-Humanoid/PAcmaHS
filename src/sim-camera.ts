@@ -107,6 +107,7 @@ export class SimulatorCameraFeed {
     let previousPlayer: SimulatorPlayer | undefined;
     let samples: number[] = [];
     let gaps = 0;
+    let retryDelay = 100;
     while (this.isCurrent(session, epoch)) {
       let result: SimulatorCameraPoll;
       try {
@@ -114,12 +115,14 @@ export class SimulatorCameraFeed {
           session,
           after,
         );
+        retryDelay = 100;
       } catch {
-        if (this.isCurrent(session, epoch)) {
-          this.ended = session;
-          this.clear();
-        }
-        return;
+        // The native session can outlive an intermittent IPC error. Keep its
+        // cursor and retry without hammering the bridge or replaying frames.
+        if (!this.isCurrent(session, epoch)) return;
+        await new Promise((resolve) => window.setTimeout(resolve, retryDelay));
+        retryDelay = Math.min(1000, retryDelay * 2);
+        continue;
       }
       if (!this.isCurrent(session, epoch)) return;
       if (!result.active) {

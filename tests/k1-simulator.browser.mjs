@@ -159,6 +159,7 @@ test("camera streams ordered simulator frames while a telemetry IPC is stalled, 
     );
     window.cameraRequests = [];
     window.telemetryRequests = [];
+    let cameraCalls = 0;
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (method, args) => {
@@ -173,6 +174,8 @@ test("camera streams ordered simulator frames while a telemetry IPC is stalled, 
           );
         if (method === "k1_next_simulator_camera") {
           if (args.sessionId !== 42) throw new Error("incorrect stream");
+          if (++cameraCalls === 1)
+            throw new Error("simulated transient IPC error");
           return new Promise((resolve) => {
             window.cameraRequests.push({
               after: args.after,

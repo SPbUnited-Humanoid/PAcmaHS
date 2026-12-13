@@ -89,16 +89,19 @@ impl SimulatorCamera {
 
     fn read(&self, after: Option<u64>) -> (bool, Option<Arc<SimulatorCameraFrame>>) {
         let queue = self.queue.lock().unwrap();
-        let frame = match after {
-            None => queue.frames.back(),
-            Some(sequence) => queue.frames.iter().find(|f| f.sequence > sequence),
+        let now = Instant::now();
+        let fresh = |frame: &&Arc<SimulatorCameraFrame>| {
+            now.saturating_duration_since(frame.received_at) < Duration::from_secs(3)
         };
-        (
-            !queue.closed,
-            frame
-                .filter(|f| f.received_at.elapsed() < Duration::from_secs(3))
-                .cloned(),
-        )
+        let frame = match after {
+            None => queue.frames.iter().rev().find(fresh),
+            Some(sequence) => queue
+                .frames
+                .iter()
+                .filter(fresh)
+                .find(|f| f.sequence > sequence),
+        };
+        (!queue.closed, frame.cloned())
     }
 
     pub async fn poll(&self, after: Option<u64>) -> CameraPoll {
@@ -135,6 +138,20 @@ mod tests {
             jpeg_base64: "/9j/2Q==".into(),
             fps: Some(5.0),
         }
+    }
+
+    #[test]
+    fn cursor_resumes_at_the_first_fresh_frame_after_expired_frames() {
+        let stream = SimulatorCamera::new();
+        stream.push(None, image());
+        {
+            let mut queue = stream.queue.lock().unwrap();
+            Arc::get_mut(queue.frames.back_mut().unwrap())
+                .unwrap()
+                .received_at = Instant::now() - Duration::from_secs(4);
+        }
+        stream.push(None, image());
+        assert_eq!(stream.read(Some(0)).1.unwrap().sequence, 2);
     }
 
     #[tokio::test]
