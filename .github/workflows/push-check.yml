@@ -25,7 +25,6 @@ jobs:
       code: ${{ steps.plan.outputs.code }}
       browser: ${{ steps.plan.outputs.browser }}
       rust: ${{ steps.plan.outputs.rust }}
-      simulator: ${{ steps.plan.outputs.simulator }}
       reader: ${{ steps.plan.outputs.reader }}
       installer: ${{ steps.plan.outputs.installer }}
     steps:
@@ -51,14 +50,6 @@ jobs:
       scopes: ${{ needs.scope.outputs.scopes }}
       browser: ${{ needs.scope.outputs.browser == 'true' }}
       rust: ${{ needs.scope.outputs.rust == 'true' }}
-
-  simulator:
-    needs: scope
-    if: needs.scope.outputs.simulator == 'true'
-    permissions:
-      actions: read
-      contents: read
-    uses: ./.github/workflows/k1-soccer.yml
 
   reader:
     needs: scope
@@ -88,7 +79,7 @@ jobs:
       - run: ./scripts/installers/windows.ps1 check
 
   failure-summary:
-    needs: [scope, check, simulator, reader, installer, windows-setup-script]
+    needs: [scope, check, reader, installer, windows-setup-script]
     if: ${{ always() && contains(needs.*.result, 'failure') }}
     permissions:
       actions: read

@@ -54,18 +54,11 @@ jobs:
         if: inputs.scopes != '["all"]' && inputs.browser
         run: npm run typecheck
       - name: Run Node.js unit tests
-        if: inputs.scopes == '["all"]'
-        run: npm run test:unit
-      - name: Run selected Node.js unit tests
-        if: inputs.scopes != '["all"]'
         env:
           PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
         run: node scripts/ci-test-scope.mjs unit
       - name: Run Rust tests
-        if: inputs.scopes == '["all"]'
-        run: npm run test:rust
-      - name: Run selected Rust tests
-        if: inputs.rust && inputs.scopes != '["all"]'
+        if: inputs.rust
         env:
           PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
         run: node scripts/ci-test-scope.mjs rust
@@ -106,10 +99,6 @@ jobs:
         if: runner.os != 'Linux'
         run: npm exec --no -- playwright install ${{ matrix.browser }}
       - name: Check dashboard sizes, interactions and Appearance
-        if: inputs.scopes == '["all"]'
-        run: npm run test:ui
-      - name: Check affected UI components
-        if: inputs.scopes != '["all"]'
         env:
           PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
         run: node scripts/ci-test-scope.mjs browser

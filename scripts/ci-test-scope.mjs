@@ -8,24 +8,28 @@ const sections = [
   "k1",
   "dualsense",
   "sim",
-  "simUi",
   "installer",
   "release",
   "nativeUi",
 ];
-const browserSections = [
-  "ui",
-  "k1",
-  "dualsense",
-  "sim",
-  "simUi",
-  "release",
-  "nativeUi",
+const browserSections = ["ui", "k1", "dualsense", "release", "nativeUi"];
+const rustSections = ["k1", "dualsense", "release", "nativeUi"];
+const localSimulatorRust = [
+  "k1_sim::",
+  "k1::simulator_contract::",
+  "k1::sim_camera::",
+  "k1::studio::tests::new_simulator_player_",
+  "k1::studio::tests::only_a_marked_loopback_peer_can_supply_simulator_data",
 ];
-const rustSections = ["k1", "dualsense", "sim", "release", "nativeUi"];
+
+export const ciRustArgs = (...filters) => [
+  ...filters,
+  "--",
+  ...localSimulatorRust.flatMap((name) => ["--skip", name]),
+];
 
 export function testScope(name) {
-  if (/^(k1-sim|world\.)/.test(name)) return "sim";
+  if (/^(k1-sim|sim[-3]|world\.)/.test(name)) return "sim";
   if (/^(dualsense|k1-joystick)/.test(name)) return "dualsense";
   if (/^k1-(bootstrap|profile|live-preview)/.test(name)) return "k1";
   if (/^(app-update|release-|update-release)/.test(name)) return "release";
@@ -89,8 +93,7 @@ export function changedScopes(paths) {
       scopes = ["installer"];
     else if (/^src\/(?:main\.ts|ui\/shell\.ts)$/.test(path))
       scopes = ["ui", "k1", "dualsense", "sim", "release"];
-    else if (/^src\/(?:workspace\.css$|themes\/)/.test(path))
-      scopes = ["ui", "simUi"];
+    else if (/^src\/(?:workspace\.css$|themes\/)/.test(path)) scopes = ["ui"];
     else if (/^(src\/|index\.html$)/.test(path)) scopes = ["ui"];
     else if (
       /^(?:docs\/|\.agents\/|\.github\/(?:ISSUE_TEMPLATE\/|pull_request_template\.md$)|README\.md$|CHANGELOG\.md$|AGENTS\.md$|\.graphifyignore$|\.gitignore$)/.test(
@@ -195,10 +198,9 @@ export function dispatch(scopes) {
     scopes.includes(all) || groups.some((group) => scopes.includes(group));
   return {
     scopes: JSON.stringify(scopes),
-    code: scopes.length > 0,
+    code: scopes.some((scope) => scope !== "sim"),
     browser: includes(...browserSections),
     rust: includes(...rustSections),
-    simulator: includes("sim"),
     reader: includes("k1", "installer"),
     installer: includes("installer"),
   };
@@ -211,12 +213,10 @@ export function scopedFiles(names, kind, scopes) {
       const section = testScope(name);
       return (
         name.endsWith(suffix) &&
+        section !== "sim" &&
         (scopes.includes(all) ||
           section === all ||
           scopes.includes(section) ||
-          (section === "sim" &&
-            kind === "browser" &&
-            scopes.includes("simUi")) ||
           (section === "ui" && scopes.includes("nativeUi")))
       );
     })
@@ -238,16 +238,13 @@ function runTests(kind, scopes) {
         "--locked",
         "--manifest-path",
         "src-tauri/Cargo.toml",
-        ...args,
+        ...ciRustArgs(...args),
       ]);
     if (scopes.includes(all)) return cargo();
     if (scopes.includes("k1")) {
       cargo("--lib", "k1::");
       cargo("--bin", "pacmahs", "k1_");
       cargo("--test", "k1_contract");
-    } else if (scopes.includes("sim")) {
-      cargo("--lib", "simulator");
-      cargo("--bin", "pacmahs", "k1_sim");
     }
     if (scopes.includes("dualsense")) cargo("--bin", "pacmahs", "dualsense");
     if (scopes.includes("nativeUi")) cargo("--bin", "pacmahs", "layout_");

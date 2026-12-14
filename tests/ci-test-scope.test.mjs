@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
   changedScopes,
+  ciRustArgs,
   dispatch,
   pushPaths,
   scopedFiles,
@@ -14,7 +21,7 @@ import {
 
 test("isolated UI, simulator, DualSense, robot and package changes have bounded scope", () => {
   for (const [file, expected] of [
-    ["src/workspace.css", ["ui", "simUi"]],
+    ["src/workspace.css", ["ui"]],
     ["src/sim-field.ts", ["sim"]],
     ["sim/k1/world.hpp", ["sim"]],
     ["src-tauri/src/k1_sim/runtime.rs", ["sim"]],
@@ -35,7 +42,7 @@ test("isolated UI, simulator, DualSense, robot and package changes have bounded 
       "sim/k1/main.cpp",
       "src/dualsense.ts",
     ]),
-    ["ui", "dualsense", "sim", "simUi"],
+    ["ui", "dualsense", "sim"],
   );
 });
 
@@ -61,16 +68,20 @@ test("shared or unknown changes are conservative and docs-only changes run no su
   }
   assert.equal(dispatch([]).code, false);
   assert.equal(dispatch(["ui"]).rust, false);
-  assert.equal(dispatch(["dualsense"]).simulator, false);
+  assert.equal(dispatch(["sim"]).code, false);
+  assert.equal(dispatch(["sim"]).browser, false);
+  assert.equal(dispatch(["sim"]).rust, false);
   assert.equal(dispatch(["sim"]).reader, false);
   assert.equal(dispatch(["all"]).installer, true);
 });
 
-test("scoped runner uses component suites while the full plan includes every test", () => {
+test("scoped runner uses component suites while the full plan excludes local simulator tests", () => {
   const tests = [
     "k1-layout.browser.mjs",
     "dualsense.browser.mjs",
     "k1-simulator.browser.mjs",
+    "k1-sim-3d.browser.mjs",
+    "k1-sim-controllers.test.mjs",
     "k1-bootstrap.browser.mjs",
     "ci-failure-summary.test.mjs",
     "k1-layout.test.mjs",
@@ -79,14 +90,12 @@ test("scoped runner uses component suites while the full plan includes every tes
   assert.deepEqual(scopedFiles(tests, "browser", ["dualsense"]), [
     "dualsense.browser.mjs",
   ]);
-  assert.deepEqual(scopedFiles(tests, "browser", ["sim"]), [
-    "k1-simulator.browser.mjs",
-  ]);
+  assert.deepEqual(scopedFiles(tests, "browser", ["sim"]), []);
   assert.deepEqual(scopedFiles(tests, "browser", ["k1"]), [
     "k1-bootstrap.browser.mjs",
   ]);
   assert.deepEqual(scopedFiles(tests, "unit", ["ui"]), ["k1-layout.test.mjs"]);
-  assert.equal(scopedFiles(tests, "browser", ["all"]).length, 4);
+  assert.equal(scopedFiles(tests, "browser", ["all"]).length, 3);
   assert.equal(scopedFiles(tests, "unit", ["all"]).length, 2);
 });
 
@@ -150,12 +159,7 @@ test("PR test workflows have no path filter and push calls their reusable jobs",
       new URL("../.github/workflows/" + name + ".yml", import.meta.url),
       "utf8",
     ).split("\npermissions:")[0];
-  for (const name of [
-    "pr-check",
-    "k1-soccer",
-    "k1-windows-reader",
-    "installer-preview",
-  ]) {
+  for (const name of ["pr-check", "k1-windows-reader", "installer-preview"]) {
     const trigger = workflow(name);
     assert.match(trigger, /pull_request:\n    branches: \[dev, main\]/, name);
     assert.doesNotMatch(trigger, /paths(?:-ignore)?:/, name);
@@ -164,41 +168,32 @@ test("PR test workflows have no path filter and push calls their reusable jobs",
   assert.match(workflow("code-tests"), /default: '\["all"\]'/);
 });
 
-test("shared simulator UI gets browser coverage without invoking Rust or Docker", () => {
-  const scopes = changedScopes(["src/workspace.css"]);
-  assert.equal(dispatch(scopes).browser, true);
-  assert.equal(dispatch(scopes).simulator, false);
-  assert.equal(dispatch(scopes).rust, false);
-  assert.deepEqual(
-    scopedFiles(
-      ["k1-layout.browser.mjs", "k1-simulator.browser.mjs"],
-      "browser",
-      scopes,
-    ),
-    ["k1-layout.browser.mjs", "k1-simulator.browser.mjs"],
+test("CI does not download the simulator, and the local entry points are unchanged", () => {
+  const workflows = new URL("../.github/workflows/", import.meta.url);
+  const localMakefile = readFileSync(
+    new URL("../Makefile", import.meta.url),
+    "utf8",
   );
-  assert.deepEqual(scopedFiles(["k1-simulator.test.mjs"], "unit", scopes), []);
-});
-
-test("real simulator checks run once and only from the dedicated workflow", () => {
-  const read = (file) =>
-    readFileSync(
-      new URL("../.github/workflows/" + file + ".yml", import.meta.url),
-      "utf8",
+  const names = readdirSync(workflows).filter((name) => /\.ya?ml$/.test(name));
+  assert.ok(!names.includes("k1-soccer.yml"));
+  for (const name of names) {
+    const source = readFileSync(new URL(name, workflows), "utf8");
+    assert.doesNotMatch(
+      source,
+      /k1-soccer|pacmahs-k1:sim|sim\/k1\/|\bmake sim-|\bnpm run test:sim/,
+      name,
     );
-  assert.doesNotMatch(read("code-tests"), /make [^\n]*sim-/);
-  assert.match(
-    read("push-check"),
-    /if: needs\.scope\.outputs\.simulator == 'true'\n[\s\S]*?uses: \.\/\.github\/workflows\/k1-soccer\.yml/,
-  );
-  const sim = read("k1-soccer");
-  for (const target of [
-    "sim-smoke",
-    "sim-movement",
-    "sim-odometry",
-    "sim-test",
-    "sim-measure",
-    "sim-panels",
-  ])
-    assert.match(sim, new RegExp("\\b" + target + "\\b"));
+  }
+  for (const target of ["sim-test", "sim-panels", "sim-loop", "sim-vision"])
+    assert.match(localMakefile, new RegExp("^" + target + ":", "m"));
+  for (const args of [ciRustArgs(), ciRustArgs("--lib", "k1::")]) {
+    assert.ok(args.includes("--"));
+    for (const suite of [
+      "k1_sim::",
+      "k1::simulator_contract::",
+      "k1::sim_camera::",
+    ]) {
+      assert.equal(args[args.indexOf(suite) - 1], "--skip");
+    }
+  }
 });
