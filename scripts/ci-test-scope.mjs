@@ -136,34 +136,126 @@ export function selectVerifiedBase(after, successful, run = git) {
   return null; // No usable CI history: do not skip any suite.
 }
 
-async function successfulPushes(env = process.env) {
-  const { GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_REF_NAME, GH_TOKEN } = env;
-  if (!GITHUB_API_URL || !GITHUB_REPOSITORY || !GITHUB_REF_NAME || !GH_TOKEN)
-    return null;
-  try {
-    const endpoint = new URL(
-      GITHUB_API_URL.replace(/\/$/, "") +
-        "/repos/" +
-        GITHUB_REPOSITORY +
-        "/actions/workflows/push-check.yml/runs",
-    );
-    endpoint.search = new URLSearchParams({
-      branch: GITHUB_REF_NAME,
-      event: "push",
-      status: "success",
-      per_page: "50",
-    });
+function githubQuery(env = process.env) {
+  const { GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = env;
+  if (!GITHUB_API_URL || !GITHUB_REPOSITORY || !GH_TOKEN) return null;
+  const root =
+    GITHUB_API_URL.replace(/\/$/, "") + "/repos/" + GITHUB_REPOSITORY;
+  return async (path, params) => {
+    const endpoint = new URL(root + path);
+    endpoint.search = new URLSearchParams(params);
     const response = await fetch(endpoint, {
       headers: { Authorization: "Bearer " + GH_TOKEN },
       redirect: "error",
       signal: AbortSignal.timeout(8_000),
     });
-    if (!response.ok) return null;
-    const result = await response.json();
-    if (!Array.isArray(result.workflow_runs)) return null;
-    return result.workflow_runs
-      .filter((run) => run.conclusion === "success" && run.event === "push")
-      .map((run) => run.head_sha);
+    if (!response.ok) throw new Error("GitHub API returned " + response.status);
+    return response.json();
+  };
+}
+
+export const fullPrWorkflows = [
+  "pr-check.yml",
+  "k1-windows-reader.yml",
+  "installer-preview.yml",
+];
+
+export async function confirmedPr(repo, branch, after, query) {
+  if (!repo || !branch || !sha.test(after ?? "") || !query) return null;
+  const owner = repo.split("/")[0];
+  const sameRepo = (candidate) =>
+    candidate?.full_name?.toLowerCase() === repo.toLowerCase();
+  try {
+    const pulls = await query("/pulls", {
+      state: "open",
+      head: owner + ":" + branch,
+      per_page: "100",
+    });
+    const candidates = pulls.filter(
+      (pr) =>
+        pr.state === "open" &&
+        pr.head?.ref === branch &&
+        pr.head.sha === after &&
+        sameRepo(pr.head.repo) &&
+        ["dev", "main"].includes(pr.base?.ref) &&
+        sameRepo(pr.base.repo),
+    );
+    if (!candidates.length) return null;
+    const { workflow_runs: runs } = await query("/actions/runs", {
+      event: "pull_request",
+      head_sha: after,
+      per_page: "100",
+    });
+    for (const { number } of candidates) {
+      // An open PR alone is not enough: a merge conflict or disabled workflow
+      // can prevent the PR checks from starting.
+      const paths = new Set(
+        runs
+          .filter(
+            (run) =>
+              run.event === "pull_request" &&
+              run.head_sha === after &&
+              !["cancelled", "skipped", "stale"].includes(run.conclusion) &&
+              run.pull_requests?.some((pr) => pr.number === number),
+          )
+          .map((run) => run.path?.split("@")[0]),
+      );
+      if (
+        fullPrWorkflows.every((path) => paths.has(".github/workflows/" + path))
+      )
+        return number;
+    }
+  } catch {
+    // When coverage cannot be confirmed, keep the selective push checks.
+  }
+  return null;
+}
+
+export function ranScopePlanner(jobs) {
+  return (
+    Array.isArray(jobs) &&
+    jobs.some(
+      (job) =>
+        job.name === "Select affected components" &&
+        job.steps?.some(
+          (step) =>
+            step.name === "Plan checks from the Git diff" &&
+            step.conclusion === "success",
+        ),
+    )
+  );
+}
+
+async function successfulPushes(query, branch) {
+  if (!query || !branch) return null;
+  try {
+    const { workflow_runs: runs } = await query(
+      "/actions/workflows/push-check.yml/runs",
+      {
+        branch,
+        event: "push",
+        status: "success",
+        per_page: "12",
+      },
+    );
+    // The successful status of a duplicate-only run is not proof of coverage.
+    const verified = await Promise.all(
+      runs
+        .filter(
+          (run) =>
+            run.conclusion === "success" &&
+            run.event === "push" &&
+            Number.isSafeInteger(run.id),
+        )
+        .map(async (run) => {
+          const { jobs } = await query("/actions/runs/" + run.id + "/jobs", {
+            filter: "latest",
+            per_page: "100",
+          });
+          return ranScopePlanner(jobs) ? run.head_sha : null;
+        }),
+    );
+    return verified.filter(Boolean);
   } catch {
     return null;
   }
@@ -268,9 +360,32 @@ function runTests(kind, scopes) {
 }
 
 if (import.meta.main) {
-  if (process.argv[2] === "plan") {
+  if (process.argv[2] === "detect-pr") {
+    const pr = await confirmedPr(
+      process.env.GITHUB_REPOSITORY,
+      process.env.GITHUB_REF_NAME,
+      process.env.PUSH_AFTER,
+      githubQuery(),
+    );
+    const message = pr
+      ? "All PR checks are already registered for #" +
+        pr +
+        " at this commit. No duplicate push jobs."
+      : "Could not confirm all PR checks at this commit. Run the normal push plan.";
+    console.log(message);
+    if (process.env.GITHUB_STEP_SUMMARY)
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + "\n");
+    if (process.env.GITHUB_OUTPUT)
+      appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        "covered=" + Boolean(pr) + "\n",
+      );
+  } else if (process.argv[2] === "plan") {
     const after = process.env.PUSH_AFTER;
-    const verifiedBase = selectVerifiedBase(after, await successfulPushes());
+    const verifiedBase = selectVerifiedBase(
+      after,
+      await successfulPushes(githubQuery(), process.env.GITHUB_REF_NAME),
+    );
     const paths = verifiedBase ? pushPaths(verifiedBase, after) : null;
     const plan = dispatch(paths === null ? [all] : changedScopes(paths));
     const reason =

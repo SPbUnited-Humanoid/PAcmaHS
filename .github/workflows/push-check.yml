@@ -18,6 +18,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -35,7 +36,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "24"
+      - name: Check whether this commit already has a full PR run
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: node scripts/ci-test-scope.mjs detect-pr
       - name: Plan checks from the Git diff
+        if: steps.pr.outputs.covered != 'true'
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}

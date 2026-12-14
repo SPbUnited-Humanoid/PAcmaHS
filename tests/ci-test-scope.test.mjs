@@ -13,6 +13,9 @@ import { test } from "node:test";
 import {
   changedScopes,
   ciRustArgs,
+  confirmedPr,
+  fullPrWorkflows,
+  ranScopePlanner,
   dispatch,
   pushPaths,
   scopedFiles,
@@ -196,4 +199,76 @@ test("CI does not download the simulator, and the local entry points are unchang
       assert.equal(args[args.indexOf(suite) - 1], "--skip");
     }
   }
+});
+
+test("push skips only when the exact open PR has all of its checks registered", async () => {
+  const repo = "org/app";
+  const branch = "feat/field";
+  const sha = "a".repeat(40);
+  const ownRepo = { full_name: repo };
+  const pr = {
+    number: 7,
+    state: "open",
+    head: { ref: branch, sha, repo: ownRepo },
+    base: { ref: "dev", repo: ownRepo },
+  };
+  const good = fullPrWorkflows.map((file) => ({
+    event: "pull_request",
+    head_sha: sha,
+    path: ".github/workflows/" + file,
+    pull_requests: [{ number: pr.number }],
+  }));
+  const query = (pulls, workflow_runs) => async (path, params) => {
+    if (path === "/pulls") {
+      assert.equal(params.head, "org:feat/field");
+      return pulls;
+    }
+    assert.equal(path, "/actions/runs");
+    assert.equal(params.head_sha, sha);
+    return { workflow_runs };
+  };
+  assert.equal(await confirmedPr(repo, branch, sha, query([pr], good)), 7);
+  for (const pulls of [
+    [],
+    [{ ...pr, state: "closed" }],
+    [{ ...pr, base: { ...pr.base, ref: "feature" } }],
+    [{ ...pr, head: { ...pr.head, repo: { full_name: "fork/app" } } }],
+    [{ ...pr, head: { ...pr.head, sha: "b".repeat(40) } }],
+  ]) {
+    assert.equal(
+      await confirmedPr(repo, branch, sha, query(pulls, good)),
+      null,
+    );
+  }
+  for (const runs of [
+    [],
+    good.slice(1),
+    good.map((run) => ({ ...run, event: "push" })),
+    good.map((run) => ({ ...run, pull_requests: [{ number: 99 }] })),
+    good.map((run) => ({ ...run, conclusion: "cancelled" })),
+  ]) {
+    assert.equal(await confirmedPr(repo, branch, sha, query([pr], runs)), null);
+  }
+  assert.equal(
+    await confirmedPr(repo, branch, sha, async () => {
+      throw new Error("GitHub unavailable");
+    }),
+    null,
+  );
+});
+
+test("a push that skipped its planner cannot become a verified diff baseline", () => {
+  const job = {
+    name: "Select affected components",
+    steps: [{ name: "Plan checks from the Git diff", conclusion: "success" }],
+  };
+  assert.equal(ranScopePlanner([job]), true);
+  assert.equal(ranScopePlanner([]), false);
+  assert.equal(ranScopePlanner([{ ...job, steps: [] }]), false);
+  assert.equal(
+    ranScopePlanner([
+      { ...job, steps: [{ ...job.steps[0], conclusion: "skipped" }] },
+    ]),
+    false,
+  );
 });
