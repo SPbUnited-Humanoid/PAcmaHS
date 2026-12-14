@@ -128,6 +128,10 @@ function enqueue(message) {
 }
 
 let input;
+let sentTermination = false;
+function terminateChild() {
+  sentTermination = sim.kill("SIGTERM");
+}
 function stopContainer() {
   if (sim.exitCode !== null || sim.signalCode !== null) return;
   const target =
@@ -137,9 +141,9 @@ function stopContainer() {
     spawn("docker", ["stop", "-t", "2", target], {
       stdio: "ignore",
       windowsHide: true,
-    }).on("error", () => sim.kill("SIGTERM"));
+    }).on("error", terminateChild);
   } else {
-    sim.kill("SIGTERM");
+    terminateChild();
   }
 }
 function stop() {
@@ -249,8 +253,19 @@ try {
     throw new Error(
       "K1-SIM: could not initialize --control. Check Docker and rebuild the managed image.",
     );
-  if ((!ready && !stopping) || ![0, 130, 143].includes(code))
-    throw new Error("NUSim exited: " + code);
+  // Node reports a null code when our startup EOF fallback killed the CLI.
+  // Do not mask an independent signal, a failed launch, or an earlier timeout.
+  const expectedTermination =
+    managed &&
+    stopping &&
+    sentTermination &&
+    code === null &&
+    sim.signalCode === "SIGTERM";
+  if (
+    (!ready && !stopping) ||
+    (!expectedTermination && ![0, 130, 143].includes(code))
+  )
+    throw new Error("NUSim exited: " + (sim.signalCode ?? code));
 } finally {
   clearTimeout(timeout);
   server.close();

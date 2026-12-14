@@ -1,10 +1,10 @@
 // Real Docker acceptance test. Run separately from the no-Docker unit suite:
 // PACMAHS_SIM_IMAGE=pacmahs-k1:sim node --test sim/k1/world.test.mjs
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { on, once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -317,6 +317,46 @@ test(
     child.stdin.end();
     assert.deepEqual(await closed, [0, null]);
     assert.equal((await lines.next()).done, true);
+  },
+);
+
+test(
+  "Startup EOF accepts only the launcher's own fallback SIGTERM",
+  { skip: process.platform === "win32", timeout: 15000 },
+  (t) => {
+    // A private stand-in for the Docker CLI makes slow startup deterministic.
+    // No ready line, no container identity, and EOF arrives immediately.
+    const dir = mkdtempSync(join(tmpdir(), "pacmahs-sim-eof-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    function run(program) {
+      writeFileSync(
+        join(dir, "docker"),
+        "#!/usr/bin/env node\n" + program + "\n",
+        {
+          mode: 0o700,
+        },
+      );
+      return spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL("./run.mjs", import.meta.url)), "--control"],
+        {
+          env: { ...process.env, PATH: dir + ":" + process.env.PATH },
+          input: "",
+          encoding: "utf8",
+          timeout: 8000,
+        },
+      );
+    }
+
+    const stopped = run("setTimeout(() => process.exit(42), 5000);");
+    assert.equal(stopped.status, 0, stopped.stderr);
+    assert.equal(stopped.stdout, "");
+    const unexpected = run('process.kill(process.pid, "SIGTERM");');
+    assert.equal(unexpected.status, 1, unexpected.stderr);
+    assert.match(unexpected.stderr, /NUSim exited: SIGTERM/);
+    const failed = run("process.exit(42);");
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, /NUSim exited: 42/);
   },
 );
 
