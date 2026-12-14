@@ -341,6 +341,7 @@ fn main() {
             reset_reader_on_page_load(&view.state::<K1Core>(), view.label(), load.event());
             if view.label() == "main" && matches!(load.event(), tauri::webview::PageLoadEvent::Started) {
                 view.state::<k1_sim::Simulator>().stop();
+                k1_sim::scene::close_views(view.app_handle());
             }
         })
         .setup(|app| {
@@ -356,7 +357,9 @@ fn main() {
             layout_menu::dispatch(app, event.id().as_ref());
             app_update::dispatch(app, event.id().as_ref());
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(k1_sim::scene::scoped(tauri::generate_handler![
+            k1_sim::scene::k1_open_simulator_3d,
+            k1_sim::scene::k1_simulator_3d_session,
             k1_sim::k1_sim_start,
             k1_sim::k1_sim_status,
             k1_sim::k1_sim_stop,
@@ -378,13 +381,15 @@ fn main() {
             app_update::cancel_app_update_download,
             app_update::install_app_update,
             app_update::open_update_notes
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("failed to build PAcmaHS")
         .run(|app, event| {
-            if matches!(event, RunEvent::Exit)
-                || matches!(&event, RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main")
-            {
+            let main_closed = matches!(&event, RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main");
+            if main_closed {
+                k1_sim::scene::close_views(app);
+            }
+            if main_closed || matches!(event, RunEvent::Exit) {
                 app.state::<k1_sim::Simulator>().shutdown();
                 app.state::<K1Core>().disconnect();
             }

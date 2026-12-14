@@ -1,4 +1,4 @@
-use super::super::{Request, RobotMode, Simulator, Team};
+use super::super::{FieldRequest, Request, RobotMode, Simulator, Team};
 use super::*;
 
 fn wait_for(sim: &Simulator, expected: Phase) {
@@ -43,6 +43,96 @@ fn accepts_only_local_field_edits() {
         }
         .valid()
     );
+}
+
+#[test]
+fn accepts_bounded_simulation_controls_but_no_external_endpoints() {
+    for input in [
+        json!({"type":"scene3dSnapshot"}),
+        json!({"type":"setPaused","paused":true}),
+        json!({"type":"setSpeed","speed":0.25}),
+        json!({"type":"setSpeed","speed":0.5}),
+        json!({"type":"setSpeed","speed":1.0}),
+        json!({"type":"setSpeed","speed":1.5}),
+        json!({"type":"setSpeed","speed":2.0}),
+        json!({"type":"step"}),
+        json!({"type":"resetMatch"}),
+        json!({"type":"rotateRobot","id":"red-3","yaw":-3.1}),
+        json!({"type":"applyForce","id":"ball","fx":6.0,"fy":8.0,"fz":0.0}),
+        json!({"type":"applyForce","id":"blue-2","fx":0.0,"fy":0.0,"fz":-100.0}),
+        json!({"type":"applyForce","id":"red-1","fx":0.0,"fy":0.0,"fz":0.0}),
+    ] {
+        let request: Request = serde_json::from_value(input.clone()).unwrap();
+        assert!(request.valid(), "{input}");
+        assert_eq!(serde_json::to_value(request).unwrap(), input);
+    }
+    for input in [
+        json!({"type":"scene3dSnapshot","ip":"10.1.1.1"}),
+        json!({"type":"step","count":999}),
+        json!({"type":"setPaused","paused":"true"}),
+        json!({"type":"setSpeed","speed":0}),
+        json!({"type":"setSpeed","speed":1.01}),
+        json!({"type":"rotateRobot","id":"ball","yaw":0}),
+        json!({"type":"rotateRobot","id":"red-1","yaw":3.15}),
+        json!({"type":"applyForce","id":"ball","fx":6,"fy":8,"fz":1}),
+        json!({"type":"applyForce","id":"red-2","fx":100,"fy":1,"fz":1}),
+        json!({"type":"applyForce","id":"red-4","fx":1,"fy":0,"fz":0}),
+        json!({"type":"applyForce","id":"ball","fx":1,"fy":0,"fz":0,"url":"tcp://host"}),
+    ] {
+        assert!(
+            !serde_json::from_value::<Request>(input.clone()).is_ok_and(|r| r.valid()),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn scene_mutations_must_target_the_observed_match_and_player_incarnation() {
+    let scene = format!("simulator-3d-{}", Uuid::new_v4());
+    for mut action in [
+        json!({"type":"setPaused","paused":true}),
+        json!({"type":"setSpeed","speed":1.5}),
+        json!({"type":"step"}),
+        json!({"type":"resetMatch"}),
+        json!({"type":"addRobot","team":"blue","mode":"active"}),
+        json!({"type":"moveBall","x":0.0,"y":0.0}),
+        json!({"type":"applyPreset","id":"kickoff"}),
+        json!({"type":"applyForce","id":"ball","fx":0.0,"fy":0.0,"fz":0.0}),
+        json!({"type":"rotateRobot","id":"red-1","yaw":0.0}),
+        json!({"type":"applyForce","id":"red-1","fx":1.0,"fy":0.0,"fz":0.0}),
+        json!({"type":"moveRobot","id":"red-1","x":1.0,"y":1.0}),
+        json!({"type":"resetRobot","id":"red-1"}),
+        json!({"type":"removeRobot","id":"red-1"}),
+        json!({"type":"setRobotMode","id":"red-1","mode":"active"}),
+    ] {
+        let valid = |input: &Value, label: &str| {
+            serde_json::from_value::<FieldRequest>(input.clone()).is_ok_and(|r| r.valid(label))
+        };
+        assert!(valid(&action, "main"), "{action}");
+        assert!(!valid(&action, &scene), "{action}");
+        action["matchEpoch"] = json!(0);
+        if action["id"] == "red-1" {
+            assert!(!valid(&action, &scene), "{action}");
+            action["expectedGeneration"] = json!(0);
+            assert!(!valid(&action, &scene), "{action}");
+            action["expectedGeneration"] = json!(12);
+        }
+        assert!(valid(&action, &scene), "{action}");
+        let request: FieldRequest = serde_json::from_value(action.clone()).unwrap();
+        assert_eq!(serde_json::to_value(request).unwrap(), action);
+        action["address"] = json!("elsewhere");
+        assert!(!valid(&action, &scene));
+    }
+    for input in [
+        json!({"type":"scene3dSnapshot","matchEpoch":0}),
+        json!({"type":"snapshot","expectedGeneration":1}),
+        json!({"type":"resetMatch","matchEpoch":-1}),
+        json!({"type":"step","matchEpoch":42,"expectedGeneration":1}),
+        json!({"type":"step","matchEpoch":9007199254740992u64}),
+        json!({"type":"removeRobot","id":"blue-1","expectedGeneration":12}),
+    ] {
+        assert!(!serde_json::from_value::<FieldRequest>(input).is_ok_and(|r| r.valid(&scene)));
+    }
 }
 
 #[test]
@@ -213,6 +303,108 @@ async fn session_requires_own_ready_signal_and_private_channel() {
     );
 }
 
+#[tokio::test]
+async fn both_views_can_enqueue_without_a_spurious_busy_error() {
+    let sim = Simulator::default();
+    sim.launch(|s| {
+        s.publish(Status::new(Phase::Running, None));
+        for _ in 0..2 {
+            let call = s.calls.recv_timeout(Duration::from_secs(3)).unwrap();
+            call.reply.send(Ok(json!({"ok":true}))).unwrap();
+        }
+        Ok(())
+    });
+    wait_for(&sim, Phase::Running);
+    let id = sim.status().session_id.unwrap();
+    let label = format!("simulator-3d-{id}");
+    let (main, scene) = {
+        // Hold one dispatch guard to force overlap deterministically rather
+        // than relying on the two UI polling timers hitting the same instant.
+        let _poll = sim.worker.read().unwrap();
+        let main = sim
+            .enqueue(
+                "main",
+                Some(&id),
+                FieldRequest::unguarded(Request::Snapshot {}),
+            )
+            .unwrap();
+        let scene = sim
+            .enqueue(
+                &label,
+                Some(&id),
+                FieldRequest::unguarded(Request::Scene3dSnapshot {}),
+            )
+            .unwrap();
+        (main, scene)
+    };
+    for reply in [main, scene] {
+        assert_eq!(reply.await.unwrap().unwrap()["ok"], true);
+    }
+    assert_eq!(sim.stop().phase, Phase::Stopped);
+}
+
+#[tokio::test]
+async fn stale_3d_window_cannot_read_or_edit_replacement_match() {
+    use super::super::scene::ENDED;
+    let sim = Simulator::default();
+    let launch = || {
+        sim.launch(|s| serve(&s, fake_program(r#"
+            const input = require('node:readline').createInterface({ input: process.stdin });
+            let edits = 0;
+            console.log('K1-SIM mine');
+            input.on('line', line => {
+              const {id,request} = JSON.parse(line);
+              if (request.type === 'setPaused' && request.matchEpoch === 0) edits++;
+              const scene = request.type === 'scene3dSnapshot' ? 's'.repeat(120000) : '';
+              console.log(JSON.stringify({ kind:'pacmahs-sim-response',id,snapshot:{edits,scene} }));
+            });
+        "#), "mine"));
+        wait_for(&sim, Phase::Running);
+        sim.status().session_id.unwrap()
+    };
+    let id = launch();
+    let label = format!("simulator-3d-{id}");
+    let read = || FieldRequest::unguarded(Request::Scene3dSnapshot {});
+    let scene = sim.request_from(&label, Some(&id), read()).await.unwrap();
+    assert_eq!(scene["scene"].as_str().unwrap().len(), 120000);
+    let edit = || FieldRequest {
+        action: Request::SetPaused { paused: true },
+        match_epoch: Some(0),
+        expected_generation: None,
+    };
+    assert_eq!(
+        sim.request_from(&label, Some(&id), edit()).await.unwrap()["edits"],
+        1
+    );
+    assert_eq!(sim.request(Request::Snapshot {}).await.unwrap()["edits"], 1);
+    assert_eq!(sim.stop().phase, Phase::Stopped);
+    assert!(sim.status().session_id.is_none());
+    assert_eq!(
+        sim.request_from(&label, Some(&id), edit())
+            .await
+            .unwrap_err(),
+        ENDED
+    );
+    let replacement = launch();
+    assert_ne!(replacement, id);
+    for supplied in [None, Some(id.as_str()), Some(replacement.as_str())] {
+        assert_eq!(
+            sim.request_from(&label, supplied, edit())
+                .await
+                .unwrap_err(),
+            ENDED
+        );
+        assert_eq!(
+            sim.request_from(&label, supplied, read())
+                .await
+                .unwrap_err(),
+            ENDED
+        );
+    }
+    assert_eq!(sim.request(Request::Snapshot {}).await.unwrap()["edits"], 0);
+    assert_eq!(sim.stop().phase, Phase::Stopped);
+}
+
 #[test]
 fn cancellation_during_startup_delivers_eof_and_reaps() {
     let sim = Simulator::default();
@@ -305,14 +497,14 @@ fn missing_image_requires_consent_before_build() {
 case "$1" in
   image) exit 0 ;;
   build)
-    test "$2" = "--progress=rawjson" && test "$3" = "-t" && test "$4" = "pacmahs-k1:desktop-control-v4" && test -f Dockerfile || exit 3
+    test "$2" = "--progress=rawjson" && test "$3" = "-t" && test "$4" = "TEST_SIM_IMAGE" && test -f Dockerfile || exit 3
     printf '%s\n' '{"vertexes":[{"digest":"base","name":"[base 1/3] FROM python","started":"t"}]}' >&2
     printf '%s\n' '{"statuses":[{"id":"layer","vertex":"base","name":"downloading","current":100,"total":200}]}' >&2
     while [ ! -f continue-build ]; do sleep 0.05; done
     touch built ;;
   *) exit 2 ;;
 esac
-"#).unwrap();
+"#.replace("TEST_SIM_IMAGE", IMAGE)).unwrap();
     fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
     let rt = Runtime {
         docker,
@@ -321,6 +513,7 @@ esac
         path: env::var_os("PATH").unwrap(),
     };
     let session = Session {
+        id: Uuid::new_v4(),
         state: Default::default(),
         cancel: Default::default(),
         calls: mpsc::channel().1,
@@ -360,7 +553,7 @@ esac
 }
 
 #[tokio::test]
-#[ignore = "Requires Docker with the managed desktop-control-v4 image and loopback port 8765 free"]
+#[ignore = "Requires Docker with the current managed image and loopback port 8765 free"]
 async fn managed_telemetry_and_world() {
     use pacmahs::k1::{ConnectRequest, K1Core, Readout};
     let sim = Simulator::default();
@@ -501,6 +694,42 @@ async fn managed_telemetry_and_world() {
             .iter()
             .all(|r| (r["mode"] == "active") == (r["team"] == "blue"))
     );
+    // Exercise the same native IPC path as the separate 3D window against
+    // the real managed image, not just the JS protocol harness.
+    let id = sim.status().session_id.unwrap();
+    let label = format!("simulator-3d-{id}");
+    let send = |input| sim.request_from(&label, Some(&id), serde_json::from_value(input).unwrap());
+    let epoch = &world["matchEpoch"];
+    let paused = send(json!({"type":"setPaused", "paused":true, "matchEpoch":epoch}))
+        .await
+        .unwrap();
+    let scene = send(json!({"type":"scene3dSnapshot"})).await.unwrap();
+    let field = sim.request(Request::Snapshot {}).await.unwrap();
+    assert_eq!(field["paused"], true);
+    assert_eq!(field["simTime"], paused["simTime"]);
+    assert_eq!(scene["simTime"], field["simTime"]);
+    assert_eq!(scene["telemetrySource"], field["telemetrySource"]);
+    assert_eq!(scene["robots"].as_array().unwrap().len(), 6);
+    assert!(scene["robots"].as_array().unwrap().iter().all(|r| {
+        r["generation"].as_u64().unwrap() > 0 && !r["links"].as_object().unwrap().is_empty()
+    }));
+    let target = &scene["robots"][0];
+    let stale = json!({
+        "type":"removeRobot", "id":target["id"], "matchEpoch":epoch,
+        "expectedGeneration":target["generation"].as_u64().unwrap() + 1
+    });
+    assert!(send(stale).await.unwrap_err().contains("robot changed"));
+    let reset = sim.request(Request::ResetMatch {}).await.unwrap();
+    assert_ne!(reset["matchEpoch"], *epoch);
+    assert!(
+        send(json!({"type":"setPaused", "paused":false, "matchEpoch":epoch}))
+            .await
+            .unwrap_err()
+            .contains("match changed")
+    );
+    let final_field = sim.request(Request::Snapshot {}).await.unwrap();
+    assert_eq!(final_field["paused"], true);
+    assert_eq!(final_field["robots"].as_array().unwrap().len(), 6);
     sim.shutdown();
     assert_eq!(sim.status().phase, Phase::Stopped);
     TcpListener::bind(("127.0.0.1", 8765)).unwrap();
