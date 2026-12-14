@@ -105,6 +105,10 @@ async function openDialog(t, scenario = "") {
             );
           return {
             phase: window.phase,
+            sessionId:
+              scenario === "3d" && window.phase === "running"
+                ? "owned-3d"
+                : null,
             message: window.phase === "error" ? "Docker stopped" : null,
           };
         }
@@ -114,6 +118,10 @@ async function openDialog(t, scenario = "") {
           );
         if (method === "k1_connect" || method === "k1_get_snapshot")
           return telemetry();
+        if (method === "k1_open_simulator_3d" && scenario === "3d") {
+          if (!window.allowScene) throw new Error("Не удалось открыть окно.");
+          return null;
+        }
         if (method === "k1_sim_request") {
           const size =
             match.format === "teams" ? 6 : match.format === "duel" ? 2 : 1;
@@ -145,6 +153,7 @@ async function openDialog(t, scenario = "") {
             robotCount: { min: 1, max: 6 },
             presets: [{ id: "kickoff", label: "Старт" }],
             telemetrySource: window.fieldPlayer,
+            ...(scenario === "3d" ? { matchEpoch: 5, paused: true } : {}),
           };
           if (scenario === "state") {
             world.presets.push({ id: "defense", label: "Защита" });
@@ -953,4 +962,53 @@ test("the simulator temporarily removes SPbUnited chrome gradients", async (t) =
   await page.locator("#simulator-stop").click();
   await stopped(page);
   assert.equal(await gradient(), original);
+});
+
+test("the 3D button uses only the owned running session and never starts another one", async (t) => {
+  const page = await open(t, "3d");
+  const button = page.getByRole("button", { name: "Открыть 3D-сцену" });
+  assert.equal(await button.count(), 0);
+  await run(page);
+  await button.click();
+  const field = page.getByRole("region", { name: "Поле симулятора" });
+  await field.getByText("Не удалось открыть окно.").waitFor();
+  await page.evaluate(() => (window.allowScene = true));
+  await button.click();
+  const opened = await page.evaluate(() =>
+    window.calls
+      .filter(([method]) => method === "k1_open_simulator_3d")
+      .map(([, args]) => args),
+  );
+  assert.deepEqual(opened, [
+    { sessionId: "owned-3d" },
+    { sessionId: "owned-3d" },
+  ]);
+  await field.getByText("Пауза", { exact: true }).waitFor();
+  const upright = field.getByRole("button", { name: "Поставить на ноги" });
+  await upright.click();
+  await page.waitForFunction(() =>
+    window.calls.some(
+      ([method, args]) =>
+        method === "k1_sim_request" && args.request.type === "resetRobot",
+    ),
+  );
+  const guarded = await page.evaluate(
+    () =>
+      window.calls.find(
+        ([method, args]) =>
+          method === "k1_sim_request" && args.request.type === "resetRobot",
+      )?.[1],
+  );
+  assert.deepEqual(guarded, {
+    sessionId: "owned-3d",
+    request: {
+      type: "resetRobot",
+      id: "blue-1",
+      matchEpoch: 5,
+      expectedGeneration: 1,
+    },
+  });
+  assert.equal((await launches(page)).length, 1);
+  await page.locator("#simulator-stop").click();
+  await button.waitFor({ state: "hidden" });
 });

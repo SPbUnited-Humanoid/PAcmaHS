@@ -13,9 +13,27 @@
   align-items: center;
   justify-content: space-between;
   min-height: 30px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   background: var(--toolbar);
   border-bottom: 1px solid var(--panel-divider);
   padding: 0 10px;
+}
+.sim-field-open-scene {
+  font-size: 11px;
+  min-height: 24px;
+  padding-inline: 8px;
+}
+.sim-field-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sim-field-pause {
+  display: inline-block;
+  min-width: 4ch;
+  font-size: 11px;
+  color: var(--warn, var(--fg));
 }
 .sim-field-heading strong {
   font-size: 13px;

@@ -1,0 +1,104 @@
+.sim3d-canvas,
+.sim3d-player-tags {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+  touch-action: none;
+}
+.sim3d-canvas:focus-visible {
+  outline: 2px solid var(--accent, #5fdacc);
+  outline-offset: -2px;
+}
+.sim3d-player-tags {
+  overflow: hidden;
+  pointer-events: none;
+}
+.sim3d-player-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  min-width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--sim-blue, #81bbff);
+  color: #0c1920;
+  box-shadow: 0 1px 3px #08161680;
+  font:
+    700 12px/20px system-ui,
+    sans-serif;
+  text-align: center;
+}
+.sim3d-player-tag[data-team="red"] {
+  background: var(--sim-red, #f0acbe);
+}
+.sim3d-player-tag[data-status="warning"]::after,
+.sim3d-player-tag[data-status="crashed"]::after {
+  content: "!";
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  line-height: 14px;
+  background: var(--warning, #ffd077);
+  box-shadow: 0 0 0 1px #0c1920;
+}
+.sim3d-player-tag[data-status="crashed"]::after {
+  background: #ff6a73;
+}
+.sim3d-player-tag.hovered,
+.sim3d-player-tag.selected {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+.sim3d-axes {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  background: #0c1a21a6;
+  transform: rotate(var(--bearing, 0rad));
+}
+.sim3d-axes::before,
+.sim3d-axes::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 17px;
+  height: 2px;
+  margin: -1px;
+  background: var(--sim-red, #f0acbe);
+}
+.sim3d-axes::after {
+  top: auto;
+  bottom: 50%;
+  width: 2px;
+  height: 17px;
+  background: var(--accent, #5fdacc);
+}
+.sim3d-axes span {
+  position: absolute;
+  right: 3px;
+  top: 26px;
+  width: 14px;
+  font:
+    600 12px/14px system-ui,
+    sans-serif;
+  text-align: center;
+  color: var(--sim-red, #f0acbe);
+  transform: rotate(calc(0rad - var(--bearing, 0rad)));
+}
+.sim3d-axes span:last-child {
+  right: 26px;
+  top: 3px;
+  color: var(--accent, #5fdacc);
+}
