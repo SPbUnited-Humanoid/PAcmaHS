@@ -48,8 +48,9 @@ export function changedScopes(paths) {
     if (/^tests\/[^/]+\.(test|browser)\.mjs$/.test(path))
       scopes = [testScope(path.slice("tests/".length))];
     else if (/^tests\/browser-fixture\.mjs$/.test(path)) scopes = [all];
+    else if (/^src\/.*-LICENSE\.txt$/.test(path)) scopes = ["installer"];
     else if (
-      /^(sim\/|src\/(sim[-/]|ui\/sim-)|src-tauri\/src\/(k1_sim[./]|k1\/simulator_contract\.rs)|tests\/k1-simulator\.panels\.mjs$)/.test(
+      /^(simulator-3d\.html$|sim\/|public\/sim-3d\/|src\/(sim[-/]|sim3d\/|ui\/sim-)|src-tauri\/src\/(k1_sim[./]|k1\/simulator_contract\.rs)|tests\/k1-simulator\.panels\.mjs$)/.test(
         path,
       )
     )
@@ -82,7 +83,7 @@ export function changedScopes(paths) {
       scopes = ["release"];
     else if (/^src-tauri\/src\/layout_/.test(path)) scopes = ["ui", "nativeUi"];
     else if (
-      /^(scripts\/(?:installers\/|desktop\.sh|ci-smoke-package)|src-tauri\/(?:icons\/|tauri\.bundle\.conf\.json)|src\/.*-LICENSE\.txt$)/.test(
+      /^(scripts\/(?:installers\/|desktop\.sh|ci-smoke-package)|src-tauri\/(?:icons\/|tauri\.bundle\.conf\.json))/.test(
         path,
       )
     )
