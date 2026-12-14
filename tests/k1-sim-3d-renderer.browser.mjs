@@ -326,3 +326,50 @@ test("3D picks a live K1 link, keeps team colours on crash and exposes keyboard 
   assert.equal((await log(page)).modes.at(-1), "free");
   await page.evaluate(() => view3d.dispose());
 });
+
+test("3D top view never puts a teammate's badge over an aligned K1 pick target", async (t) => {
+  // At this canvas size a legal 0.86 m interval is exactly one badge offset.
+  const page = await scene(t, 528);
+  await ready(page);
+  const centres = await page.evaluate(() => {
+    const source = frame.robots[0];
+    const scale = innerWidth / 16.3;
+    frame.robots = Array.from({ length: 6 }, (_, i) => {
+      const player = structuredClone(source);
+      player.id = (i < 3 ? "blue-" : "red-") + ((i % 3) + 1);
+      const y = ((i - 2.5) * 28) / scale;
+      player.position[1] = y;
+      for (const link of Object.values(player.links)) link.position[1] += y;
+      return player;
+    });
+    view3d.update(frame);
+    return frame.robots.map((p) => ({
+      id: p.id,
+      x: innerWidth / 2 + p.position[0] * scale,
+      y: innerHeight / 2 - p.position[1] * scale,
+    }));
+  });
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll(".sim3d-player-tag:not([hidden])").length === 6,
+  );
+  for (const point of centres) await page.mouse.click(point.x, point.y);
+  assert.deepEqual(
+    (await log(page)).selections,
+    centres.map((p) => p.id),
+  );
+  const badges = await page.locator(".sim3d-player-tag").evaluateAll((tags) =>
+    tags.map((tag) => {
+      const { x, y, width, height } = tag.getBoundingClientRect();
+      return { id: tag.dataset.player, x: x + width / 2, y: y + height / 2 };
+    }),
+  );
+  for (const badge of badges) {
+    for (const point of centres)
+      assert.ok(Math.hypot(badge.x - point.x, badge.y - point.y) >= 24);
+    await page.mouse.click(badge.x, badge.y);
+    assert.equal((await log(page)).selections.at(-1), badge.id);
+  }
+  assert.deepEqual((await log(page)).edits, []);
+  await page.evaluate(() => view3d.dispose());
+});

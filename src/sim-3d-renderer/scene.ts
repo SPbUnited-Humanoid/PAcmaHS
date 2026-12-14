@@ -300,7 +300,25 @@ export function createMatchScene(host: HTMLElement) {
       Math.max(showBall ? 1.15 : 1, (showBall ? 10 : 7) / Math.max(1, pixels)),
     );
     halo.material.color.set(showBall ? 0xffda73 : 0x173524);
+    // Reserve all pick targets before placing any badge. Even the very first
+    // badge must not cover the last robot in a tightly packed formation.
     const occupied: Vector3[] = [ballScreen];
+    for (const robot of live.robots) {
+      const centre = players.get(robot.id)!.screen;
+      project(centre.fromArray(robot.position), camera, width, height);
+      if (Math.abs(centre.z) <= 1) occupied.push(centre);
+    }
+    function available(x: number, y: number) {
+      return (
+        x >= 13 &&
+        x <= width - 13 &&
+        y >= 13 &&
+        y <= height - 13 &&
+        !occupied.some(
+          (pt) => Math.abs(x - pt.x) < 24 && Math.abs(y - pt.y) < 24,
+        )
+      );
+    }
     for (const player of players.values()) {
       if (!player.group.visible) continue;
       const { id, ring, screen, tag, label, anchor } = player;
@@ -309,23 +327,20 @@ export function createMatchScene(host: HTMLElement) {
       ring.scale.setScalar(active ? 1.19 : hot ? 1.1 : 1);
       tag.classList.toggle("selected", active);
       tag.classList.toggle("hovered", hot);
-      const p = live.robots.find((r) => r.id === id)!.position;
-      project(screen.fromArray(p), camera, width, height);
       project(label.copy(anchor), camera, width, height);
       label.y = Math.min(label.y - 15, screen.y - 28);
-      while (
-        occupied.some(
-          (pt) =>
-            Math.abs(label.x - pt.x) < 23 && Math.abs(label.y - pt.y) < 24,
-        )
-      )
-        label.y -= 24;
-      const hidden =
-        Math.abs(label.z) > 1 ||
-        label.x < 10 ||
-        label.x > width - 10 ||
-        label.y < 10 ||
-        label.y > height - 10;
+      // Keep the number next to its owner instead of stacking labels above
+      // unrelated players. In a crowd, hide it rather than steal a click.
+      if (!available(label.x, label.y)) {
+        if (available(screen.x + 28, screen.y))
+          label.set(screen.x + 28, screen.y, screen.z);
+        else if (available(screen.x - 28, screen.y))
+          label.set(screen.x - 28, screen.y, screen.z);
+        else if (overhead && available(screen.x, screen.y + 28))
+          label.set(screen.x, screen.y + 28, screen.z);
+        else label.z = Infinity;
+      }
+      const hidden = Math.abs(label.z) > 1;
       if (tag.hidden !== hidden) tag.hidden = hidden;
       if (hidden) continue;
       occupied.push(label);
