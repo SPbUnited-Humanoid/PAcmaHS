@@ -27,7 +27,7 @@ function subscribe(bytes, offered, subscriptions) {
   }
 }
 
-export async function bridge({ port = 8765, camera }) {
+export async function bridge({ port = 8765, camera, managed = false }) {
   const offered = camera ? channels : channels.slice(0, 3);
   const peers = new Map();
   const server = new WebSocketServer({
@@ -62,8 +62,14 @@ export async function bridge({ port = 8765, camera }) {
   return {
     address: () => server.address(),
     publish(sample) {
-      // A repeated snapshot during pause must never refresh the desktop's TTL.
-      if (sample.ns <= previous) return;
+      // A live managed process publishes a real sensor sample while paused,
+      // but its model clock stays still. A replay, a backward stamp or a
+      // duplicate from an external reader still never refreshes freshness.
+      if (
+        sample.ns < previous ||
+        (sample.ns === previous && !(managed && sample.paused === true))
+      )
+        return;
       const data = encode(sample);
       previous = sample.ns;
       for (const [client, peer] of peers) {

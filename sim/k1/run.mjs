@@ -17,7 +17,7 @@ const camera = args.includes("--camera");
 const managed = args.includes("--control");
 const image =
   process.env.PACMAHS_SIM_IMAGE ||
-  (managed ? "pacmahs-k1:desktop-control-v3" : "pacmahs-k1:sim");
+  (managed ? "pacmahs-k1:desktop-control-v7" : "pacmahs-k1:sim");
 if (!/^[a-z0-9][a-z0-9._/-]*:[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(image))
   throw new Error("PACMAHS_SIM_IMAGE must name a tagged local image");
 const name =
@@ -51,7 +51,7 @@ if (
     Object.keys(startup).length !== 2)
 )
   throw new Error("Invalid initial K1 match");
-const server = await bridge({ camera });
+const server = await bridge({ camera, managed });
 const sim = spawn(
   "docker",
   [
