@@ -8,24 +8,28 @@ const sections = [
   "k1",
   "dualsense",
   "sim",
-  "simUi",
   "installer",
   "release",
   "nativeUi",
 ];
-const browserSections = [
-  "ui",
-  "k1",
-  "dualsense",
-  "sim",
-  "simUi",
-  "release",
-  "nativeUi",
+const browserSections = ["ui", "k1", "dualsense", "release", "nativeUi"];
+const rustSections = ["k1", "dualsense", "release", "nativeUi"];
+const localSimulatorRust = [
+  "k1_sim::",
+  "k1::simulator_contract::",
+  "k1::sim_camera::",
+  "k1::studio::tests::new_simulator_player_",
+  "k1::studio::tests::only_a_marked_loopback_peer_can_supply_simulator_data",
 ];
-const rustSections = ["k1", "dualsense", "sim", "release", "nativeUi"];
+
+export const ciRustArgs = (...filters) => [
+  ...filters,
+  "--",
+  ...localSimulatorRust.flatMap((name) => ["--skip", name]),
+];
 
 export function testScope(name) {
-  if (/^(k1-sim|world\.)/.test(name)) return "sim";
+  if (/^(k1-sim|sim[-3]|world\.)/.test(name)) return "sim";
   if (/^(dualsense|k1-joystick)/.test(name)) return "dualsense";
   if (/^k1-(bootstrap|profile|live-preview)/.test(name)) return "k1";
   if (/^(app-update|release-|update-release)/.test(name)) return "release";
@@ -89,8 +93,7 @@ export function changedScopes(paths) {
       scopes = ["installer"];
     else if (/^src\/(?:main\.ts|ui\/shell\.ts)$/.test(path))
       scopes = ["ui", "k1", "dualsense", "sim", "release"];
-    else if (/^src\/(?:workspace\.css$|themes\/)/.test(path))
-      scopes = ["ui", "simUi"];
+    else if (/^src\/(?:workspace\.css$|themes\/)/.test(path)) scopes = ["ui"];
     else if (/^(src\/|index\.html$)/.test(path)) scopes = ["ui"];
     else if (
       /^(?:docs\/|\.agents\/|\.github\/(?:ISSUE_TEMPLATE\/|pull_request_template\.md$)|README\.md$|CHANGELOG\.md$|AGENTS\.md$|\.graphifyignore$|\.gitignore$)/.test(
@@ -133,34 +136,126 @@ export function selectVerifiedBase(after, successful, run = git) {
   return null; // No usable CI history: do not skip any suite.
 }
 
-async function successfulPushes(env = process.env) {
-  const { GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_REF_NAME, GH_TOKEN } = env;
-  if (!GITHUB_API_URL || !GITHUB_REPOSITORY || !GITHUB_REF_NAME || !GH_TOKEN)
-    return null;
-  try {
-    const endpoint = new URL(
-      GITHUB_API_URL.replace(/\/$/, "") +
-        "/repos/" +
-        GITHUB_REPOSITORY +
-        "/actions/workflows/push-check.yml/runs",
-    );
-    endpoint.search = new URLSearchParams({
-      branch: GITHUB_REF_NAME,
-      event: "push",
-      status: "success",
-      per_page: "50",
-    });
+function githubQuery(env = process.env) {
+  const { GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = env;
+  if (!GITHUB_API_URL || !GITHUB_REPOSITORY || !GH_TOKEN) return null;
+  const root =
+    GITHUB_API_URL.replace(/\/$/, "") + "/repos/" + GITHUB_REPOSITORY;
+  return async (path, params) => {
+    const endpoint = new URL(root + path);
+    endpoint.search = new URLSearchParams(params);
     const response = await fetch(endpoint, {
       headers: { Authorization: "Bearer " + GH_TOKEN },
       redirect: "error",
       signal: AbortSignal.timeout(8_000),
     });
-    if (!response.ok) return null;
-    const result = await response.json();
-    if (!Array.isArray(result.workflow_runs)) return null;
-    return result.workflow_runs
-      .filter((run) => run.conclusion === "success" && run.event === "push")
-      .map((run) => run.head_sha);
+    if (!response.ok) throw new Error("GitHub API returned " + response.status);
+    return response.json();
+  };
+}
+
+export const fullPrWorkflows = [
+  "pr-check.yml",
+  "k1-windows-reader.yml",
+  "installer-preview.yml",
+];
+
+export async function confirmedPr(repo, branch, after, query) {
+  if (!repo || !branch || !sha.test(after ?? "") || !query) return null;
+  const owner = repo.split("/")[0];
+  const sameRepo = (candidate) =>
+    candidate?.full_name?.toLowerCase() === repo.toLowerCase();
+  try {
+    const pulls = await query("/pulls", {
+      state: "open",
+      head: owner + ":" + branch,
+      per_page: "100",
+    });
+    const candidates = pulls.filter(
+      (pr) =>
+        pr.state === "open" &&
+        pr.head?.ref === branch &&
+        pr.head.sha === after &&
+        sameRepo(pr.head.repo) &&
+        ["dev", "main"].includes(pr.base?.ref) &&
+        sameRepo(pr.base.repo),
+    );
+    if (!candidates.length) return null;
+    const { workflow_runs: runs } = await query("/actions/runs", {
+      event: "pull_request",
+      head_sha: after,
+      per_page: "100",
+    });
+    for (const { number } of candidates) {
+      // An open PR alone is not enough: a merge conflict or disabled workflow
+      // can prevent the PR checks from starting.
+      const paths = new Set(
+        runs
+          .filter(
+            (run) =>
+              run.event === "pull_request" &&
+              run.head_sha === after &&
+              !["cancelled", "skipped", "stale"].includes(run.conclusion) &&
+              run.pull_requests?.some((pr) => pr.number === number),
+          )
+          .map((run) => run.path?.split("@")[0]),
+      );
+      if (
+        fullPrWorkflows.every((path) => paths.has(".github/workflows/" + path))
+      )
+        return number;
+    }
+  } catch {
+    // When coverage cannot be confirmed, keep the selective push checks.
+  }
+  return null;
+}
+
+export function ranScopePlanner(jobs) {
+  return (
+    Array.isArray(jobs) &&
+    jobs.some(
+      (job) =>
+        job.name === "Select affected components" &&
+        job.steps?.some(
+          (step) =>
+            step.name === "Plan checks from the Git diff" &&
+            step.conclusion === "success",
+        ),
+    )
+  );
+}
+
+async function successfulPushes(query, branch) {
+  if (!query || !branch) return null;
+  try {
+    const { workflow_runs: runs } = await query(
+      "/actions/workflows/push-check.yml/runs",
+      {
+        branch,
+        event: "push",
+        status: "success",
+        per_page: "12",
+      },
+    );
+    // The successful status of a duplicate-only run is not proof of coverage.
+    const verified = await Promise.all(
+      runs
+        .filter(
+          (run) =>
+            run.conclusion === "success" &&
+            run.event === "push" &&
+            Number.isSafeInteger(run.id),
+        )
+        .map(async (run) => {
+          const { jobs } = await query("/actions/runs/" + run.id + "/jobs", {
+            filter: "latest",
+            per_page: "100",
+          });
+          return ranScopePlanner(jobs) ? run.head_sha : null;
+        }),
+    );
+    return verified.filter(Boolean);
   } catch {
     return null;
   }
@@ -195,10 +290,9 @@ export function dispatch(scopes) {
     scopes.includes(all) || groups.some((group) => scopes.includes(group));
   return {
     scopes: JSON.stringify(scopes),
-    code: scopes.length > 0,
+    code: scopes.some((scope) => scope !== "sim"),
     browser: includes(...browserSections),
     rust: includes(...rustSections),
-    simulator: includes("sim"),
     reader: includes("k1", "installer"),
     installer: includes("installer"),
   };
@@ -211,12 +305,10 @@ export function scopedFiles(names, kind, scopes) {
       const section = testScope(name);
       return (
         name.endsWith(suffix) &&
+        section !== "sim" &&
         (scopes.includes(all) ||
           section === all ||
           scopes.includes(section) ||
-          (section === "sim" &&
-            kind === "browser" &&
-            scopes.includes("simUi")) ||
           (section === "ui" && scopes.includes("nativeUi")))
       );
     })
@@ -238,16 +330,13 @@ function runTests(kind, scopes) {
         "--locked",
         "--manifest-path",
         "src-tauri/Cargo.toml",
-        ...args,
+        ...ciRustArgs(...args),
       ]);
     if (scopes.includes(all)) return cargo();
     if (scopes.includes("k1")) {
       cargo("--lib", "k1::");
       cargo("--bin", "pacmahs", "k1_");
       cargo("--test", "k1_contract");
-    } else if (scopes.includes("sim")) {
-      cargo("--lib", "simulator");
-      cargo("--bin", "pacmahs", "k1_sim");
     }
     if (scopes.includes("dualsense")) cargo("--bin", "pacmahs", "dualsense");
     if (scopes.includes("nativeUi")) cargo("--bin", "pacmahs", "layout_");
@@ -271,9 +360,32 @@ function runTests(kind, scopes) {
 }
 
 if (import.meta.main) {
-  if (process.argv[2] === "plan") {
+  if (process.argv[2] === "detect-pr") {
+    const pr = await confirmedPr(
+      process.env.GITHUB_REPOSITORY,
+      process.env.GITHUB_REF_NAME,
+      process.env.PUSH_AFTER,
+      githubQuery(),
+    );
+    const message = pr
+      ? "All PR checks are already registered for #" +
+        pr +
+        " at this commit. No duplicate push jobs."
+      : "Could not confirm all PR checks at this commit. Run the normal push plan.";
+    console.log(message);
+    if (process.env.GITHUB_STEP_SUMMARY)
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + "\n");
+    if (process.env.GITHUB_OUTPUT)
+      appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        "covered=" + Boolean(pr) + "\n",
+      );
+  } else if (process.argv[2] === "plan") {
     const after = process.env.PUSH_AFTER;
-    const verifiedBase = selectVerifiedBase(after, await successfulPushes());
+    const verifiedBase = selectVerifiedBase(
+      after,
+      await successfulPushes(githubQuery(), process.env.GITHUB_REF_NAME),
+    );
     const paths = verifiedBase ? pushPaths(verifiedBase, after) : null;
     const plan = dispatch(paths === null ? [all] : changedScopes(paths));
     const reason =
