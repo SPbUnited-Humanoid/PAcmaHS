@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { workspaceBrowser } from "./browser-fixture.mjs";
+import { workspaceBrowser, openDemo } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
 const saved = "Узкий & рабочий";
@@ -55,7 +55,7 @@ test("native layout menu manages the same workspace and removes duplicate contro
     await page.goto(fixture.url);
     await page.locator("[data-native-layouts]").waitFor();
     assert.equal(await page.locator("#layouts").isVisible(), false);
-    assert.equal(await page.locator("#appearance-open").isVisible(), false);
+    assert.equal(await page.locator("#appearance-open").isVisible(), true);
     assert.equal(await page.locator("#save").isVisible(), false);
     assert.equal(await page.locator("#add").isVisible(), false);
     assert.equal(await page.locator(".backup").isVisible(), false);
@@ -115,12 +115,12 @@ test("native layout menu manages the same workspace and removes duplicate contro
     await native("select:current");
     await selected("select:current");
     await page.setViewportSize({ width: 800, height: 620 });
-    assert.equal(await page.locator("#connection").isVisible(), true);
+    assert.equal(await page.locator("#source-toggle").isVisible(), true);
     await native("connection");
     await page.locator("#k1-new-dialog").waitFor();
     assert.equal(await page.locator("#k1-new-form").isVisible(), true);
     await page.locator("#k1-new-cancel").click();
-    assert.equal(await page.locator("#connection").isVisible(), true);
+    assert.equal(await page.locator("#source-toggle").isVisible(), true);
     await native("demo");
     await page.waitForFunction(() => window.layoutMenu.demo);
     assert.equal(await page.locator("#dashboard").isVisible(), true);
@@ -290,8 +290,8 @@ test("Appearance applies each accent live, preserves the dashboard and remembers
     const root = page.locator("html");
     assert.equal(await root.getAttribute("data-theme"), "graphite");
     await page.locator("#layouts").selectOption("p:0");
-    await page.locator("#demo").click();
-    await page.locator('#demo[aria-pressed="true"]').waitFor();
+    await openDemo(page);
+    await page.locator("#k1-stop").waitFor();
     const dashboard = () =>
       page.evaluate(() => ({
         layout: localStorage.getItem("pacmahs.workspace.layouts"),

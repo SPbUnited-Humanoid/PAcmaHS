@@ -1,5 +1,5 @@
 import { simulatorSurfaces } from "./simulator";
-import { accents, defaultTheme, themes } from "./catalog";
+import { accents, defaultTheme, noThemeDecoration, themes } from "./catalog";
 import type { AppearancePreferences } from "./preferences";
 
 // Use the document root so the dialog, updater and drag preview share the theme.
@@ -17,7 +17,13 @@ export function applyAppearance(
   root.style.colorScheme = theme.scheme;
   const tokens = {
     ...theme.tokens,
+    ...theme.presentation,
+    ...noThemeDecoration,
+    ...(!simulator && "decoration" in theme ? theme.decoration : {}),
     ...accent?.tokens,
+    ...(!simulator && !value.accentId && "defaultAccentOverrides" in theme
+      ? theme.defaultAccentOverrides
+      : {}),
     ...(simulator ? simulatorSurfaces : {}),
   };
   for (const [name, token] of Object.entries(tokens)) {

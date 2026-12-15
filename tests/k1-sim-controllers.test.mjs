@@ -264,3 +264,33 @@ test("even a timely reply cannot move a robot across a fall or a new generation"
   assert.equal(controls.at(-1).generation, 7);
   assert.equal(controls.at(-1).vx, 0.4);
 });
+
+test("a full match reset retires even crashed controller slots and relaunches the same roster", async (t) => {
+  const children = [];
+  const workers = supervise(() => {}, {
+    launch() {
+      const child = launchController();
+      children.push(child);
+      return child;
+    },
+  });
+  t.after(() => workers.stop());
+  const status = (epoch, generation = blue.generation) =>
+    workers.snapshot({ matchEpoch: epoch, robots: [{ ...blue, generation }] })
+      .robots[0].codeStatus;
+  status(0);
+  workers.tick(frame(2, [blue]));
+  await until(() => status(0) === "running");
+  const old = children[0];
+  old.kill("SIGKILL");
+  await until(() => status(0) === "crashed");
+  assert.equal(status(1, 7), "starting");
+  for (let tick = 4; tick <= 30; tick += 2) {
+    workers.tick(frame(tick, [{ ...blue, generation: 7 }]));
+    if (children.length === 2) break;
+    await sleep(5);
+  }
+  await until(() => status(1, 7) === "running");
+  assert.equal(children.length, 2);
+  assert.notEqual(children[1].pid, old.pid);
+});

@@ -27,6 +27,7 @@ export type K1Snapshot = {
   profile?: { id: string; label: string };
   stockPreviewAtMs?: number;
   simulatorPlayer?: SimulatorPlayer;
+  simulatorCameraSession?: number;
   credentialWarning?: string;
   joints: Readout<JointReading[]>;
   camera: Readout<{ jpegBase64: string; fps?: number | null }>;
@@ -67,6 +68,22 @@ export async function switchFixture(
 export const canUseSimulator = isTauri;
 export const connectSimulator = (): Promise<K1Snapshot> =>
   invoke("k1_connect", { request: { source: "simulator" } });
+
+export type SimulatorCameraFrame = {
+  sequence: number;
+  player: SimulatorPlayer | null;
+  jpegBase64: string;
+  fps: number | null;
+};
+export type SimulatorCameraPoll = {
+  active: boolean;
+  frame: SimulatorCameraFrame | null;
+};
+export const nextSimulatorCamera = (
+  sessionId: number,
+  after: number | null,
+): Promise<SimulatorCameraPoll> =>
+  invoke("k1_next_simulator_camera", { sessionId, after });
 
 export type K1Profile = {
   id: string;

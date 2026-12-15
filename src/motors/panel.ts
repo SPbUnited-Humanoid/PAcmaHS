@@ -132,9 +132,9 @@ export function bindMotors(
   <div class="mi-temperature-note" role="status" hidden title="Значения «Температура (raw)» не сравниваются с порогами в °C.">Нет данных в °C. Пороги не действуют.</div>
   <div class="mi-scroll">
   <div class="mi-grid"><section class="mi-figure" aria-label="Карта суставов K1"><svg class="mi-map" role="group" aria-label="Официальная модель K1 с 22 приводами"></svg><div class="mi-compact"><div class="mi-mini-frame"><svg class="mi-mini" viewBox="-40 100 560 520" role="group" aria-label="Температура физических приводов"></svg><div class="mi-mini-tags"></div></div><div class="mi-compact-detail" aria-label="Выбранный привод"></div><div class="mi-rows" aria-label="Показания всех приводов"></div></div></section>
-  <aside class="mi-rail"><div class="mi-controls">
+  <aside class="mi-rail"><details class="mi-settings"><summary>Параметры и пороги</summary><div class="mi-controls">
   <section class="mi-options" aria-label="Параметры на карте"><h3>Параметры на карте</h3><div>${keys.map((k) => `<label><input type="checkbox" data-mi-pin="${k}"/>${metrics[k].label}</label>`).join("")}</div></section>
-  <section class="mi-options" aria-label="Пороги температуры"><h3>Пороги температуры</h3><form class="mi-limits"><label>Предупреждение, °C<input name="warning" type="number" min="0" max="255" step="any" required /></label><label>Ошибка, °C<input name="error" type="number" min="0" max="255" step="any" required /></label><button type="submit">Применить</button><small role="status" data-mi-note></small></form></section></div>
+  <section class="mi-options" aria-label="Пороги температуры"><h3>Пороги температуры</h3><form class="mi-limits"><label>Предупреждение, °C<input name="warning" type="number" min="0" max="255" step="any" required /></label><label>Ошибка, °C<input name="error" type="number" min="0" max="255" step="any" required /></label><button type="submit">Применить</button><small role="status" data-mi-note></small></form></section></div></details>
   <section class="mi-detail" aria-label="Выбранный привод"></section></aside></div></div>`;
   root.querySelectorAll<HTMLInputElement>("[data-mi-pin]").forEach((x) => {
     x.checked = pref.pins.includes(x.dataset.miPin as Metric);

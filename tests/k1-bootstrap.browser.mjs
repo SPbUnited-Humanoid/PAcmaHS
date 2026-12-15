@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { workspaceBrowser } from "./browser-fixture.mjs";
+import { workspaceBrowser, openSources } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
 async function setUp(page, serialSwitch = false) {
@@ -136,20 +136,22 @@ async function setUp(page, serialSwitch = false) {
       },
     };
   }, serialSwitch);
+  // Cold Vite compilation belongs to navigation, not to the interaction budget.
   await page.goto(fixture.url);
+  page.setDefaultTimeout(4500);
+  await openSources(page);
 }
-const openSide = async (page) => {};
+
 for (const width of [580, 1100])
   test(`K1 sidebar SSH appears only after fallback connects at ${width}px`, async () => {
     const page = await fixture.browser.newPage({
       viewport: { width, height: 650 },
     });
     try {
-      page.setDefaultTimeout(4500);
       await setUp(page);
-      const sidebar = page.locator(".sidebar");
+      const sidebar = page.locator(".source-bar");
       const size = (await sidebar.boundingBox()).width;
-      await openSide(page);
+      await openSources(page);
       assert.equal((await sidebar.boundingBox()).width, size);
       assert.equal(await page.locator("#dashboard").isVisible(), true);
       assert.equal(
@@ -172,11 +174,12 @@ for (const width of [580, 1100])
         .locator("#state")
         .filter({ hasText: "Booster Beta" })
         .waitFor();
-      await openSide(page);
+      await openSources(page);
       assert.equal(await ssh.isVisible(), false);
       await page.locator('[data-k1-profile-id="blue"]').click();
       assert.equal(await ssh.isVisible(), false);
       await connect.click();
+      await openSources(page);
       await ssh.waitFor();
       await ssh.click();
       const dialog = page.locator("#k1-ssh-dialog");
@@ -201,7 +204,7 @@ for (const width of [580, 1100])
       await page.locator("#k1-ssh-working").waitFor();
       await page.evaluate(() => window.resolveSsh());
       await dialog.waitFor({ state: "hidden" });
-      await openSide(page);
+      await openSources(page);
       assert.equal(await ssh.isVisible(), false);
       assert.deepEqual(await page.evaluate(() => window.connectArgs), [
         { robotId: "red" },
@@ -224,16 +227,15 @@ for (const width of [580, 1100])
 test("add a K1 from a dialog, fetch its serial, and rename or remove saved peers", async () => {
   const page = await fixture.browser.newPage();
   try {
-    page.setDefaultTimeout(4500);
     await setUp(page);
-    await openSide(page);
+    await openSources(page);
     const add = page.locator("#robot");
     await add.click();
     await page.locator("#k1-new-name").fill("Третий K1");
     await page.locator("#k1-new-address").fill("192.168.10.8");
     await page.locator("#k1-new-submit").click();
     await page.locator("#k1-new-dialog").waitFor({ state: "hidden" });
-    await openSide(page);
+    await openSources(page);
     assert.deepEqual(await page.evaluate(() => window.addArgs), {
       label: "Третий K1",
       address: "192.168.10.8",
@@ -255,6 +257,7 @@ test("add a K1 from a dialog, fetch its serial, and rename or remove saved peers
     await page.locator("#k1-delete-yes").click();
     await page.getByText("Робот удалён из списка.").waitFor();
     await page.locator("#k1-saved-close").click();
+    await openSources(page);
     assert.equal(await page.locator('[data-k1-profile-id="red"]').count(), 0);
     await page
       .locator('[data-k1-profile-id="blue"]')
@@ -272,13 +275,13 @@ test("add a K1 from a dialog, fetch its serial, and rename or remove saved peers
 test("a deferred serial check retries on B and cannot publish A's stale answer", async () => {
   const page = await fixture.browser.newPage();
   try {
-    page.setDefaultTimeout(4500);
     await setUp(page, true);
     const select = (id) => page.locator(`[data-k1-profile-id="${id}"]`).click();
     const connect = page.locator('#k1-profile-form button[type="submit"]');
     await select("blue");
     await connect.click();
     await page.waitForFunction(() => window.finishBlueSerial);
+    await openSources(page);
     await select("red");
     await connect.click();
     await page.waitForFunction(() => window.serialCalls.includes("red"));
@@ -308,10 +311,10 @@ for (const cancelWith of ["Escape", "button"]) {
   test(`cancelling SSH with ${cancelWith} preserves the connected reader and its polling`, async () => {
     const page = await fixture.browser.newPage();
     try {
-      page.setDefaultTimeout(4500);
       await setUp(page);
       await page.locator('[data-k1-profile-id="blue"]').click();
       await page.locator('#k1-profile-form button[type="submit"]').click();
+      await openSources(page);
       await page.locator("#k1-ssh-connect").click();
       const dialog = page.locator("#k1-ssh-dialog");
       await dialog.waitFor();
@@ -339,10 +342,10 @@ for (const cancelWith of ["Escape", "button"]) {
 test("an SSH failure after replacement follows the native disconnected state", async () => {
   const page = await fixture.browser.newPage();
   try {
-    page.setDefaultTimeout(4500);
     await setUp(page);
     await page.locator('[data-k1-profile-id="blue"]').click();
     await page.locator('#k1-profile-form button[type="submit"]').click();
+    await openSources(page);
     await page.locator("#k1-ssh-connect").click();
     const dialog = page.locator("#k1-ssh-dialog");
     await dialog.waitFor();

@@ -1,3 +1,4 @@
+import { icon } from "./icons";
 import { behaviorMapPage } from "../behavior-map";
 import { dualSenseIndicator } from "../dualsense";
 import { appearanceMarkup } from "./appearance";
@@ -5,26 +6,36 @@ import k1HeadIcon from "./assets/booster-k1-head.svg";
 
 export const shellMarkup = `
   <div class="shell">
-    <aside class="sidebar">
-      <span class="side-label">ROBOTS</span>
-      <button class="robot" id="robot" type="button" aria-haspopup="dialog" aria-controls="k1-new-dialog" aria-label="Новый робот" title="Новый робот"><img class="robot-icon" src="${k1HeadIcon}" width="18" height="18" alt="" /><span>Booster K1<small>+ Новый робот</small></span></button>
-      <div id="connection" class="k1-sidebar" aria-label="Подключение K1">
-        <p id="k1-profile-message" role="status"></p>
-        <div id="k1-robots" class="k1-robots" role="group" aria-label="Сохранённые роботы"></div>
-        <form id="k1-profile-form" hidden>
-          <select id="k1-profile" aria-label="Выбранный робот" hidden></select>
-          <button type="submit" class="primary">Подключиться</button>
-          <button type="button" id="k1-ssh-connect" hidden>Подключиться по SSH</button>
-        </form>
-        <button id="k1-stop" type="button" hidden>Отключиться</button>
-        <button id="k1-simulator" type="button" aria-haspopup="dialog" aria-controls="simulator-dialog" hidden>Симулятор</button>
-        <button id="simulator-stop" type="button" hidden>Выключить</button>
-        <button id="preview" type="button">Открыть демо</button>
-      </div>
-
-    </aside>
     <main>
-      <nav class="tabs" aria-label="Рабочая область"><button data-page="dashboard">Booster K1</button><button data-page="behavior-map">Карта поведения</button><button type="button" id="appearance-open" aria-label="Оформление" title="Оформление">Оформление</button></nav>
+      <header class="console-bar">
+        <div class="source-bar">
+          <button type="button" id="source-toggle" popovertarget="connection" aria-label="Источник">${icon("source")}Источник ${icon("down")}</button>
+          <aside id="connection" class="sidebar k1-sidebar" popover aria-label="Источники данных">
+            <button id="k1-simulator" type="button" aria-haspopup="dialog" aria-controls="simulator-dialog" hidden>${icon("simulator")}Симулятор K1</button>
+            <button id="demo" type="button" aria-pressed="false">${icon("demo")}Открыть демо</button>
+            <div class="source-section">
+              <strong>Роботы K1</strong>
+              <button class="robot" id="robot" type="button" aria-haspopup="dialog" aria-controls="k1-new-dialog" aria-label="Новый робот" title="Добавить робота или изменить список"><img class="robot-icon" src="${k1HeadIcon}" width="18" height="18" alt="" />Новый робот</button>
+            </div>
+            <p id="k1-profile-message" role="status"></p>
+            <div id="k1-robots" class="k1-robots" role="group" aria-label="Сохранённые роботы"></div>
+            <form id="k1-profile-form" hidden>
+              <select id="k1-profile" aria-label="Выбранный робот" hidden></select>
+              <button type="submit" class="primary">Подключиться</button>
+              <button type="button" id="k1-ssh-connect" hidden>Подключиться по SSH</button>
+            </form>
+          </aside>
+          <button id="state" type="button" popovertarget="session-details">Нет подключения</button>
+          <section id="session-details" popover aria-label="Состояние источника"></section>
+          <button id="k1-stop" type="button" hidden>Отключиться</button>
+          <button id="simulator-stop" type="button" hidden>Выключить</button>
+        </div>
+        <nav class="tabs" aria-label="Рабочая область">
+          <button data-page="dashboard">${icon("dashboard")}Booster K1</button>
+          <button data-page="behavior-map">${icon("behavior")}Карта поведения</button>
+          <button type="button" id="appearance-open" aria-label="Оформление" title="Оформление">${icon("appearance")}</button>
+        </nav>
+      </header>
       <section id="dashboard">
         <header class="toolbar">
           <label data-web-layout-menu>Раскладка <select id="layouts" aria-label="Выбрать раскладку"></select></label>
@@ -35,8 +46,7 @@ export const shellMarkup = `
           <button data-web-layout-menu id="delete" hidden>Удалить раскладку</button>
           <select data-web-layout-menu id="add" aria-label="Добавить панель"></select>
           <span class="space"></span>
-          <button data-web-layout-menu id="demo" aria-pressed="false">Демо</button>
-          <details class="backup" id="backup"><summary>Резервная копия</summary><div><button data-web-layout-menu id="export">Экспорт JSON</button><button data-web-layout-menu id="import">Импорт JSON</button><select id="raw-copies" aria-label="Исходный файл раскладок" hidden></select><button id="export-raw" hidden>Скачать исходник</button></div></details>
+          <details class="backup" id="backup"><summary>${icon("backup")}Резервная копия</summary><div><button data-web-layout-menu id="export">Экспорт JSON</button><button data-web-layout-menu id="import">Импорт JSON</button><select id="raw-copies" aria-label="Исходный файл раскладок" hidden></select><button id="export-raw" hidden>Скачать исходник</button></div></details>
           <input type="file" id="file" accept=".json,application/json" hidden />
         </header>
         <div class="canvas" id="canvas"><div id="dock"></div></div>
@@ -45,28 +55,30 @@ export const shellMarkup = `
       ${behaviorMapPage}
     </main>
   </div>
-  <footer><span class="led"></span><span id="state">Нет подключения</span><span id="notice" role="status"></span>${dualSenseIndicator}</footer>
+  <footer><span id="notice" role="status"></span><span class="input-state">Джойстики · команды отключены</span>${dualSenseIndicator}</footer>
   ${appearanceMarkup}
   <dialog id="simulator-dialog" aria-labelledby="simulator-title">
     <form method="dialog">
-      <h2 id="simulator-title">Симулятор K1</h2>
-      <p id="simulator-intro">Локальный стенд с камерой и полем. При выходе из PAcmaHS он остановится.</p>
-      <p id="simulator-build" hidden>Первая загрузка без кэша Docker: ориентировочно 200–300 МБ. Нужен интернет. При наличии кэша объём будет меньше. После загрузки Docker соберёт образ.</p>
-      <p id="simulator-busy" hidden>Сначала отключи текущий источник, чтобы запустить новый стенд.</p>
+      <h2 id="simulator-title">${icon("simulator")}Симулятор K1</h2>
+      <p id="simulator-intro">Локальный стенд с камерой и полем работает до выхода из PAcmaHS.</p>
+      <p id="simulator-build" hidden>Docker загрузит ориентировочно 200–300 МБ и соберёт образ. Нужен интернет. С кэшем объём загрузки меньше.</p>
+      <p id="simulator-busy" hidden>Чтобы начать локальный матч, отключи текущий источник.</p>
+      <p id="simulator-demo" hidden>Для настройки матча нужно выйти из демо. Симулятор останется выключенным.</p>
       <div id="simulator-match">
         <p id="sim-format-label">Формат</p>
         <div id="sim-formats" role="group" aria-labelledby="sim-format-label"></div>
-        <p><span id="sim-workers-label">Рабочие роботы</span><output id="sim-worker-count" aria-label="Количество рабочих роботов"></output></p>
+        <p><span id="sim-workers-label">Роботы с контроллером</span><span id="sim-lineup" aria-hidden="true"></span><output id="sim-worker-count" aria-label="Количество роботов с контроллером"></output></p>
         <div id="sim-workers" role="group" aria-labelledby="sim-workers-label"></div>
-        <small>Рабочий робот запускает встроенный контроллер симулятора. Статичный только удерживает позу.</small>
+        <small>Остальные роботы удерживают позу.</small>
       </div>
       <div>
         <button id="simulator-cancel" value="cancel">Отмена</button>
-        <button id="simulator-start" value="start" class="primary" autofocus>Запустить</button>
-        <button id="simulator-prepare" value="prepare" class="primary" hidden>Подготовить и запустить</button>
+        <button id="simulator-configure" value="configure" class="primary" hidden>Выйти из демо и настроить симулятор</button>
+        <button id="simulator-start" value="start" class="primary" autofocus>Запустить матч</button>
+        <button id="simulator-prepare" value="prepare" class="primary" hidden>Запустить после подготовки</button>
       </div>
       <section>
-        <p>Стенд уже работает на <code>127.0.0.1:8765</code>? Можно подключиться только для чтения телеметрии.</p>
+        <p><code>127.0.0.1:8765</code><br>Только чтение телеметрии</p>
         <button id="simulator-connect" value="connect">Подключить внешний стенд</button>
       </section>
     </form>

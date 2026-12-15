@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
   changedScopes,
+  rustSuites,
+  confirmedPr,
+  waitForPrChecks,
+  fullPrWorkflows,
+  ranScopePlanner,
   dispatch,
   pushPaths,
   scopedFiles,
@@ -14,8 +25,14 @@ import {
 
 test("isolated UI, simulator, DualSense, robot and package changes have bounded scope", () => {
   for (const [file, expected] of [
-    ["src/workspace.css", ["ui", "simUi"]],
+    ["src/workspace.css", ["ui"]],
     ["src/sim-field.ts", ["sim"]],
+    ["src/sim3d/window.ts", ["sim"]],
+    ["src/sim3d/Three-LICENSE.txt", ["installer"]],
+    ["simulator-3d.html", ["sim"]],
+    ["src/sim-3d-renderer.ts", ["sim"]],
+    ["public/sim-3d/k1.glb", ["sim"]],
+    ["tests/k1-sim-3d.browser.mjs", ["sim"]],
     ["sim/k1/world.hpp", ["sim"]],
     ["src-tauri/src/k1_sim/runtime.rs", ["sim"]],
     ["src-tauri/src/k1_bootstrap.rs", ["k1"]],
@@ -35,7 +52,7 @@ test("isolated UI, simulator, DualSense, robot and package changes have bounded 
       "sim/k1/main.cpp",
       "src/dualsense.ts",
     ]),
-    ["ui", "dualsense", "sim", "simUi"],
+    ["ui", "dualsense", "sim"],
   );
 });
 
@@ -51,6 +68,7 @@ test("shared or unknown changes are conservative and docs-only changes run no su
   );
   for (const file of [
     "package-lock.json",
+    "scripts/verify-frontend.mjs",
     "src-tauri/src/main.rs",
     "Makefile",
     "tests/browser-fixture.mjs",
@@ -61,16 +79,21 @@ test("shared or unknown changes are conservative and docs-only changes run no su
   }
   assert.equal(dispatch([]).code, false);
   assert.equal(dispatch(["ui"]).rust, false);
-  assert.equal(dispatch(["dualsense"]).simulator, false);
+  assert.equal(dispatch(["sim"]).code, true);
+  assert.equal(dispatch(["sim"]).browser, true);
+  assert.equal(dispatch(["sim"]).rust, true);
   assert.equal(dispatch(["sim"]).reader, false);
+  assert.equal(dispatch(["sim"]).installer, false);
   assert.equal(dispatch(["all"]).installer, true);
 });
 
-test("scoped runner uses component suites while the full plan includes every test", () => {
+test("the full plan and simulator pushes cover offline simulation without live panels", () => {
   const tests = [
     "k1-layout.browser.mjs",
     "dualsense.browser.mjs",
     "k1-simulator.browser.mjs",
+    "k1-sim-3d.browser.mjs",
+    "k1-sim-controllers.test.mjs",
     "k1-bootstrap.browser.mjs",
     "ci-failure-summary.test.mjs",
     "k1-layout.test.mjs",
@@ -80,14 +103,36 @@ test("scoped runner uses component suites while the full plan includes every tes
     "dualsense.browser.mjs",
   ]);
   assert.deepEqual(scopedFiles(tests, "browser", ["sim"]), [
+    "k1-sim-3d.browser.mjs",
     "k1-simulator.browser.mjs",
   ]);
   assert.deepEqual(scopedFiles(tests, "browser", ["k1"]), [
     "k1-bootstrap.browser.mjs",
   ]);
   assert.deepEqual(scopedFiles(tests, "unit", ["ui"]), ["k1-layout.test.mjs"]);
-  assert.equal(scopedFiles(tests, "browser", ["all"]).length, 4);
-  assert.equal(scopedFiles(tests, "unit", ["all"]).length, 2);
+  assert.equal(scopedFiles(tests, "browser", ["all"]).length, 5);
+  assert.equal(scopedFiles(tests, "unit", ["all"]).length, 3);
+  const files = readdirSync(new URL(".", import.meta.url));
+  for (const scopes of [["all"], ["sim"]]) {
+    const units = scopedFiles(files, "unit", scopes);
+    const browser = scopedFiles(files, "browser", scopes);
+    for (const file of [
+      "k1-sim-controllers.test.mjs",
+      "k1-simulator.test.mjs",
+      "k1-simulator-3d-assets.test.mjs",
+      "k1-simulator-3d-package.test.mjs",
+    ])
+      assert.ok(units.includes(file), file);
+    for (const file of [
+      "k1-sim-3d-renderer.browser.mjs",
+      "k1-sim-3d.browser.mjs",
+      "k1-sim-field.browser.mjs",
+      "k1-sim-mode.browser.mjs",
+      "k1-simulator.browser.mjs",
+    ])
+      assert.ok(browser.includes(file), file);
+    assert.ok(![...units, ...browser].includes("k1-simulator.panels.mjs"));
+  }
 });
 
 test("uses the entire push, a dev merge base on first push, and both sides of renames", (t) => {
@@ -150,12 +195,7 @@ test("PR test workflows have no path filter and push calls their reusable jobs",
       new URL("../.github/workflows/" + name + ".yml", import.meta.url),
       "utf8",
     ).split("\npermissions:")[0];
-  for (const name of [
-    "pr-check",
-    "k1-soccer",
-    "k1-windows-reader",
-    "installer-preview",
-  ]) {
+  for (const name of ["pr-check", "k1-windows-reader", "installer-preview"]) {
     const trigger = workflow(name);
     assert.match(trigger, /pull_request:\n    branches: \[dev, main\]/, name);
     assert.doesNotMatch(trigger, /paths(?:-ignore)?:/, name);
@@ -164,41 +204,185 @@ test("PR test workflows have no path filter and push calls their reusable jobs",
   assert.match(workflow("code-tests"), /default: '\["all"\]'/);
 });
 
-test("shared simulator UI gets browser coverage without invoking Rust or Docker", () => {
-  const scopes = changedScopes(["src/workspace.css"]);
-  assert.equal(dispatch(scopes).browser, true);
-  assert.equal(dispatch(scopes).simulator, false);
-  assert.equal(dispatch(scopes).rust, false);
-  assert.deepEqual(
-    scopedFiles(
-      ["k1-layout.browser.mjs", "k1-simulator.browser.mjs"],
-      "browser",
-      scopes,
-    ),
-    ["k1-layout.browser.mjs", "k1-simulator.browser.mjs"],
+test("the Linux WebKit image matches the lockfile and Mac layout shares the code runner", () => {
+  const source = readFileSync(
+    new URL("../.github/workflows/code-tests.yml", import.meta.url),
+    "utf8",
   );
-  assert.deepEqual(scopedFiles(["k1-simulator.test.mjs"], "unit", scopes), []);
+  const lock = JSON.parse(
+    readFileSync(new URL("../package-lock.json", import.meta.url)),
+  );
+  const version = lock.packages["node_modules/playwright"].version;
+  assert.ok(
+    source.includes(`mcr.microsoft.com/playwright:v${version}-noble@sha256:`),
+  );
+  assert.doesNotMatch(source, /playwright install --with-deps/);
+  const [code, linux, windows] = source.split(
+    /\n  layout-(?:linux|windows):\n/,
+  );
+  assert.match(code, /macos-15/);
+  assert.match(code, /inputs\.browser && runner\.os == 'macOS'/);
+  assert.match(code, /PACMAHS_BROWSER: webkit/);
+  assert.match(linux, /runs-on: ubuntu-24\.04/);
+  assert.match(linux, /PACMAHS_BROWSER: webkit/);
+  assert.doesNotMatch(linux, /playwright install|apt-get/);
+  assert.match(windows, /runs-on: windows-2022/);
+  assert.match(windows, /PACMAHS_BROWSER: chromium/);
+  for (const job of [code, linux, windows]) {
+    assert.match(job, /if: inputs\.browser/);
+    assert.match(job, /node scripts\/ci-test-scope\.mjs browser/);
+  }
 });
 
-test("real simulator checks run once and only from the dedicated workflow", () => {
-  const read = (file) =>
-    readFileSync(
-      new URL("../.github/workflows/" + file + ".yml", import.meta.url),
-      "utf8",
-    );
-  assert.doesNotMatch(read("code-tests"), /make [^\n]*sim-/);
-  assert.match(
-    read("push-check"),
-    /if: needs\.scope\.outputs\.simulator == 'true'\n[\s\S]*?uses: \.\/\.github\/workflows\/k1-soccer\.yml/,
+test("CI does not download the simulator, and the local entry points are unchanged", () => {
+  const workflows = new URL("../.github/workflows/", import.meta.url);
+  const localMakefile = readFileSync(
+    new URL("../Makefile", import.meta.url),
+    "utf8",
   );
-  const sim = read("k1-soccer");
-  for (const target of [
-    "sim-smoke",
-    "sim-movement",
-    "sim-odometry",
-    "sim-test",
-    "sim-measure",
-    "sim-panels",
-  ])
-    assert.match(sim, new RegExp("\\b" + target + "\\b"));
+  const names = readdirSync(workflows).filter((name) => /\.ya?ml$/.test(name));
+  assert.ok(!names.includes("k1-soccer.yml"));
+  for (const name of names) {
+    const source = readFileSync(new URL(name, workflows), "utf8");
+    assert.doesNotMatch(
+      source,
+      /k1-soccer|pacmahs-k1:sim|sim\/k1\/|\bmake sim-|\bnpm run test:sim/,
+      name,
+    );
+  }
+  for (const target of ["sim-test", "sim-panels", "sim-loop", "sim-vision"])
+    assert.match(localMakefile, new RegExp("^" + target + ":", "m"));
+  // Live Rust cases are #[ignore] and require an explicit local --ignored run.
+  assert.deepEqual(rustSuites(["all"]), [[]]);
+  assert.deepEqual(rustSuites(["sim"]), [
+    ["--lib", "k1::"],
+    ["--bin", "pacmahs", "k1_sim::"],
+  ]);
+  assert.deepEqual(rustSuites(["k1", "sim"]), rustSuites(["k1"]));
+});
+
+function prFixture() {
+  const repo = "org/app";
+  const branch = "feat/field";
+  const sha = "a".repeat(40);
+  const ownRepo = { full_name: repo };
+  const pr = {
+    number: 7,
+    state: "open",
+    head: { ref: branch, sha, repo: ownRepo },
+    base: { ref: "dev", repo: ownRepo },
+  };
+  const good = fullPrWorkflows.map((file) => ({
+    event: "pull_request",
+    head_sha: sha,
+    path: ".github/workflows/" + file,
+    pull_requests: [{ number: pr.number }],
+  }));
+  const query = (pulls, workflow_runs) => async (path, params) => {
+    if (path === "/pulls") {
+      assert.equal(params.head, "org:feat/field");
+      return pulls;
+    }
+    assert.equal(path, "/actions/runs");
+    assert.equal(params.head_sha, sha);
+    return { workflow_runs };
+  };
+  return { repo, branch, sha, pr, good, query };
+}
+
+test("push skips only when the exact open PR has all of its checks registered", async () => {
+  const { repo, branch, sha, pr, good, query } = prFixture();
+  assert.equal(await confirmedPr(repo, branch, sha, query([pr], good)), 7);
+  for (const pulls of [
+    [],
+    [{ ...pr, state: "closed" }],
+    [{ ...pr, base: { ...pr.base, ref: "feature" } }],
+    [{ ...pr, head: { ...pr.head, repo: { full_name: "fork/app" } } }],
+    [{ ...pr, head: { ...pr.head, sha: "b".repeat(40) } }],
+  ]) {
+    assert.equal(
+      await confirmedPr(repo, branch, sha, query(pulls, good)),
+      null,
+    );
+  }
+  for (const runs of [
+    [],
+    good.slice(1),
+    good.map((run) => ({ ...run, event: "push" })),
+    good.map((run) => ({ ...run, pull_requests: [{ number: 99 }] })),
+    good.map((run) => ({ ...run, conclusion: "cancelled" })),
+  ]) {
+    assert.equal(await confirmedPr(repo, branch, sha, query([pr], runs)), null);
+  }
+  assert.equal(
+    await confirmedPr(repo, branch, sha, async () => {
+      throw new Error("GitHub unavailable");
+    }),
+    null,
+  );
+});
+
+test("wait for PR registration and stop polling as soon as the last workflow appears", async () => {
+  const { repo, branch, sha, pr, good, query } = prFixture();
+  const delays = [];
+  const result = await waitForPrChecks(
+    repo,
+    branch,
+    sha,
+    (path, params) =>
+      query(
+        delays.length ? [pr] : [],
+        delays.length === 1 ? good.slice(0, 2) : good,
+      )(path, params),
+    (ms) => delays.push(ms),
+  );
+  assert.equal(result, pr.number);
+  assert.deepEqual(delays, [5000, 10000]);
+  assert.equal(
+    await waitForPrChecks(repo, branch, sha, query([pr], good), assert.fail),
+    pr.number,
+  );
+});
+
+test("keep the push plan after the last poll if coverage is incomplete or unknown", async () => {
+  const { repo, branch, sha, pr, good, query } = prFixture();
+  for (const lookup of [
+    query([], []),
+    query([pr], good.slice(0, 2)),
+    query(
+      [pr],
+      good.map((run) => ({ ...run, head_sha: "b".repeat(40) })),
+    ),
+    async () => {
+      throw new Error("offline");
+    },
+  ]) {
+    const delays = [];
+    assert.equal(
+      await waitForPrChecks(repo, branch, sha, lookup, (ms) => delays.push(ms)),
+      null,
+    );
+    assert.deepEqual(delays, [5000, 10000, 15000]);
+  }
+  for (const target of ["dev", "main"])
+    assert.equal(
+      await waitForPrChecks(repo, target, sha, assert.fail, assert.fail),
+      null,
+    );
+});
+
+test("a push that skipped its planner cannot become a verified diff baseline", () => {
+  const job = {
+    name: "Select affected components",
+    steps: [{ name: "Plan checks from the Git diff", conclusion: "success" }],
+  };
+  assert.equal(ranScopePlanner([job]), true);
+  assert.equal(ranScopePlanner([]), false);
+  assert.equal(ranScopePlanner([{ ...job, steps: [] }]), false);
+  assert.equal(
+    ranScopePlanner([
+      { ...job, steps: [{ ...job.steps[0], conclusion: "skipped" }] },
+    ]),
+    false,
+  );
 });

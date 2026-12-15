@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { workspaceBrowser } from "./browser-fixture.mjs";
+import { workspaceBrowser, openDemo } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
 const id = '[data-panel="behavior"]';
@@ -75,7 +75,7 @@ test("compact gameplay panel is opt-in, persists only after adding and distingui
     await panel.waitFor();
     assert.match(await source.textContent(), /Нет данных/);
     const before = await img.getAttribute("aria-label");
-    await page.locator("#demo").click();
+    await openDemo(page);
     await panel.getByText("Демо · пример игрового состояния").waitFor();
     assert.notEqual(await img.getAttribute("aria-label"), before);
     assert.equal(await img.getAttribute("width"), "380");
@@ -148,7 +148,7 @@ test("map hover follows the nested path in full and compact views without changi
     await page.locator("#layouts").selectOption("p:2");
     await page.locator("#add").selectOption("behavior");
     await page.locator('[data-panel="motors"] .close').click();
-    await page.locator("#demo").click();
+    await openDemo(page);
     await page.getByText("Демо · пример игрового состояния").waitFor();
     const compact = page.locator(`${id} svg.behavior-map-art`);
     for (const art of [full, compact]) {
@@ -206,7 +206,7 @@ test("map hover follows the nested path in full and compact views without changi
     ]);
     assert.equal(await selected.getAttribute("fill"), fill);
     assert.deepEqual(await compact.boundingBox(), bounds);
-    await page.locator("#robot").hover();
+    await page.locator("#source-toggle").hover();
     assert.deepEqual(await hovered(compact), []);
   } finally {
     await page.close();

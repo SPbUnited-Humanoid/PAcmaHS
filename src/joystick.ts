@@ -38,8 +38,8 @@ export function joystickMarkup(
   return `<div class="joystick" data-controller="${kind}">
     <label class="joystick-mode">Режим
       <select aria-label="${kind === "motion" ? "Режим движения" : "Режим головы"}">
-        <option value="spring">Возврат в 0</option>
-        <option value="fixed">Фиксированный</option>
+        <option value="spring">Возврат в центр</option>
+        <option value="fixed">Фиксация</option>
       </select>
     </label>
     <div class="joystick-pads">
@@ -52,7 +52,7 @@ export function joystickMarkup(
           `<div><dt>${axis}</dt><dd data-axis="${axis}">0.00</dd></div>`,
       )
       .join("")}</dl>
-    <div class="joystick-note">Ввод −1…1 · команды отключены
+    <div class="joystick-note">Ввод −1…1
       ${kind === "head" ? `<div data-head-feedback${feedback ? "" : " hidden"}>${feedback ? formatHeadFeedback(feedback) : ""}</div>` : ""}
     </div>
   </div>`;

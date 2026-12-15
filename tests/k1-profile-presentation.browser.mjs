@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { workspaceBrowser } from "./browser-fixture.mjs";
+import { workspaceBrowser, openSources } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
 test("duplicate K1 names retain the selected ID and long names fit a small window", async () => {
@@ -46,7 +46,8 @@ test("duplicate K1 names retain the selected ID and long names fit a small windo
       };
     });
     await page.goto(fixture.url);
-    const sidebar = page.locator("#connection");
+    const sidebar = page.locator("#source-toggle");
+    await openSources(page);
     const dialog = page.locator("#k1-new-dialog");
     assert.equal(await sidebar.isVisible(), true);
     assert.equal(await dialog.isVisible(), false);
@@ -63,6 +64,7 @@ test("duplicate K1 names retain the selected ID and long names fit a small windo
       .click();
     assert.equal(await sidebar.isVisible(), true);
     await page.getByRole("button", { name: "Booster K1", exact: true }).click();
+    await openSources(page);
     await page.locator(`[data-k1-profile-id="${"red"}"]`).click();
     const fits = () =>
       page
@@ -91,9 +93,10 @@ test("duplicate K1 names retain the selected ID and long names fit a small windo
         ),
     );
     assert.equal(await sidebar.isVisible(), true);
+    await openSources(page);
     assert.ok(await fits(), "the full active profile name must wrap");
     assert.match(
-      await page.locator("#k1-profile-message").textContent(),
+      await page.locator("#session-details").textContent(),
       /red.*W{80}/,
     );
   } finally {

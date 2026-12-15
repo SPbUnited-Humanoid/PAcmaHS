@@ -11,6 +11,7 @@ type Mode = "active" | "static";
 type Robot = Point & {
   id: string;
   yaw: number;
+  generation?: number;
   active: boolean; // Telemetry source, not the mode of its simulator process.
   team: Team;
   mode: Mode;
@@ -40,17 +41,37 @@ function describe(r: Robot) {
 }
 const modeOptions = `<option value="static">${modeLabels.static}</option><option value="active">${modeLabels.active}</option>`;
 
+const cameraRates = [5, 10, 15, 20, 25, 30];
+const speeds = [25, 50, 100, 150, 200];
+const decimal = new Intl.NumberFormat("ru", { maximumFractionDigits: 2 });
+const times = (number: number) => "×" + decimal.format(number);
+const slowHint =
+  "Симуляция медленнее заданной: не хватает времени на физику и рендер. Запланированные кадры не пропускаются. Снизьте скорость симуляции.";
+
+type Timing = {
+  cameraFps: number;
+  speedPercent: number;
+  actualFps: number | null;
+  actualFactor: number | null;
+  limited: boolean;
+  camera: boolean;
+};
+
 export type WorldSnapshot = {
   field: { length: number; width: number };
   robots: Robot[];
   ball: Point;
   robotCount: { min: number; max: number };
   telemetrySource?: SimulatorPlayer;
+  timing?: Timing;
+  matchEpoch?: number;
+  paused?: boolean;
   presets: { id: string; label: string }[];
 };
 
-export type SimRequest =
+type FieldAction =
   | { type: "snapshot" }
+  | { type: "setTiming"; cameraFps: number; speedPercent: number }
   | ({ type: "configureMatch" } & MatchConfig)
   | { type: "addRobot"; team: Team; mode: Mode }
   | { type: "removeRobot"; id: string }
@@ -60,7 +81,13 @@ export type SimRequest =
   | { type: "applyPreset"; id: string }
   | { type: "resetRobot"; id: string };
 
+export type SimRequest = FieldAction & {
+  matchEpoch?: number;
+  expectedGeneration?: number;
+};
+
 export type SimFieldHandle = {
+  setSceneAvailable(available: boolean): void;
   refresh(): void;
   setPaused(paused: boolean): void;
   dispose(): void;
@@ -68,10 +95,19 @@ export type SimFieldHandle = {
 
 const markup = `
   <div class="sim-field-heading">
-    <strong>Поле</strong>
+    <span class="sim-field-title"><strong>Поле</strong><span class="sim-field-pause" role="status" title="Продолжить матч можно в 3D-окне"></span></span>
     <output aria-label="Роботов в командах"><span data-team="blue"></span><span data-team="red"></span></output>
   </div>
   <div class="sim-field-body" hidden>
+    <div class="sim-timing" aria-label="Темп симулятора" hidden>
+      <label>Скорость <select data-sim-speed aria-label="Скорость симуляции">
+        ${speeds.map((speed) => `<option value="${speed}">${times(speed / 100)}</option>`).join("")}
+      </select></label>
+      <div class="sim-timing-rate">
+        <output data-sim-rate aria-label="Фактическая скорость симуляции и FPS камеры"></output>
+        <span class="sim-timing-warning" tabindex="0" aria-label="${slowHint}" title="${slowHint}" hidden>⚠ Темп ниже заданного</span>
+      </div>
+    </div>
     <div class="sim-field-team" role="group" aria-label="Новый робот">
       <select aria-label="Команда нового робота" title="Команда нового робота">
         <option value="blue">Синие</option><option value="red">Красные</option>
@@ -123,6 +159,14 @@ const reasons = new Map([
   ["Position outside the placement area", "Выбери точку в пределах поля."],
   ["No clear starting position", "Нет свободной стартовой позиции."],
   ["Unknown simulated robot", "Этого робота уже нет на поле."],
+  [
+    "Simulation match changed; refresh the scene",
+    "Матч изменился. Повтори действие.",
+  ],
+  [
+    "Simulated robot changed; refresh the scene",
+    "Робот изменился. Повтори действие.",
+  ],
   ["Unknown formation", "Расстановка недоступна."],
   ["Team already has three K1s", "В этой команде уже три робота."],
   [
@@ -236,6 +280,7 @@ type Gesture = {
 export function mountSimField(
   host: HTMLElement,
   request: (request: SimRequest) => Promise<WorldSnapshot>,
+  openScene?: () => Promise<void>,
 ): SimFieldHandle {
   const root = document.createElement("section");
   root.className = "sim-field";
@@ -244,6 +289,7 @@ export function mountSimField(
   host.append(root);
   const el = (selector: string) => root.querySelector<HTMLElement>(selector)!;
   const body = el(".sim-field-body");
+  const pauseIndicator = el(".sim-field-pause");
   const blueCount = el('output [data-team="blue"]');
   const redCount = el('output [data-team="red"]');
   const pitch = el(".sim-field-pitch");
@@ -257,10 +303,50 @@ export function mountSimField(
   const loading = el(".sim-field-loading");
   const [add, remove, reset, apply] = root.querySelectorAll("button");
   const [team, initial, objects, mode, presets] =
-    root.querySelectorAll("select");
+    root.querySelectorAll<HTMLSelectElement>("select:not([data-sim-speed])");
+  const timingRow = el(".sim-timing");
+  const actual = el("[data-sim-rate]");
+  const warning = el(".sim-timing-warning");
+  const speed = root.querySelector<HTMLSelectElement>("[data-sim-speed]")!;
+
   const markers = new Map<string, HTMLButtonElement>();
   const events = new AbortController();
   const { signal } = events;
+  let opening = false;
+  let sceneAvailable = false;
+  let updateSceneButton = () => {};
+  if (openScene) {
+    const scene = document.createElement("button");
+    scene.type = "button";
+    scene.className = "sim-field-open-scene";
+    scene.textContent = "Открыть 3D-сцену";
+    scene.title = "Открыть текущий матч в отдельном 3D-окне";
+    scene.hidden = true;
+    updateSceneButton = () => {
+      scene.hidden = !sceneAvailable;
+      scene.disabled = opening;
+      scene.toggleAttribute("aria-busy", opening);
+    };
+    el(".sim-field-heading").append(scene);
+    scene.addEventListener(
+      "click",
+      async () => {
+        if (!sceneAvailable || opening || signal.aborted) return;
+        alert.textContent = "";
+        opening = true;
+        updateSceneButton();
+        try {
+          await openScene();
+        } catch (error) {
+          if (!signal.aborted) alert.textContent = reason(error);
+        } finally {
+          opening = false;
+          if (!signal.aborted) updateSceneButton();
+        }
+      },
+      { signal },
+    );
+  }
   let world: WorldSnapshot | undefined;
   let selected = "";
   let drag: Gesture | undefined;
@@ -323,7 +409,41 @@ export function mountSimField(
     if (coords.textContent !== values) coords.textContent = values;
   }
 
+  function renderTiming(timing: Timing | undefined) {
+    const valid =
+      timing &&
+      speeds.includes(timing.speedPercent) &&
+      cameraRates.includes(timing.cameraFps) &&
+      typeof timing.camera === "boolean" &&
+      typeof timing.limited === "boolean";
+    timingRow.hidden = !valid;
+    root.toggleAttribute("data-has-timing", !!valid);
+    if (!valid) return;
+    const requested = editing?.type === "setTiming" ? editing : timing;
+    if (+speed.value !== requested.speedPercent)
+      speed.value = String(requested.speedPercent);
+    speed.setAttribute("aria-disabled", String(!!editing));
+    warning.hidden = !timing.limited;
+    timingRow.classList.toggle("limited", timing.limited);
+    const validMetric = (n: unknown): n is number =>
+      typeof n === "number" && Number.isFinite(n) && n >= 0;
+    const rate = validMetric(timing.actualFps)
+      ? decimal.format(timing.actualFps)
+      : "—";
+    const factor = validMetric(timing.actualFactor)
+      ? times(timing.actualFactor)
+      : "—";
+    update(
+      actual,
+      timing.camera
+        ? `Камера: ${rate} FPS · факт. ${factor}`
+        : `Камера выключена · факт. ${factor}`,
+    );
+    timingRow.title = timing.limited ? slowHint : "";
+  }
+
   function render() {
+    update(pauseIndicator, world?.paused === true ? "Пауза" : "");
     body.hidden = !world;
     body.setAttribute("aria-busy", String(!!editing));
     if (!world) {
@@ -331,6 +451,7 @@ export function mountSimField(
       return;
     }
     const { robots, field, robotCount, ball } = world;
+    renderTiming(world.timing);
     if (!position(world, selected))
       selected = robots.find((robot) => robot.active)!.id;
     const items = robots.map((robot) => ({
@@ -487,6 +608,25 @@ export function mountSimField(
 
   function edit(command: SimRequest) {
     if (!world || editing || signal.aborted || paused || drag) return;
+    // Pin the action to the world the operator actually saw, not whatever
+    // a poll returns while an edit is queued. A second window can replace a
+    // robot with the same number or reset the whole match in the meantime.
+    const { matchEpoch } = world;
+    if (Number.isSafeInteger(matchEpoch)) {
+      if ("id" in command && command.type !== "applyPreset") {
+        const { id } = command;
+        const expectedGeneration = world.robots.find(
+          (robot) => robot.id === id,
+        )?.generation;
+        if (!Number.isSafeInteger(expectedGeneration)) {
+          alert.textContent = "Робот изменился. Повтори действие.";
+          return;
+        }
+        command = { ...command, matchEpoch, expectedGeneration };
+      } else {
+        command = { ...command, matchEpoch };
+      }
+    }
     editing = command;
     pending = command;
     clearFeedback();
@@ -727,6 +867,13 @@ export function mountSimField(
     if (editing || selected === "ball" || paused || drag) return render();
     edit({ type: "setRobotMode", id: selected, mode: mode.value as Mode });
   };
+  speed.onchange = () => {
+    if (!world?.timing || editing || paused || drag) return render();
+    const cameraFps = world.timing.cameraFps;
+    const speedPercent = Number(speed.value);
+    if (cameraRates.includes(cameraFps) && speeds.includes(speedPercent))
+      edit({ type: "setTiming", cameraFps, speedPercent });
+  };
   onCommand(remove, () => ({ type: "removeRobot", id: selected }));
   onCommand(add, () => ({
     type: "addRobot",
@@ -737,6 +884,10 @@ export function mountSimField(
   onCommand(reset, () => ({ type: "resetRobot", id: selected }));
   void pump();
   return {
+    setSceneAvailable(available) {
+      sceneAvailable = available;
+      updateSceneButton();
+    },
     refresh: () => void pump(),
     setPaused(value) {
       if (signal.aborted || paused === value) return;
@@ -756,3 +907,9 @@ export function mountSimField(
     },
   };
 }
+
+export {
+  isValid as isValidWorld,
+  reason as simulatorReason,
+  options as setOptions,
+};

@@ -2,7 +2,12 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const failed = new Set(["failure", "timed_out", "action_required"]);
+const unsuccessful = new Set([
+  "failure",
+  "timed_out",
+  "action_required",
+  "cancelled",
+]);
 const clean = (line) =>
   String(line)
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
@@ -43,7 +48,7 @@ export function diagnostics(log, step) {
     ) {
       items.push({ line, priority: 1 });
     } else if (
-      /^(?:at\s+assertGeometry\b|assert\(|-->\s+[^ ]+:\d+|Expected:|Received:)/.test(
+      /^(?:at\s+assertGeometry\b|assert\(|-->\s+[^ ]+:\d+|Expected:|Received:|(?:locator|page)\.\w+: Timeout|-\s+waiting for locator\()/.test(
         line,
       )
     ) {
@@ -62,9 +67,38 @@ function inline(value) {
     .slice(0, 220);
 }
 
-export async function makeSummary(jobs, logs, runUrl) {
+// Annotations can contain untrusted build output. Only render known reasons,
+// never arbitrary text or the user/branch named in a cancellation notice.
+function interruption(job, annotations) {
+  const messages = annotations.map((entry) => entry.message ?? "").join("\n");
+  if (/higher priority waiting request|superseded by/i.test(messages))
+    return "A newer run superseded this one.";
+  if (/run was cancel+ed by @/i.test(messages))
+    return "The run was cancelled manually.";
+  if (/job was not acquired by Runner/i.test(messages))
+    return /capacity constraints/i.test(messages)
+      ? "GitHub reported limited runner capacity. No steps ran."
+      : "GitHub could not assign a runner. No steps ran.";
+  const limit = messages.match(
+    /exceeded the maximum execution time of ([0-9hms]+)/i,
+  );
+  if (limit) return "The job exceeded its time limit of " + limit[1] + ".";
+  if (job.conclusion === "timed_out") return "The job exceeded its time limit.";
+  if (job.conclusion === "cancelled" && !job.steps?.length)
+    return job.runner_id === 0
+      ? "Cancelled before a runner was assigned. No steps ran."
+      : "GitHub reported a cancellation without step details.";
+  return null;
+}
+
+export async function makeSummary(
+  jobs,
+  logs,
+  runUrl,
+  annotations = async () => [],
+) {
   const lines = ["## CI failure summary", ""];
-  const bad = jobs.filter((job) => failed.has(job.conclusion));
+  const bad = jobs.filter((job) => unsuccessful.has(job.conclusion));
   if (!bad.length) {
     return lines
       .concat(
@@ -81,9 +115,31 @@ export async function makeSummary(jobs, logs, runUrl) {
       "### " + inline(job.name) + " · " + inline(job.conclusion),
       "",
       ...(Number.isSafeInteger(id) && id > 0
-        ? ["[Open job log](" + runUrl + "/job/" + id + ")", ""]
+        ? ["[Open job](" + runUrl + "/job/" + id + ")", ""]
         : []),
     );
+    const steps = (job.steps ?? []).filter((step) =>
+      unsuccessful.has(step.conclusion),
+    );
+    const checkId = Number(
+      job.check_run_url?.match(/\/check-runs\/(\d+)$/)?.[1] ?? id,
+    );
+    let notes = [];
+    if (Number.isSafeInteger(checkId) && checkId > 0) {
+      try {
+        const result = await annotations(checkId);
+        if (Array.isArray(result)) notes = result;
+      } catch {
+        // Check metadata may be unavailable even when job logs exist.
+      }
+    }
+    const reason = interruption(job, notes);
+    if (reason) {
+      lines.push(reason, "");
+      for (const step of steps)
+        lines.push("**Interrupted step** " + inline(step.name), "");
+      continue;
+    }
     let log,
       unavailable = false;
     try {
@@ -91,14 +147,9 @@ export async function makeSummary(jobs, logs, runUrl) {
     } catch {
       unavailable = true;
     }
-    const steps = (job.steps ?? []).filter((step) =>
-      failed.has(step.conclusion),
-    );
     for (const step of steps.length ? steps : [undefined]) {
       lines.push(
-        step
-          ? "**Failed step:** " + inline(step.name)
-          : "**Failure:** No failed step was recorded.",
+        step ? "**Step** " + inline(step.name) : "No failed step was recorded.",
         "",
       );
       const detail = log ? diagnostics(log, step) : [];
@@ -174,6 +225,16 @@ async function main(env) {
         throw new Error("Job log unavailable.");
       },
       runUrl,
+      (checkId) =>
+        JSON.parse(
+          api(
+            "repos/" +
+              repo +
+              "/check-runs/" +
+              checkId +
+              "/annotations?per_page=100",
+          ),
+        ),
     );
   } catch {
     summary =

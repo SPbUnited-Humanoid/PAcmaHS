@@ -546,7 +546,8 @@ test("compact preview keeps full width and commits its projected order without m
 
 test("docking preserves a moved table and split resizing uses the new pane", async () => {
   const page = await fixture.browser.newPage({
-    viewport: sizes[0],
+    // A compact theme can fit the entire table at 900px height.
+    viewport: { width: 1440, height: 740 },
     reducedMotion: "reduce",
   });
   try {
@@ -941,13 +942,16 @@ test("tight grids trim or omit side guides without crossing panel minima", async
     });
     await page.goto(fixture.url);
     const dock = page.locator("#dock");
-    const width = (await dock.boundingBox()).width;
+    // Constrain the dock itself to test the guides independently of the
+    // compact breakpoint and the width of the shell.
     // Leave room for 9 px on each side, then just 3 px (not a usable guide).
     for (const spare of [18, 6]) {
-      await page.setViewportSize({
-        width: 860 - Math.round(width) + 390 + 6 + 306 + spare,
-        height: 860,
-      });
+      await dock.evaluate(
+        (node, width) => {
+          node.style.width = width + "px";
+        },
+        390 + 6 + 306 + spare,
+      );
       const before = await geometry(page);
       const grip = await page
         .locator("[data-panel=joints] .panel-header")

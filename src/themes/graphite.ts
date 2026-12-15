@@ -1,3 +1,4 @@
+import { graphitePresentation } from "./presentation";
 import { violetAccent } from "./accents";
 
 export const graphite = {
@@ -5,6 +6,7 @@ export const graphite = {
   label: "Графит",
   scheme: "dark",
   defaultAccent: violetAccent.id,
+  presentation: graphitePresentation,
   tokens: {
     ...violetAccent.tokens,
 

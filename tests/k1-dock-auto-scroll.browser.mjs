@@ -190,7 +190,8 @@ function edgeScrollRegressions(fixture) {
       await page.mouse.move(x, bottom - 10, { steps: 6 });
       await page.locator(".panel-drag-preview").waitFor();
       await moved(start, 35);
-      await page.mouse.move(20, bottom - 10);
+      const left = (await page.locator(canvasSelector).boundingBox()).x;
+      await page.mouse.move(left - 2, bottom - 10);
       const values = await stableScroll();
       assert.ok(
         values.every((value) => value === values[0]),

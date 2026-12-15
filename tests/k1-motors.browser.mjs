@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { workspaceBrowser } from "./browser-fixture.mjs";
+import { workspaceBrowser, openDemo } from "./browser-fixture.mjs";
 const fixture = workspaceBrowser();
 async function withPanel(viewport, fn) {
   const page = await fixture.browser.newPage({ viewport });
   try {
     await page.goto(fixture.url);
     await page.locator("#layouts").selectOption({ label: "Карта моторов K1" });
-    await page.getByText("Параметры на карте", { exact: true }).waitFor();
+    await page.getByText("Параметры и пороги", { exact: true }).waitFor();
     await fn(page);
   } finally {
     await page.close();
@@ -90,7 +90,8 @@ test("the front SVG and 22 contours share one vector frame and all compact targe
 
 test("checkbox settings persist; temperature alerts survive when temperature is unchecked", () =>
   withPanel({ width: 1280, height: 800 }, async (page) => {
-    await page.locator("#demo").click();
+    await openDemo(page);
+    await page.locator(".mi-settings summary").click();
     await page.locator('[data-mi-pin="temperature"]').uncheck();
     assert.equal(await page.locator(".mi-call rect").count(), 0);
     await page.locator('[data-mi-pin="velocity"]').check();
@@ -167,7 +168,8 @@ test("checkbox settings persist; temperature alerts survive when temperature is 
 test("module can be added and closed without changing the preset; narrow rail does not overflow", () =>
   withPanel({ width: 490, height: 580 }, async (page) => {
     const graphic = page.locator(".mi-mini");
-    await page.locator("#demo").click();
+    await openDemo(page);
+    await page.locator(".mi-settings summary").click();
     assert.equal(
       await page.locator(".mi-options details, .mi-options summary").count(),
       0,
@@ -279,7 +281,7 @@ test("docking next to Camera keeps readable temperatures and restores the panel 
     assert.equal(await inspector.locator(".mi-mini:visible").count(), 1);
     assert.equal(await inspector.locator(".mi-minitag:visible").count(), 0);
     assert.equal(await inspector.locator(".mi-rowbtn:visible").count(), 0);
-    await page.locator("#demo").click();
+    await openDemo(page);
     await inspector.locator(".mi-minitag").first().waitFor();
     const font = await inspector
       .locator(".mi-minitag")
@@ -369,6 +371,7 @@ test("live raw readings never trigger Celsius thresholds and inactive limits are
     assert.match(await note.innerText(), /°C.*Пороги не действуют/s);
     await page.evaluate(() => window.sendMotor(99));
     assert.equal(await page.locator("[data-alert], .mi-minitag").count(), 0);
+    await page.locator(".mi-settings summary").click();
     await page.locator('[data-mi-pin="rawTemperature"]').check();
     const reading = page.locator(
       '.mi-rowbtn [data-parameter="rawTemperature"]',
@@ -432,6 +435,7 @@ test("only measured detail fields render, and a valid zero is large in a single-
     assert.deepEqual(await page.locator(".mi-minitag").allTextContents(), [
       "0 °C",
     ]);
+    await page.locator(".mi-settings summary").click();
     await page.locator('[data-mi-pin="temperature"]').uncheck();
     await page.locator('[data-mi-pin="velocity"]').check();
     assert.equal(await page.locator(".mi-call rect, .mi-rowbtn").count(), 0);
@@ -456,7 +460,7 @@ test("retired mode and pins are migrated in storage without losing thresholds or
       ),
     );
     await page.reload();
-    await page.getByText("Параметры на карте", { exact: true }).waitFor();
+    await page.getByText("Параметры и пороги", { exact: true }).waitFor();
     assert.ok(await page.locator('[data-mi-pin="temperature"]').isChecked());
     assert.deepEqual(
       await page.evaluate(() =>
@@ -473,7 +477,7 @@ test("retired mode and pins are migrated in storage without losing thresholds or
 
 test("shoulder covers retain the orange SVG fill and use one outline for selection and heat", () =>
   withPanel({ width: 1240, height: 820 }, async (page) => {
-    await page.locator("#demo").click();
+    await openDemo(page);
     const map = page.locator(".mi-map");
     const attrs = await map.locator("image").evaluate(async (el) => {
       const text = await (await fetch(el.getAttribute("href"))).text();
@@ -500,8 +504,11 @@ test("shoulder covers retain the orange SVG fill and use one outline for selecti
     await shoulder.click();
     assert.match(await page.locator(".mi-detail h3").innerText(), /#03/);
     assert.deepEqual(await paint(), ["0", "rgb(255, 255, 255)"]);
+    await page.locator(".mi-settings summary").click();
     await page.locator('[name="warning"]').fill("42");
     await page.locator('[name="error"]').fill("45");
     await page.getByRole("button", { name: "Применить" }).click();
+    await page.locator(".mi-settings summary").click();
+    assert.equal(await page.locator(".mi-alarms").isVisible(), true);
     assert.deepEqual(await paint(), ["0", "rgb(255, 208, 119)"]);
   }));

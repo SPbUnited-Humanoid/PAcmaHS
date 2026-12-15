@@ -55,12 +55,15 @@ type Status = {
   message?: string | null;
   needsBuild?: boolean;
   buildProgress?: BuildProgress | null;
+  sessionId?: string | null;
 };
 
 type Session = {
   available: boolean;
   busy(): boolean;
   idle(): boolean;
+  demo(): boolean;
+  exitDemo(): Promise<void>;
   connect(): Promise<void>;
   clear(): void;
   refreshTelemetry(): void;
@@ -137,7 +140,6 @@ function bindMatchPicker(dialog: HTMLDialogElement) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label(value);
-      button.disabled = values.length === 1;
       button.setAttribute("aria-pressed", String(i === 0));
       button.addEventListener("click", () => {
         if (button.getAttribute("aria-pressed") === "true") return;
@@ -174,6 +176,16 @@ function bindMatchPicker(dialog: HTMLDialogElement) {
           const active =
             match.working === "one" ? 1 : match.working === "team" ? 3 : total;
           count.value = active + " из " + total;
+          const lineup = dialog.querySelector("#sim-lineup")!;
+          lineup.replaceChildren(
+            ...Array.from({ length: total }, (_, index) => {
+              const marker = document.createElement("i");
+              marker.dataset.team = index < total / 2 ? "blue" : "red";
+              marker.toggleAttribute("data-active", index < active);
+              return marker;
+            }),
+          );
+          dialog.querySelector("small")!.hidden = active === total;
         },
       );
     },
@@ -290,8 +302,6 @@ export function bindSimulator(session: Session) {
     if (downloadDialog.open) downloadDialog.close("finished");
   }
 
-  const label = document.querySelector<HTMLElement>(".sidebar .side-label")!;
-  const defaultLabel = label.textContent;
   const matchPicker = dialog.querySelector<HTMLElement>("#simulator-match")!;
   const selectedMatch = bindMatchPicker(dialog);
 
@@ -304,6 +314,7 @@ export function bindSimulator(session: Session) {
   let reader: Promise<void> | undefined;
   let detach: Promise<void> | undefined;
   let field: SimFieldHandle | undefined;
+  let sceneSession: string | null = null;
   let needsBuild = false;
   let fresh = false;
   let expectedPlayer: SimulatorPlayer | undefined;
@@ -320,17 +331,21 @@ export function bindSimulator(session: Session) {
       field.setPaused(!visible);
     } else if (visible) {
       const current = generation;
-      field = mountSimField(panel, (request) => {
-        if (
-          phase !== "running" ||
-          current !== generation ||
-          !fresh ||
-          ((!panel.isConnected || dashboard.hidden) &&
-            request.type === "snapshot")
-        )
-          return Promise.reject(new Error("Стенд отключён."));
-        return invoke<WorldSnapshot>("k1_sim_request", { request }).then(
-          (world) => {
+      field = mountSimField(
+        panel,
+        (request) => {
+          if (
+            phase !== "running" ||
+            current !== generation ||
+            !fresh ||
+            ((!panel.isConnected || dashboard.hidden) &&
+              request.type === "snapshot")
+          )
+            return Promise.reject(new Error("Стенд отключён."));
+          return invoke<WorldSnapshot>("k1_sim_request", {
+            request,
+            ...(sceneSession ? { sessionId: sceneSession } : {}),
+          }).then((world) => {
             const source = world.telemetrySource;
             if (
               current === generation &&
@@ -341,10 +356,21 @@ export function bindSimulator(session: Session) {
               session.refreshTelemetry();
             }
             return world;
-          },
-        );
-      });
+          });
+        },
+        async () => {
+          if (
+            phase !== "running" ||
+            current !== generation ||
+            !fresh ||
+            !sceneSession
+          )
+            throw new Error("Стенд отключён.");
+          await invoke("k1_open_simulator_3d", { sessionId: sceneSession });
+        },
+      );
     }
+    field?.setSceneAvailable(visible && !!sceneSession);
   }
 
   function telemetry(verified: boolean) {
@@ -352,13 +378,14 @@ export function bindSimulator(session: Session) {
     fresh = verified;
     if (verified) clearTimeout(firstSample);
     session.palette(verified);
-    label.textContent = verified ? "K1 · SIM" : defaultLabel;
+
     session.workspace(verified, phase === "running" && verified);
     refreshField();
   }
 
   function setPhase(next: typeof phase) {
     phase = next;
+    if (next !== "running") sceneSession = null;
     if (next === "idle" || next === "starting") expectedPlayer = undefined;
     if (next === "idle") delete document.body.dataset.simSession;
     else document.body.dataset.simSession = next;
@@ -385,8 +412,12 @@ export function bindSimulator(session: Session) {
     )
       return;
     const idle = session.idle();
+    const demo = session.demo();
+    button("simulator-configure").hidden = !demo;
+    dialog.querySelector<HTMLElement>("#simulator-demo")!.hidden = !demo;
+    button("simulator-connect").closest("section")!.hidden = demo;
     matchPicker.hidden = !idle;
-    dialog.querySelector<HTMLElement>("#simulator-busy")!.hidden = idle;
+    dialog.querySelector<HTMLElement>("#simulator-busy")!.hidden = idle || demo;
     dialog.querySelector<HTMLElement>("#simulator-intro")!.hidden =
       !idle || needsBuild;
     dialog.querySelector<HTMLElement>("#simulator-build")!.hidden =
@@ -397,7 +428,7 @@ export function bindSimulator(session: Session) {
     dialog.showModal();
     // The usual launch button is hidden in the build prompt. Keep keyboard
     // focus off a different format, and require explicit consent to download.
-    if (idle && needsBuild) button("simulator-cancel").focus();
+    if (demo || (idle && needsBuild)) button("simulator-cancel").focus();
   }
 
   async function shutdown(reason?: string) {
@@ -465,6 +496,8 @@ export function bindSimulator(session: Session) {
             : state.message || "Запускаем симулятор…",
         );
       } else if (state.phase === "running") {
+        sceneSession = state.sessionId ?? null;
+        refreshField();
         if (phase === "starting") {
           if (downloadDialog.open) {
             setOverall(100);
@@ -500,12 +533,19 @@ export function bindSimulator(session: Session) {
   dialog.addEventListener("close", () => {
     if (phase !== "idle" || session.busy()) return;
     const action = dialog.returnValue;
+    if (action === "configure" && session.demo()) {
+      void session.exitDemo().then(() => {
+        if (session.idle()) open();
+      });
+      return;
+    }
     if (action === "connect") {
       void session.connect();
       return;
     }
     if ((action !== "start" && action !== "prepare") || !session.idle()) return;
     const prepare = action === "prepare";
+    if (prepare !== needsBuild) return;
     needsBuild = false;
     session.dashboard();
     setPhase("starting");
