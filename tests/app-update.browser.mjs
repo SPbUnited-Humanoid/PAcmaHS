@@ -207,8 +207,8 @@ test("normal web workspace never offers a native update", async () => {
 test("a stalled or cancelled download can restart without showing stale progress", async () => {
   const page = await fixture.browser.newPage();
   try {
-    page.setDefaultTimeout(4500);
     await openUpdater(page);
+    page.setDefaultTimeout(4500);
     const card = page.getByRole("region", { name: "Обновление PAcmaHS" });
     await card.getByRole("button", { name: "Обновить", exact: true }).click();
     const first = await page.evaluate(() => window.downloadId);
