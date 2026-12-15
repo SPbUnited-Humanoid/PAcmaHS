@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   changedScopes,
-  ciRustArgs,
+  rustSuites,
   confirmedPr,
   waitForPrChecks,
   fullPrWorkflows,
@@ -79,14 +79,15 @@ test("shared or unknown changes are conservative and docs-only changes run no su
   }
   assert.equal(dispatch([]).code, false);
   assert.equal(dispatch(["ui"]).rust, false);
-  assert.equal(dispatch(["sim"]).code, false);
-  assert.equal(dispatch(["sim"]).browser, false);
-  assert.equal(dispatch(["sim"]).rust, false);
+  assert.equal(dispatch(["sim"]).code, true);
+  assert.equal(dispatch(["sim"]).browser, true);
+  assert.equal(dispatch(["sim"]).rust, true);
   assert.equal(dispatch(["sim"]).reader, false);
+  assert.equal(dispatch(["sim"]).installer, false);
   assert.equal(dispatch(["all"]).installer, true);
 });
 
-test("scoped runner uses component suites while the full plan excludes local simulator tests", () => {
+test("the full plan and simulator pushes cover offline simulation without live panels", () => {
   const tests = [
     "k1-layout.browser.mjs",
     "dualsense.browser.mjs",
@@ -101,13 +102,37 @@ test("scoped runner uses component suites while the full plan excludes local sim
   assert.deepEqual(scopedFiles(tests, "browser", ["dualsense"]), [
     "dualsense.browser.mjs",
   ]);
-  assert.deepEqual(scopedFiles(tests, "browser", ["sim"]), []);
+  assert.deepEqual(scopedFiles(tests, "browser", ["sim"]), [
+    "k1-sim-3d.browser.mjs",
+    "k1-simulator.browser.mjs",
+  ]);
   assert.deepEqual(scopedFiles(tests, "browser", ["k1"]), [
     "k1-bootstrap.browser.mjs",
   ]);
   assert.deepEqual(scopedFiles(tests, "unit", ["ui"]), ["k1-layout.test.mjs"]);
-  assert.equal(scopedFiles(tests, "browser", ["all"]).length, 3);
-  assert.equal(scopedFiles(tests, "unit", ["all"]).length, 2);
+  assert.equal(scopedFiles(tests, "browser", ["all"]).length, 5);
+  assert.equal(scopedFiles(tests, "unit", ["all"]).length, 3);
+  const files = readdirSync(new URL(".", import.meta.url));
+  for (const scopes of [["all"], ["sim"]]) {
+    const units = scopedFiles(files, "unit", scopes);
+    const browser = scopedFiles(files, "browser", scopes);
+    for (const file of [
+      "k1-sim-controllers.test.mjs",
+      "k1-simulator.test.mjs",
+      "k1-simulator-3d-assets.test.mjs",
+      "k1-simulator-3d-package.test.mjs",
+    ])
+      assert.ok(units.includes(file), file);
+    for (const file of [
+      "k1-sim-3d-renderer.browser.mjs",
+      "k1-sim-3d.browser.mjs",
+      "k1-sim-field.browser.mjs",
+      "k1-sim-mode.browser.mjs",
+      "k1-simulator.browser.mjs",
+    ])
+      assert.ok(browser.includes(file), file);
+    assert.ok(![...units, ...browser].includes("k1-simulator.panels.mjs"));
+  }
 });
 
 test("uses the entire push, a dev merge base on first push, and both sides of renames", (t) => {
@@ -197,16 +222,13 @@ test("CI does not download the simulator, and the local entry points are unchang
   }
   for (const target of ["sim-test", "sim-panels", "sim-loop", "sim-vision"])
     assert.match(localMakefile, new RegExp("^" + target + ":", "m"));
-  for (const args of [ciRustArgs(), ciRustArgs("--lib", "k1::")]) {
-    assert.ok(args.includes("--"));
-    for (const suite of [
-      "k1_sim::",
-      "k1::simulator_contract::",
-      "k1::sim_camera::",
-    ]) {
-      assert.equal(args[args.indexOf(suite) - 1], "--skip");
-    }
-  }
+  // Live Rust cases are #[ignore] and require an explicit local --ignored run.
+  assert.deepEqual(rustSuites(["all"]), [[]]);
+  assert.deepEqual(rustSuites(["sim"]), [
+    ["--lib", "k1::"],
+    ["--bin", "pacmahs", "k1_sim::"],
+  ]);
+  assert.deepEqual(rustSuites(["k1", "sim"]), rustSuites(["k1"]));
 });
 
 function prFixture() {

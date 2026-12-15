@@ -13,21 +13,8 @@ const sections = [
   "release",
   "nativeUi",
 ];
-const browserSections = ["ui", "k1", "dualsense", "release", "nativeUi"];
-const rustSections = ["k1", "dualsense", "release", "nativeUi"];
-const localSimulatorRust = [
-  "k1_sim::",
-  "k1::simulator_contract::",
-  "k1::sim_camera::",
-  "k1::studio::tests::new_simulator_player_",
-  "k1::studio::tests::only_a_marked_loopback_peer_can_supply_simulator_data",
-];
-
-export const ciRustArgs = (...filters) => [
-  ...filters,
-  "--",
-  ...localSimulatorRust.flatMap((name) => ["--skip", name]),
-];
+const rustSections = ["k1", "sim", "dualsense", "release", "nativeUi"];
+const browserSections = ["ui", ...rustSections];
 
 export function testScope(name) {
   if (/^(k1-sim|sim[-3]|world\.)/.test(name)) return "sim";
@@ -311,7 +298,7 @@ export function dispatch(scopes) {
     scopes.includes(all) || groups.some((group) => scopes.includes(group));
   return {
     scopes: JSON.stringify(scopes),
-    code: scopes.some((scope) => scope !== "sim"),
+    code: scopes.length > 0,
     browser: includes(...browserSections),
     rust: includes(...rustSections),
     reader: includes("k1", "installer"),
@@ -326,7 +313,6 @@ export function scopedFiles(names, kind, scopes) {
       const section = testScope(name);
       return (
         name.endsWith(suffix) &&
-        section !== "sim" &&
         (scopes.includes(all) ||
           section === all ||
           scopes.includes(section) ||
@@ -343,25 +329,38 @@ function run(binary, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+// Docker tests are explicitly #[ignore]. Use ordinary cargo test so the
+// offline launcher, camera and IPC tests run without any simulator image.
+export function rustSuites(scopes) {
+  if (scopes.includes(all)) return [[]];
+  const suites = [];
+  if (scopes.includes("k1")) {
+    suites.push(
+      ["--lib", "k1::"],
+      ["--bin", "pacmahs", "k1_"],
+      ["--test", "k1_contract"],
+    );
+  } else if (scopes.includes("sim")) {
+    suites.push(["--lib", "k1::"], ["--bin", "pacmahs", "k1_sim::"]);
+  }
+  if (scopes.includes("dualsense"))
+    suites.push(["--bin", "pacmahs", "dualsense"]);
+  if (scopes.includes("nativeUi")) suites.push(["--bin", "pacmahs", "layout_"]);
+  if (scopes.includes("release"))
+    suites.push(["--bin", "pacmahs", "app_update"]);
+  return suites;
+}
+
 function runTests(kind, scopes) {
   if (kind === "rust") {
-    const cargo = (...args) =>
+    for (const args of rustSuites(scopes))
       run("cargo", [
         "test",
         "--locked",
         "--manifest-path",
         "src-tauri/Cargo.toml",
-        ...ciRustArgs(...args),
+        ...args,
       ]);
-    if (scopes.includes(all)) return cargo();
-    if (scopes.includes("k1")) {
-      cargo("--lib", "k1::");
-      cargo("--bin", "pacmahs", "k1_");
-      cargo("--test", "k1_contract");
-    }
-    if (scopes.includes("dualsense")) cargo("--bin", "pacmahs", "dualsense");
-    if (scopes.includes("nativeUi")) cargo("--bin", "pacmahs", "layout_");
-    if (scopes.includes("release")) cargo("--bin", "pacmahs", "app_update");
     return;
   }
   if (!["unit", "browser"].includes(kind))
@@ -376,6 +375,8 @@ function runTests(kind, scopes) {
   run(process.execPath, [
     ...(kind === "unit" ? ["--experimental-strip-types"] : []),
     "--test",
+    // Each browser file starts its own Vite server and rendering processes.
+    ...(kind === "browser" ? ["--test-concurrency=2"] : []),
     ...files,
   ]);
 }
