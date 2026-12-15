@@ -26,8 +26,9 @@ jobs:
 
   failure-summary:
     needs: [loopback]
-    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    if: ${{ always() && github.event_name != 'push' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     permissions:
       actions: read
+      checks: read
       contents: read
     uses: ./.github/workflows/failure-summary.yml

@@ -13,9 +13,27 @@
   align-items: center;
   justify-content: space-between;
   min-height: 30px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   background: var(--toolbar);
   border-bottom: 1px solid var(--panel-divider);
   padding: 0 10px;
+}
+.sim-field-open-scene {
+  font-size: 11px;
+  min-height: 24px;
+  padding-inline: 8px;
+}
+.sim-field-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sim-field-pause {
+  display: inline-block;
+  min-width: 4ch;
+  font-size: 11px;
+  color: var(--warn, var(--fg));
 }
 .sim-field-heading strong {
   font-size: 13px;
@@ -322,4 +340,55 @@
 }
 .sim-field-body[aria-busy="true"] .sim-field-pitch button[aria-pressed="true"] {
   opacity: 0.75;
+}
+
+.sim-timing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: end;
+  gap: 5px 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--panel-divider);
+  border-radius: 4px;
+  background: var(--toolbar);
+}
+.sim-timing label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.sim-timing select {
+  min-width: 0;
+  width: auto;
+  max-width: 100%;
+  padding: 2px 6px;
+}
+.sim-timing select[aria-disabled="true"] {
+  opacity: 0.65;
+}
+.sim-timing-rate {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  min-height: 16px;
+  font-size: 11px;
+}
+.sim-timing.limited {
+  border-color: var(--warning);
+}
+.sim-timing-warning {
+  color: var(--warning);
+  cursor: help;
+}
+.sim-timing-warning:focus-visible {
+  outline: 1px solid currentColor;
+}
+.sim-field[data-has-timing] .sim-field-map {
+  width: min(100%, max(222px, (100cqh - 355px) * 14 / 9 + 36px));
 }

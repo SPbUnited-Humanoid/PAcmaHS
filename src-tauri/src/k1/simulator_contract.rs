@@ -165,19 +165,40 @@ fn panel_samples() {
     let _stand = Stand::start(&["--camera", "--scenario"]);
     let core = K1Core::default();
     subscribe(&core);
-    let mut previous = 0;
+    let ready = wait_for(&core, |s| {
+        matches!(s.imu, Readout::Available { .. })
+            && matches!(s.odometry, Readout::Available { .. })
+    });
+    let session_id = ready.simulator_camera_session.expect("camera session");
+    let mut after = None;
     for _ in 0..20 {
-        let frame = wait_for(
-            &core,
-            |s| matches!(&s.camera, Readout::Available { sample } if sample.received_at_ms > previous),
-        );
-        let Readout::Available { sample } = &frame.camera else {
-            unreachable!()
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let frame = loop {
+            let video =
+                tauri::async_runtime::block_on(core.next_simulator_camera(session_id, after));
+            assert!(video.active, "simulator camera session closed unexpectedly");
+            if let Some(frame) = video.frame {
+                break frame;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for simulator camera"
+            );
         };
-        previous = sample.received_at_ms;
-        assert!(matches!(frame.connection.source, Some(Source::Simulator)));
-        assert!(frame.profile.is_none());
-        println!("K1-PANEL {}", serde_json::to_string(&frame).unwrap());
+        assert!(frame.sequence > after.unwrap_or(0));
+        after = Some(frame.sequence);
+        let snapshot = core.ui_snapshot();
+        assert_eq!(snapshot.connection.status, ConnectionStatus::Connected);
+        assert!(matches!(
+            snapshot.connection.source,
+            Some(Source::Simulator)
+        ));
+        assert!(snapshot.profile.is_none());
+        assert_eq!(snapshot.simulator_camera_session, Some(session_id));
+        assert_eq!(snapshot.simulator_player, frame.player);
+        assert!(matches!(snapshot.camera, Readout::Unavailable { .. }));
+        println!("K1-PANEL {}", serde_json::to_string(&snapshot).unwrap());
+        println!("K1-VIDEO {}", serde_json::to_string(&frame).unwrap());
     }
     let off = core.disconnect();
     println!("K1-PANEL {}", serde_json::to_string(&off).unwrap());

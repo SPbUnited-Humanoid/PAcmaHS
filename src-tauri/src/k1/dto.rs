@@ -179,6 +179,11 @@ pub struct K1Snapshot {
     pub connection: Connection,
     #[serde(rename = "simulatorPlayer", skip_serializing_if = "Option::is_none")]
     pub simulator_player: Option<SimulatorPlayer>,
+    #[serde(
+        rename = "simulatorCameraSession",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub simulator_camera_session: Option<u64>,
     #[serde(rename = "stockPreviewAtMs", skip_serializing_if = "Option::is_none")]
     pub stock_preview_at_ms: Option<u64>,
     #[serde(rename = "credentialWarning", skip_serializing_if = "Option::is_none")]
@@ -199,6 +204,7 @@ impl K1Snapshot {
         Self {
             profile: None,
             simulator_player: None,
+            simulator_camera_session: None,
             stock_preview_at_ms: None,
             credential_warning: None,
             connection,

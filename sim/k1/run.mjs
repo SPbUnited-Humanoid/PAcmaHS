@@ -17,7 +17,7 @@ const camera = args.includes("--camera");
 const managed = args.includes("--control");
 const image =
   process.env.PACMAHS_SIM_IMAGE ||
-  (managed ? "pacmahs-k1:desktop-control-v3" : "pacmahs-k1:sim");
+  (managed ? "pacmahs-k1:desktop-control-v8" : "pacmahs-k1:sim");
 if (!/^[a-z0-9][a-z0-9._/-]*:[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(image))
   throw new Error("PACMAHS_SIM_IMAGE must name a tagged local image");
 const name =
@@ -51,7 +51,7 @@ if (
     Object.keys(startup).length !== 2)
 )
   throw new Error("Invalid initial K1 match");
-const server = await bridge({ camera });
+const server = await bridge({ camera, managed });
 const sim = spawn(
   "docker",
   [
@@ -128,6 +128,10 @@ function enqueue(message) {
 }
 
 let input;
+let sentTermination = false;
+function terminateChild() {
+  sentTermination = sim.kill("SIGTERM");
+}
 function stopContainer() {
   if (sim.exitCode !== null || sim.signalCode !== null) return;
   const target =
@@ -137,9 +141,9 @@ function stopContainer() {
     spawn("docker", ["stop", "-t", "2", target], {
       stdio: "ignore",
       windowsHide: true,
-    }).on("error", () => sim.kill("SIGTERM"));
+    }).on("error", terminateChild);
   } else {
-    sim.kill("SIGTERM");
+    terminateChild();
   }
 }
 function stop() {
@@ -249,8 +253,19 @@ try {
     throw new Error(
       "K1-SIM: could not initialize --control. Check Docker and rebuild the managed image.",
     );
-  if ((!ready && !stopping) || ![0, 130, 143].includes(code))
-    throw new Error("NUSim exited: " + code);
+  // Node reports a null code when our startup EOF fallback killed the CLI.
+  // Do not mask an independent signal, a failed launch, or an earlier timeout.
+  const expectedTermination =
+    managed &&
+    stopping &&
+    sentTermination &&
+    code === null &&
+    sim.signalCode === "SIGTERM";
+  if (
+    (!ready && !stopping) ||
+    (!expectedTermination && ![0, 130, 143].includes(code))
+  )
+    throw new Error("NUSim exited: " + (sim.signalCode ?? code));
 } finally {
   clearTimeout(timeout);
   server.close();

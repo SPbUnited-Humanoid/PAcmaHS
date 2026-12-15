@@ -63,6 +63,7 @@ export function supervise(
   let stopped = false,
     lastTick = 0,
     lastTime = -1;
+  let matchEpoch;
 
   function write(slot, movement = idle, observation = slot.latest) {
     if (stopped || !slot.latest || slots.get(slot.id) !== slot) return;
@@ -177,6 +178,17 @@ export function supervise(
 
   return {
     snapshot(world) {
+      if (Number.isSafeInteger(world.matchEpoch)) {
+        if (matchEpoch !== undefined && world.matchEpoch > matchEpoch) {
+          // A whole-match reset starts fresh controller state. A reposition
+          // only changes a player's generation and must not clear crashes.
+          for (const [id, slot] of slots) {
+            slots.delete(id);
+            retire(slot);
+          }
+        }
+        matchEpoch = Math.max(matchEpoch ?? 0, world.matchEpoch);
+      }
       reconcile(world.robots);
       return {
         ...world,

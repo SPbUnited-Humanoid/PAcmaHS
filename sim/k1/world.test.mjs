@@ -1,10 +1,10 @@
 // Real Docker acceptance test. Run separately from the no-Docker unit suite:
 // PACMAHS_SIM_IMAGE=pacmahs-k1:sim node --test sim/k1/world.test.mjs
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { on, once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -248,6 +248,8 @@ test(
       { type: "moveRobot", id: "blue-1", x: 2, y: 2 },
       { type: "moveRobot", id: "blue-1", x: 1, y: -1 },
       { type: "moveBall", x: 0, y: 4.5 },
+      { type: "setTiming", cameraFps: 100, speedPercent: 100 },
+      { type: "setTiming", cameraFps: 15, speedPercent: 0 },
       { type: "moveBall", x: 2, y: 2 },
       { type: "moveBall", x: "3", y: 0 },
       { type: "resetRobot", id: "red-4" },
@@ -300,6 +302,29 @@ test(
       await nextFrame();
     } while (announced.id !== "red-3");
     assert.deepEqual(announced, remaining.telemetrySource);
+    const tuned = await send({
+      type: "setTiming",
+      cameraFps: 30,
+      speedPercent: 50,
+    });
+    assert.equal(tuned.timing.cameraFps, 30);
+    assert.equal(tuned.timing.speedPercent, 50);
+    // Drain in-flight packets and let the measured wall-clock window settle.
+    const appliedAt = clock;
+    while (clock - appliedAt < 400000000n) await nextFrame();
+    const frameOrigin = clock;
+    for (let count = 0; count < 30; count++) {
+      const previousFrame = clock;
+      await nextFrame();
+      assert.ok(
+        clock - previousFrame <= 40000000n,
+        "a scheduled camera frame was skipped",
+      );
+    }
+    assert.equal(clock - frameOrigin, 1000000000n);
+    const metrics = (await send({ type: "snapshot" })).timing;
+    assert.ok(metrics.actualFps > 0 && metrics.actualFactor > 0);
+    assert.ok(metrics.actualFactor < 0.6, "configured half speed");
     const disconnected = once(client, "close");
     client.send(JSON.stringify({ type: "moveBall", x: 1, y: 1 }));
     assert.equal((await disconnected)[0], 1008);
@@ -317,6 +342,46 @@ test(
     child.stdin.end();
     assert.deepEqual(await closed, [0, null]);
     assert.equal((await lines.next()).done, true);
+  },
+);
+
+test(
+  "Startup EOF accepts only the launcher's own fallback SIGTERM",
+  { skip: process.platform === "win32", timeout: 15000 },
+  (t) => {
+    // A private stand-in for the Docker CLI makes slow startup deterministic.
+    // No ready line, no container identity, and EOF arrives immediately.
+    const dir = mkdtempSync(join(tmpdir(), "pacmahs-sim-eof-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    function run(program) {
+      writeFileSync(
+        join(dir, "docker"),
+        "#!/usr/bin/env node\n" + program + "\n",
+        {
+          mode: 0o700,
+        },
+      );
+      return spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL("./run.mjs", import.meta.url)), "--control"],
+        {
+          env: { ...process.env, PATH: dir + ":" + process.env.PATH },
+          input: "",
+          encoding: "utf8",
+          timeout: 8000,
+        },
+      );
+    }
+
+    const stopped = run("setTimeout(() => process.exit(42), 5000);");
+    assert.equal(stopped.status, 0, stopped.stderr);
+    assert.equal(stopped.stdout, "");
+    const unexpected = run('process.kill(process.pid, "SIGTERM");');
+    assert.equal(unexpected.status, 1, unexpected.stderr);
+    assert.match(unexpected.stderr, /NUSim exited: SIGTERM/);
+    const failed = run("process.exit(42);");
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, /NUSim exited: 42/);
   },
 );
 

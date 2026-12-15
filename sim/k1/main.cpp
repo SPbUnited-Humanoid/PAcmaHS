@@ -12,6 +12,32 @@
 
 using namespace std::chrono_literals;
 
+static void test_timing() {
+    using Clock = std::chrono::steady_clock;
+    const auto origin = Clock::time_point{};
+    for (const int fps : {5, 10, 15, 20, 25, 30}) {
+        SimTiming timing;
+        timing.set(fps, 200, origin);
+        int frames = 0;
+        for (int tick = 1; tick <= 50; ++tick) {
+            const bool frame = timing.frame_due();
+            frames += frame;
+            // Deliberately too slow. The wall time must not affect phase.
+            timing.sample(true, frame, origin + (tick == 50 ? 2s : 0s));
+        }
+        if (frames != fps || !timing.measured() || !timing.limited() ||
+            timing.factor() != .5 || timing.fps() != fps * .5)
+            throw std::runtime_error("K1 camera phase or overload measurement failed");
+        timing.set(fps, 50, origin);
+        if (timing.measured() || timing.limited())
+            throw std::runtime_error("K1 timing retained stale settings metrics");
+        for (int tick = 1; tick <= 50; ++tick)
+            timing.sample(true, timing.frame_due(), origin + (tick == 50 ? 2s : 0s));
+        if (!timing.measured() || timing.limited() || timing.factor() != .5)
+            throw std::runtime_error("K1 configured slow motion is not overload");
+    }
+}
+
 // Isolated regression fixture. Toppling is deliberately not a pipe command.
 static void test_world(World& world) {
     // Integrate real contact samples before the first roster edit. Comparing
@@ -151,6 +177,118 @@ static void test_agents(World& world) {
     std::cout << "3v3: independent policies, shared clock, mailbox guards and source changes OK" << std::endl;
 }
 
+static void test_scene(World& world) {
+    using Json = nlohmann::json;
+    const auto scene = [&] { return world.execute({{"type", "scene3dSnapshot"}}); };
+    const auto reject = [&](const Json& request) {
+        try {
+            world.execute(request);
+        } catch (const std::invalid_argument&) {
+            return;
+        }
+        throw std::runtime_error("Accepted invalid 3D command: " + request.dump());
+    };
+    const auto force = [](std::string id, double fx) {
+        return Json{{"type", "applyForce"}, {"id", id}, {"fx", fx}, {"fy", 0}, {"fz", 0}};
+    };
+    auto& core = world.core();
+    const auto* model = core.model();
+    const int ball = model->jnt_bodyid[mj_name2id(model, mjOBJ_JOINT, "ball_free")];
+    const auto pushed = [&](int body) { return core.data()->xfrc_applied[6 * body] != 0; };
+    reject({{"type", "step"}});
+    reject({{"type", "setPaused"}, {"paused", 1}});
+    reject({{"type", "setSpeed"}, {"speed", 0}});
+    reject({{"type", "scene3dSnapshot"}, {"id", "blue-1"}});
+    reject({{"type", "rotateRobot"}, {"id", "blue-1"}, {"yaw", 4.}});
+    reject(force("ball", 11.));
+    reject(force("blue-1", -101.));
+    reject(force("blue-2", 1.)); // not in the duel
+    world.execute({{"type", "configureMatch"}, {"format", "teams"}, {"working", "team"}});
+    world.execute({{"type", "setTiming"}, {"cameraFps", 15}, {"speedPercent", 50}});
+    if (scene()["speed"] != .5) throw std::runtime_error("3D speed differs from the field");
+    const auto changed = world.execute({{"type", "setSpeed"}, {"speed", .25}});
+    if (changed["timing"]["speedPercent"] != 25 || changed["timing"]["cameraFps"] != 15)
+        throw std::runtime_error("3D speed did not preserve the field camera rate");
+    world.execute(force("ball", 8.));
+    if (!pushed(ball)) throw std::runtime_error("No physical force applied to the ball");
+    const auto before = scene();
+    for (int i = 0; i < 5; ++i) world.advance_tick();
+    if (pushed(ball) || scene()["ball"]["x"] <= before["ball"]["x"])
+        throw std::runtime_error("Missing or unbounded ball push");
+    const int trunk = core.model_map(6).root_body_id;
+    world.execute(force("red-3", 40.));
+    if (!pushed(trunk)) throw std::runtime_error("Wrong force target");
+    world.execute(force("red-3", 0.));
+    if (pushed(trunk)) throw std::runtime_error("Force release did not clear the selected K1");
+    world.execute(force("red-3", 10.));
+    world.execute({{"type", "setPaused"}, {"paused", true}});
+    if (pushed(trunk)) throw std::runtime_error("Pause retained a force");
+    reject(force("ball", 1.));
+    const auto paused = scene();
+    if (paused != scene() || !paused["paused"] || paused["speed"] != .25 ||
+        paused["robots"].size() != 6 || paused.dump().size() > 64 * 1024)
+        throw std::runtime_error("Paused snapshot advanced, lost its roster or exceeded the scene budget");
+    for (int i = 0; i < 6; ++i) {
+        const auto& robot = paused["robots"][i];
+        const auto& links = robot.at("links");
+        if (links.size() != 23 || links.at("Trunk").at("position") != robot["position"] ||
+            links.at("Trunk").at("quaternion") != robot["quaternion"])
+            throw std::runtime_error("K1 scene link count or trunk transform disagrees with body pose");
+        for (const auto& [key, link] : links.items()) {
+            const int body = mj_name2id(model, mjOBJ_BODY, (k1sim::robot_prefix(i) + key).c_str());
+            if (body < 0 || model->body_rootid[body] != core.model_map(i + 1).root_body_id ||
+                link.at("position").size() != 3 || link.at("quaternion").size() != 4)
+                throw std::runtime_error("K1 scene link mapped to a different body");
+            for (int j = 0; j < 4; ++j) {
+                if (link.at("quaternion")[j] != core.data()->xquat[4 * body + j] ||
+                    (j < 3 && link.at("position")[j] != core.data()->xpos[3 * body + j]))
+                    throw std::runtime_error("K1 world-space transform or quaternion order mismatch");
+            }
+        }
+    }
+    const auto steps = core.step_count();
+    const auto next = world.execute({{"type", "step"}, {"matchEpoch", paused["matchEpoch"]}});
+    if (core.step_count() != steps + 20 || !next["paused"] ||
+        std::abs(next["simTime"].get<double>() - paused["simTime"].get<double>() - .02) > 1e-10)
+        throw std::runtime_error("Manual step did not advance exactly one 20 ms policy tick");
+    const Json turn{{"type", "rotateRobot"}, {"id", "red-3"}, {"yaw", -.25},
+                    {"matchEpoch", next["matchEpoch"]}, {"expectedGeneration", next["robots"][5]["generation"]}};
+    const auto rotated = world.execute(turn);
+    if (std::abs(rotated["robots"][5]["yaw"].get<double>() + .25) > 1e-10 ||
+        rotated["robots"][5]["x"] != next["robots"][5]["x"] ||
+        rotated["robots"][5]["y"] != next["robots"][5]["y"])
+        throw std::runtime_error("Rotating the K1 changed its position or failed to turn it");
+    reject(turn);
+    // Recycle a slot from the other window. The delayed command must not
+    // reach the replacement player, even though its public ID is identical.
+    const Json old_edit{{"type", "removeRobot"}, {"id", "blue-2"}, {"matchEpoch", next["matchEpoch"]},
+                        {"expectedGeneration", next["robots"][1]["generation"]}};
+    world.execute(old_edit);
+    world.execute({{"type", "addRobot"}, {"team", "blue"}, {"mode", "active"}});
+    reject(old_edit);
+    reject({{"type", "removeRobot"}, {"id", "blue-2"}, {"matchEpoch", next["matchEpoch"]}});
+    reject({{"type", "step"}, {"matchEpoch", .0}});
+    core.topple_robot(6);
+    reject({{"type", "rotateRobot"}, {"id", "red-3"}, {"yaw", .1}});
+    world.execute({{"type", "removeRobot"}, {"id", "blue-2"}});
+    world.execute({{"type", "moveBall"}, {"x", 1.}, {"y", 1.}});
+    const auto reset = world.execute({{"type", "resetMatch"}, {"matchEpoch", next["matchEpoch"]}});
+    reject({{"type", "step"}, {"matchEpoch", next["matchEpoch"]}});
+    reject({{"type", "moveBall"}, {"x", 1.}, {"y", 1.}, {"matchEpoch", next["matchEpoch"]}});
+    if (reset["simTime"] != next["simTime"] || reset["matchTime"] != 0 || !reset["paused"] ||
+        reset["speed"] != .25 || reset["matchEpoch"] <= next["matchEpoch"] ||
+        reset["ball"]["x"] != 0 || reset["ball"]["y"] != 0 || reset["robots"].size() != 5 ||
+        reset["robots"][0]["generation"] == next["robots"][0]["generation"] ||
+        reset["robots"][1]["id"] != "blue-3" || reset["robots"][1]["mode"] != "active" ||
+        reset["robots"][4]["mode"] != "static" || reset["robots"][4]["fallen"] ||
+        reset["robots"][4]["x"] != 3 || reset["robots"][4]["y"] != 2)
+        throw std::runtime_error("Match reset rewound transport, lost the roster or failed to restore kickoff");
+    world.execute({{"type", "setPaused"}, {"paused", false}});
+    reject({{"type", "step"}});
+    std::cout << "3D: " << paused.dump().size()
+              << " bytes for 6 × 23 live links; pause, step, bounded force, rotate and reset OK" << std::endl;
+}
+
 int main(int argc, char** argv) try {
     bool control = false, smoke = false, camera = false, scenario = false, loop = false, odometry_test = false;
     const bool world_test = argc == 2 && std::string(argv[1]) == "--world-test";
@@ -177,8 +315,10 @@ int main(int argc, char** argv) try {
     config.kd = gains["kd"].as<decltype(config.kd)>();
     World world(config, camera, control || world_test);
     if (world_test) {
+        test_timing();
         test_world(world);
         test_agents(world);
+        test_scene(world);
         return 0;
     }
     std::unique_ptr<WorldInput> input;
@@ -198,11 +338,11 @@ int main(int argc, char** argv) try {
     std::array<double, 3> origin{};
     auto deadline = std::chrono::steady_clock::now();
     const uint64_t ticks = odometry_test ? 650 : smoke ? (scenario ? 400 : 50) : 0;
-    for (uint64_t tick = 1; ticks == 0 || tick <= ticks; ++tick) {
-        if (input && !input->poll(world, tick)) return 0;
-        if (control) world.advance_agents(tick);
+    for (uint64_t frame = 1; ticks == 0 || frame <= ticks; ++frame) {
+        const auto previous = world.managed_tick();
+        if (input && !input->wait_frame(world, deadline)) return 0;
+        const uint64_t tick = control ? world.managed_tick() : frame;
         auto& sim = world.core();
-        const auto* model = sim.model();
         // Test fixture only. In the closed loop, the robot can leave its spawn
         // point. Hide/restore the ball relative to the robot, never move the
         // robot or provide ground truth to its controller or detector.
@@ -226,9 +366,12 @@ int main(int argc, char** argv) try {
             if (tick > 350 && tick <= 450) move[2] = 0.5;
         }
         if (walker) walker->move(move);
-        for (int i = 0; i < 20; ++i) sim.step_once();
+        if (!control) {
+            for (int i = 0; i < 20; ++i) sim.step_once();
+        }
         const auto batch = sim.capture_states();
-        if (control && tick % 2 == 0) std::cout << world.tick(batch, tick).dump() << '\n';
+        if (control && tick != previous && tick % 2 == 0)
+            std::cout << world.tick(batch, tick).dump() << '\n';
         const auto& robot = batch.robots.at(world.source() - 1);
         const auto& base = robot.base;
         const auto& imu = robot.imu;
@@ -276,16 +419,18 @@ int main(int argc, char** argv) try {
             sample["dq"].push_back(joint.dq);
         }
         if (control) sample["telemetrySource"] = world.telemetry_source();
-        if (world.head() && tick % 10 == 0) sample["jpeg"] = world.head()->capture(model, sim.data());
+        // A paused heartbeat refreshes actual sensors and edits, never the
+        // model clock or controller mailbox. Keep the last camera view live.
+        if (control && world.paused()) sample["paused"] = true;
+        world.attach_camera(sample);
         lock.unlock();
         std::cout << sample.dump() << std::endl;
         if (!std::cout) return 1;
         if (!smoke && !odometry_test) {
-            deadline += 20ms;
-            if (deadline + 100ms < std::chrono::steady_clock::now())
-                deadline = std::chrono::steady_clock::now();
-            std::this_thread::sleep_until(deadline);
+            deadline = world.timing().next_deadline(deadline, world.paused());
+            if (!input) std::this_thread::sleep_until(deadline);
         }
+        if (!world.paused()) world.timing().sample(camera, sample.contains("jpeg"));
     }
 } catch (const std::exception& error) {
     std::cerr << "K1-SIM: " << error.what() << '\n';

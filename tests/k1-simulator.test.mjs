@@ -87,8 +87,50 @@ test(
     assert.equal(payload.readFloatLE(25), -0.5);
     const next = once(good, "message");
     server.publish(sample);
+    server.publish({ ...sample, paused: true });
     server.publish({ ...sample, ns: sample.ns + 20_000_000 });
     assert.equal((await next)[0].readBigUInt64LE(5), 1_040_000_000n);
     good.close();
+  },
+);
+
+test(
+  "managed pause publishes fresh samples at the same model clock without allowing time reversal",
+  { timeout: 5000 },
+  async (t) => {
+    const server = await bridge({ port: 0, camera: false, managed: true });
+    t.after(() => server.close());
+    const client = new WebSocket(
+      "ws://127.0.0.1:" + server.address().port,
+      "ros.websocket.v1",
+    );
+    await once(client, "message");
+    client.send(
+      JSON.stringify({
+        op: "subscribe",
+        subscriptions: [{ id: 8, channelId: channels[2].id }],
+      }),
+    );
+    // A deliberately invalid request on a second socket provides an event-loop
+    // barrier after the first socket's subscription.
+    const barrier = new WebSocket(
+      "ws://127.0.0.1:" + server.address().port,
+      "ros.websocket.v1",
+    );
+    await once(barrier, "message");
+    barrier.close();
+    await once(barrier, "close");
+
+    const receive = once(client, "message");
+    server.publish(sample);
+    assert.equal((await receive)[0].readBigUInt64LE(5), BigInt(sample.ns));
+
+    const next = once(client, "message");
+    server.publish({ ...sample, ns: sample.ns - 1, paused: true });
+    server.publish({ ...sample, paused: true, odom: [3, 5, 0] });
+    const [pose] = await next;
+    assert.equal(pose.readBigUInt64LE(5), BigInt(sample.ns));
+    assert.equal(pose.readFloatLE(17), 3);
+    client.close();
   },
 );

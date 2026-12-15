@@ -136,7 +136,9 @@ async function setUp(page, serialSwitch = false) {
       },
     };
   }, serialSwitch);
+  // Cold Vite compilation belongs to navigation, not to the interaction budget.
   await page.goto(fixture.url);
+  page.setDefaultTimeout(4500);
   await openSources(page);
 }
 
@@ -146,7 +148,6 @@ for (const width of [580, 1100])
       viewport: { width, height: 650 },
     });
     try {
-      page.setDefaultTimeout(4500);
       await setUp(page);
       const sidebar = page.locator(".source-bar");
       const size = (await sidebar.boundingBox()).width;
@@ -226,7 +227,6 @@ for (const width of [580, 1100])
 test("add a K1 from a dialog, fetch its serial, and rename or remove saved peers", async () => {
   const page = await fixture.browser.newPage();
   try {
-    page.setDefaultTimeout(4500);
     await setUp(page);
     await openSources(page);
     const add = page.locator("#robot");
@@ -275,7 +275,6 @@ test("add a K1 from a dialog, fetch its serial, and rename or remove saved peers
 test("a deferred serial check retries on B and cannot publish A's stale answer", async () => {
   const page = await fixture.browser.newPage();
   try {
-    page.setDefaultTimeout(4500);
     await setUp(page, true);
     const select = (id) => page.locator(`[data-k1-profile-id="${id}"]`).click();
     const connect = page.locator('#k1-profile-form button[type="submit"]');
@@ -312,7 +311,6 @@ for (const cancelWith of ["Escape", "button"]) {
   test(`cancelling SSH with ${cancelWith} preserves the connected reader and its polling`, async () => {
     const page = await fixture.browser.newPage();
     try {
-      page.setDefaultTimeout(4500);
       await setUp(page);
       await page.locator('[data-k1-profile-id="blue"]').click();
       await page.locator('#k1-profile-form button[type="submit"]').click();
@@ -344,7 +342,6 @@ for (const cancelWith of ["Escape", "button"]) {
 test("an SSH failure after replacement follows the native disconnected state", async () => {
   const page = await fixture.browser.newPage();
   try {
-    page.setDefaultTimeout(4500);
     await setUp(page);
     await page.locator('[data-k1-profile-id="blue"]').click();
     await page.locator('#k1-profile-form button[type="submit"]').click();

@@ -26,8 +26,9 @@ jobs:
 
   failure-summary:
     needs: [check, windows-setup-script]
-    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     permissions:
       actions: read
+      checks: read
       contents: read
     uses: ./.github/workflows/failure-summary.yml

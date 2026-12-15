@@ -13,6 +13,7 @@ import {
   renderLiveTemperatures,
 } from "./temperature-history";
 import { renderLiveCamera } from "./live-camera";
+import { SimulatorCameraFeed, type SimulatorCameraView } from "./sim-camera";
 import { startAppUpdates } from "./app-update";
 import { watchDualSense } from "./dualsense";
 import {
@@ -873,12 +874,32 @@ function repaintHistory(id: Panel, card = panelElements.get(id)): void {
   }
 }
 
+const simCamera = new SimulatorCameraFeed({
+  visible: () =>
+    !document.hidden &&
+    !element("dashboard").hidden &&
+    canvas.contains(panelElements.get("camera") ?? null),
+  accepts: (player) => simulator.acceptsTelemetry(player),
+  render: paintLiveCamera,
+});
+document.addEventListener("visibilitychange", simCamera.refresh);
+window.addEventListener("pagehide", () => simCamera.update(undefined));
+
+function paintLiveCamera(view: SimulatorCameraView | null): void {
+  renderLiveCamera(panelElements.get("camera"), snapshot, view);
+  for (const preview of document.querySelectorAll<HTMLElement>(
+    "[data-camera-preview]",
+  ))
+    renderLiveCamera(preview, snapshot, view);
+}
+
 function cancelLivePoll(): void {
   liveBatteryHistory.reset();
   liveTemperatureHistory.reset();
   repaintHistory("battery");
   repaintHistory("temperatures");
   liveEpoch++;
+  simCamera.update(undefined);
   serialRead = undefined;
   clearTimeout(liveTimer);
   clearTimeout(sampleExpiry);
@@ -906,6 +927,7 @@ function applyLive(next: K1Snapshot | null): void {
     };
   }
   snapshot = next;
+  simCamera.update(next?.simulatorCameraSession, next?.simulatorPlayer);
   simulator.telemetry(
     !!next &&
       simulated &&
@@ -918,11 +940,7 @@ function applyLive(next: K1Snapshot | null): void {
   liveTemperatureHistory.update(next, now);
   repaintHistory("battery");
   repaintHistory("temperatures");
-  renderLiveCamera(panelElements.get("camera"), next);
-  for (const preview of document.querySelectorAll<HTMLElement>(
-    "[data-camera-preview]",
-  ))
-    renderLiveCamera(preview, next);
+  paintLiveCamera(simCamera.view);
   const status = panelElements.get("joints");
   const joints = status?.querySelector("tbody");
   if (joints && statusTab === "Joints") {
@@ -985,7 +1003,9 @@ function uncertain(message: string): void {
   sessionStatus(message);
   element("state").dataset.mode = "error";
   if (newTarget) settleNewRobot(newTarget, false, message);
-  disconnect.hidden = false; // The operation may have failed before the reader was stopped.
+  // Only external readers can be disconnected independently. A managed
+  // simulator owns both Docker and its reader, including failed stops.
+  disconnect.hidden = simulator.managed;
   simulator.lost(message);
 }
 
@@ -1098,7 +1118,7 @@ function publishLive(
         ? label
         : id + " · " + next.profile.label;
   }
-  disconnect.hidden = false;
+  disconnect.hidden = simulator.managed;
   if (next.connection.status === "connecting") {
     applyLive(id === null && next.simulatorPlayer ? next : null);
     showLiveStatus(next);
@@ -1389,6 +1409,7 @@ function switchPage(page: string): void {
     );
   }
   simulator.refreshField();
+  simCamera.refresh();
 }
 
 async function setDemo(on: boolean): Promise<void> {
@@ -1785,7 +1806,7 @@ function renderPanel(id: Panel): HTMLElement {
   );
   if (id === "simulator")
     card.querySelector(".panel-content")!.append(simulator.panel);
-  if (id === "camera") renderLiveCamera(card, snapshot);
+  if (id === "camera") renderLiveCamera(card, snapshot, simCamera.view);
   if (id === "motors")
     motorsView.set(
       card,
@@ -1918,6 +1939,7 @@ function draw(): void {
     canvas.textContent =
       "Нет открытых панелей. Добавь панель или выбери готовую раскладку.";
     simulator.refreshField();
+    simCamera.refresh();
     return;
   }
   if (compact && compactSource !== workspace.active) {
@@ -1929,6 +1951,7 @@ function draw(): void {
   for (const [id, card] of panelElements)
     if (!canvas.contains(card)) panelElements.delete(id);
   simulator.refreshField();
+  simCamera.refresh();
 }
 
 function mountDockLayout(

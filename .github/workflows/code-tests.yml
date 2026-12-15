@@ -20,11 +20,13 @@ jobs:
   check:
     name: Code · ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.runner == 'macos-15' && 35 || 25 }}
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, windows-2022, macos-15]
+    env:
+      PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -36,8 +38,8 @@ jobs:
       - name: Install Linux build dependencies
         if: inputs.rust && runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev \
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev libssl-dev librsvg2-dev libxdo-dev libdbus-1-dev libudev-dev
       - name: Set up Rust
         if: inputs.rust
@@ -45,51 +47,39 @@ jobs:
           rustup toolchain install stable --profile minimal --component rustfmt
           rustup default stable
       - run: npm ci
-      - name: Check types and formatting for the full PR
-        if: inputs.scopes == '["all"]'
+      - name: Check types and formatting once
+        if: runner.os == 'Linux' && inputs.scopes == '["all"]'
         run: |
           npm run format:check
           npm run check
       - name: Check frontend types for changed components
-        if: inputs.scopes != '["all"]' && inputs.browser
+        if: runner.os == 'Linux' && inputs.scopes != '["all"]' && inputs.browser
         run: npm run typecheck
       - name: Run Node.js unit tests
-        if: inputs.scopes == '["all"]'
-        run: npm run test:unit
-      - name: Run selected Node.js unit tests
-        if: inputs.scopes != '["all"]'
-        env:
-          PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
         run: node scripts/ci-test-scope.mjs unit
       - name: Run Rust tests
-        if: inputs.scopes == '["all"]'
-        run: npm run test:rust
-      - name: Run selected Rust tests
-        if: inputs.rust && inputs.scopes != '["all"]'
-        env:
-          PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
+        if: inputs.rust
         run: node scripts/ci-test-scope.mjs rust
+      - name: Install WebKit on the existing Mac runner
+        if: inputs.browser && runner.os == 'macOS'
+        timeout-minutes: 5
+        run: npm exec --no -- playwright install webkit
+      - name: Layout · macOS arm64
+        if: inputs.browser && runner.os == 'macOS'
+        timeout-minutes: 10
+        env:
+          PACMAHS_BROWSER: webkit
+        run: node scripts/ci-test-scope.mjs browser
 
-  layout:
+  layout-linux:
     if: inputs.browser
-    name: Layout · ${{ matrix.platform }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: Ubuntu x64
-            runner: ubuntu-24.04
-            browser: webkit
-          - platform: Windows x64
-            runner: windows-2022
-            browser: chromium
-          - platform: macOS arm64
-            runner: macos-15
-            browser: webkit
-    env:
-      PACMAHS_BROWSER: ${{ matrix.browser }}
+    name: Layout · Ubuntu x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      # Linux amd64. Keep the browsers in sync with package-lock.json.
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9
+      options: --shm-size=1g
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -99,17 +89,33 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - name: Install browser and Linux dependencies
-        if: runner.os == 'Linux'
-        run: npm exec --no -- playwright install --with-deps ${{ matrix.browser }}
-      - name: Install browser
-        if: runner.os != 'Linux'
-        run: npm exec --no -- playwright install ${{ matrix.browser }}
-      - name: Check dashboard sizes, interactions and Appearance
-        if: inputs.scopes == '["all"]'
-        run: npm run test:ui
-      - name: Check affected UI components
-        if: inputs.scopes != '["all"]'
+      - name: Run layout tests with preinstalled WebKit
+        timeout-minutes: 10
         env:
+          PACMAHS_BROWSER: webkit
+          PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
+        run: node scripts/ci-test-scope.mjs browser
+
+  layout-windows:
+    if: inputs.browser
+    name: Layout · Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npm exec --no -- playwright install chromium --only-shell
+      - name: Run layout tests with Chromium
+        timeout-minutes: 10
+        env:
+          PACMAHS_BROWSER: chromium
           PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
         run: node scripts/ci-test-scope.mjs browser
