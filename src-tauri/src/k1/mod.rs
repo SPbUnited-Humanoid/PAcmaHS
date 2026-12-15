@@ -1,13 +1,28 @@
 mod bindings;
 mod dto;
 mod sdk;
+mod sim_camera;
+#[cfg(test)]
+mod simulator_contract;
 mod stock_status;
 mod studio;
 mod telemetry;
 
 pub use bindings::{RobotBindings, RobotChoice};
 pub use dto::*;
+pub use sim_camera::{CameraPoll, SimulatorCameraFrame};
 pub use telemetry::{Battery, ImuReading, JointReading};
+
+pub fn read_studio_serial(host: std::net::Ipv4Addr) -> Option<String> {
+    if !host.is_private() {
+        return None;
+    }
+    studio::read_serial(host)
+}
+
+fn valid_robot_serial(value: &str) -> bool {
+    value.len() == 14 && value.bytes().all(|byte| byte.is_ascii_digit())
+}
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -38,12 +53,45 @@ impl K1Core {
         self.session().snapshot()
     }
 
+    pub fn ui_snapshot(&self) -> K1Snapshot {
+        self.session().snapshot_with_camera(false)
+    }
+
+    pub async fn next_simulator_camera(&self, session_id: u64, after: Option<u64>) -> CameraPoll {
+        let video = {
+            let session = self.session();
+            match &*session {
+                Session::Simulator { reader, .. } => reader
+                    .simulator_camera
+                    .as_ref()
+                    .filter(|video| video.id == session_id)
+                    .cloned(),
+                _ => None,
+            }
+        };
+        match video {
+            Some(video) => video.poll(after).await,
+            None => CameraPoll {
+                active: false,
+                frame: None,
+            },
+        }
+    }
+
     pub fn connect(&self, request: ConnectRequest) -> K1Snapshot {
+        self.connect_with_camera(request, true)
+    }
+
+    fn connect_with_camera(
+        &self,
+        request: ConnectRequest,
+        include_simulator_camera: bool,
+    ) -> K1Snapshot {
         let mut session = self.session();
         // Close any previous reader before opening a new participant.
         *session = Session::disconnected(Reason::UserDisconnected);
         *session = Session::connect(request);
-        session.snapshot()
+        session.snapshot_with_camera(include_simulator_camera)
     }
 
     // The legacy DDS adapter selects only a domain and a host interface. The UI
@@ -51,7 +99,9 @@ impl K1Core {
     // as the source of the incoming stream.
     pub fn connect_from_ui(&self, request: ConnectRequest) -> K1Snapshot {
         match request {
-            ConnectRequest::Demo {} => self.connect(request),
+            ConnectRequest::Demo {} | ConnectRequest::Simulator {} => {
+                self.connect_with_camera(request, false)
+            }
             ConnectRequest::StockSdk { .. } => {
                 let mut session = self.session();
                 *session =
@@ -120,7 +170,19 @@ impl K1Core {
         }
     }
 
-    pub fn command_target(&self, robot_id: &str) -> Option<(Ipv4Addr, Instant)> {
+    pub fn disconnect_studio_bridge(&self, robot_id: &str, pin: (Ipv4Addr, Instant)) -> bool {
+        let mut session = self.session();
+        if matches!(&*session, Session::Studio { profile, host, started, .. }
+            if profile.id == robot_id && (*host, *started) == pin)
+        {
+            *session = Session::disconnected(Reason::SerialMismatch);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn connected_studio_bridge(&self, robot_id: &str) -> Option<(Ipv4Addr, Instant)> {
         let session = self.session();
         let Session::Studio {
             profile,
@@ -139,6 +201,20 @@ impl K1Core {
             .then_some((*host, *started))
     }
 
+    pub fn rename_selected(&self, id: &str, profile: RobotChoice) {
+        let mut session = self.session();
+        match &mut *session {
+            Session::Studio {
+                profile: active, ..
+            }
+            | Session::Stock {
+                profile: Some(active),
+                ..
+            } if active.id == id => *active = profile,
+            _ => {}
+        }
+    }
+
     pub fn disconnect(&self) -> K1Snapshot {
         let mut session = self.session();
         *session = Session::disconnected(Reason::UserDisconnected);
@@ -153,6 +229,11 @@ impl K1Core {
 enum Session {
     Inactive(Connection),
     Demo(Telemetry),
+    // Intentionally carries no robot profile, hardware address, or DDS identity.
+    Simulator {
+        started: Instant,
+        reader: studio::StudioReader,
+    },
     Studio {
         profile: RobotChoice,
         host: Ipv4Addr,
@@ -189,6 +270,10 @@ impl Session {
     fn connect(request: ConnectRequest) -> Self {
         let started = Instant::now();
         match request {
+            ConnectRequest::Simulator {} => match studio::StudioReader::simulator() {
+                Ok(reader) => Self::Simulator { started, reader },
+                Err(_) => Self::unavailable(Source::Simulator, Reason::SdkReaderStartFailed, None),
+            },
             ConnectRequest::Demo {} => match Telemetry::demo(started) {
                 Some(telemetry) => Self::Demo(telemetry),
                 None => Self::unavailable(Source::Demo, Reason::DemoFixtureInvalid, None),
@@ -215,8 +300,32 @@ impl Session {
     }
 
     fn snapshot(&mut self) -> K1Snapshot {
+        self.snapshot_with_camera(true)
+    }
+
+    fn snapshot_with_camera(&mut self, include_simulator_camera: bool) -> K1Snapshot {
         match self {
             Self::Inactive(connection) => K1Snapshot::new(*connection),
+            Self::Simulator { started, reader } => {
+                let mut snapshot = bridge_snapshot(
+                    Source::Simulator,
+                    *started,
+                    &reader.state(),
+                    Instant::now(),
+                    include_simulator_camera,
+                );
+                if matches!(
+                    snapshot.connection.status,
+                    ConnectionStatus::Connected | ConnectionStatus::Connecting
+                ) {
+                    snapshot.simulator_camera_session =
+                        reader.simulator_camera.as_ref().map(|video| video.id);
+                }
+                if snapshot.connection.status == ConnectionStatus::Disconnected {
+                    *self = Self::Inactive(snapshot.connection);
+                }
+                snapshot
+            }
             Self::Demo(telemetry) => {
                 let connection = Connection {
                     status: ConnectionStatus::Demo,
@@ -234,8 +343,6 @@ impl Session {
             } => {
                 let mut snapshot = studio_snapshot(*started, &reader.state(), Instant::now());
                 snapshot.profile = Some(profile.clone());
-                snapshot.can_set_robot_mode =
-                    snapshot.connection.status == ConnectionStatus::Connected;
                 if snapshot.connection.status == ConnectionStatus::Disconnected {
                     *self = Self::Inactive(snapshot.connection);
                 }
@@ -274,13 +381,30 @@ fn sdk_target(host_ipv4: &str, domain_id: u16) -> Result<SdkTarget, Reason> {
 }
 
 fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Snapshot {
+    bridge_snapshot(Source::StockSdk, started, state, now, true)
+}
+
+fn bridge_snapshot(
+    source: Source,
+    started: Instant,
+    state: &ReaderState,
+    now: Instant,
+    include_camera: bool,
+) -> K1Snapshot {
     let snapshot_for = |status, reason| {
-        K1Snapshot::new(Connection {
+        let mut snapshot = K1Snapshot::new(Connection {
             status,
-            source: Some(Source::StockSdk),
+            source: Some(source),
             reason,
             sdk_target: None,
-        })
+        });
+        if matches!(source, Source::Simulator) {
+            snapshot.simulator_player = state
+                .simulator_player
+                .as_ref()
+                .map(|(player, _)| player.clone());
+        }
+        snapshot
     };
     if let Some(reason) = state.stopped {
         return snapshot_for(ConnectionStatus::Disconnected, Some(reason));
@@ -321,7 +445,11 @@ fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Sna
         return snapshot;
     }
     let Some(joints) = &state.telemetry.bridge_joints else {
-        return if now.duration_since(started) < FIRST_SAMPLE_TIMEOUT {
+        let since = state
+            .simulator_player
+            .as_ref()
+            .map_or(started, |(_, at)| *at);
+        return if now.duration_since(since) < FIRST_SAMPLE_TIMEOUT {
             snapshot_for(
                 ConnectionStatus::Connecting,
                 Some(Reason::WaitingForLowState),
@@ -342,8 +470,11 @@ fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Sna
         .bridge_low_state
         .as_ref()
         .filter(|value| now.duration_since(value.instant) < LOW_STATE_TTL);
+    // The stand has kinematic feedback and IMU only. Zero-filled actuator
+    // bytes in its LowState must not appear as real drive modes or temperatures.
+    let physical = fresh_low.filter(|_| matches!(source, Source::StockSdk));
     snapshot.joints = Readout::from_sample(
-        Source::StockSdk,
+        source,
         joints,
         studio::NAMES
             .iter()
@@ -355,17 +486,17 @@ fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Sna
                 velocity_rad_s: joints.value.velocity[index],
                 estimated_torque_nm: None,
                 // JointState ankle pitch/roll rows are not physical actuator measurements.
-                motor_mode_raw: fresh_low
+                motor_mode_raw: physical
                     .filter(|_| ![14, 15, 20, 21].contains(&index))
                     .map(|low| low.value.motor_mode[index]),
-                motor_temperature_raw: fresh_low
+                motor_temperature_raw: physical
                     .filter(|_| ![14, 15, 20, 21].contains(&index))
                     .map(|low| low.value.motor_temperature[index]),
             })
             .collect(),
     );
     snapshot.head.feedback = Readout::from_sample(
-        Source::StockSdk,
+        source,
         joints,
         HeadAngles {
             yaw_rad: joints.value.position[0],
@@ -376,20 +507,27 @@ fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Sna
         Readout::Unavailable {
             reason: Reason::NoImuSample,
         },
-        |low| Readout::from_sample(Source::StockSdk, low, low.value.imu.clone()),
+        |low| Readout::from_sample(source, low, low.value.imu.clone()),
     );
-    snapshot.battery = battery_readout(Source::StockSdk, &state.telemetry, Some(now));
-    snapshot.camera = state
-        .telemetry
-        .bridge_camera
-        .as_ref()
-        .filter(|frame| now.duration_since(frame.instant) < LOW_STATE_TTL)
-        .map_or_else(
-            || Readout::Unavailable {
-                reason: Reason::NoCameraFrame,
-            },
-            |frame| Readout::from_sample(Source::StockSdk, frame, frame.value.clone()),
-        );
+    snapshot.battery = match source {
+        Source::StockSdk => battery_readout(source, &state.telemetry, Some(now)),
+        _ => Readout::Unavailable {
+            reason: Reason::NoBatterySample,
+        },
+    };
+    if include_camera {
+        snapshot.camera = state
+            .telemetry
+            .bridge_camera
+            .as_ref()
+            .filter(|frame| now.duration_since(frame.instant) < LOW_STATE_TTL)
+            .map_or_else(
+                || Readout::Unavailable {
+                    reason: Reason::NoCameraFrame,
+                },
+                |frame| Readout::from_sample(source, frame, frame.value.clone()),
+            );
+    }
     snapshot.odometry = state
         .telemetry
         .bridge_odometry
@@ -399,9 +537,9 @@ fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Sna
             Readout::Unavailable {
                 reason: Reason::NoOdometrySample,
             },
-            |odometry| Readout::from_sample(Source::StockSdk, odometry, odometry.value),
+            |odometry| Readout::from_sample(source, odometry, odometry.value),
         );
-    snapshot.temperatures = fresh_low
+    snapshot.temperatures = physical
         .and_then(|low| {
             let measured: Vec<_> = low
                 .value
@@ -415,7 +553,7 @@ fn studio_snapshot(started: Instant, state: &ReaderState, now: Instant) -> K1Sna
                 .filter(|(_, celsius)| (1..=127).contains(celsius))
                 .map(|(index, celsius)| JointTemperature { index, celsius })
                 .collect();
-            (!measured.is_empty()).then(|| Readout::from_sample(Source::StockSdk, low, measured))
+            (!measured.is_empty()).then(|| Readout::from_sample(source, low, measured))
         })
         .unwrap_or(Readout::Unavailable {
             reason: Reason::TemperatureMappingUnverified,
@@ -487,7 +625,7 @@ fn readings(
         snapshot.imu = Readout::from_sample(source, received, low_state.imu.clone());
         snapshot.temperatures = match source {
             Source::Demo => Readout::from_sample(source, received, low_state.demo_temperatures()),
-            Source::StockSdk => Readout::Unavailable {
+            Source::StockSdk | Source::Simulator => Readout::Unavailable {
                 reason: Reason::TemperatureMappingUnverified,
             },
         };
@@ -571,6 +709,7 @@ mod tests {
         state.telemetry.bridge_camera = Some(Received::new(
             CameraFrame {
                 jpeg_base64: "/9j/2Q==".into(),
+                fps: None,
             },
             stale,
         ));
@@ -679,6 +818,7 @@ mod tests {
         let now = Instant::now();
         let state = ReaderState {
             telemetry: Telemetry::demo(now).unwrap(),
+            simulator_player: None,
             stopped: Some(Reason::SdkReaderExited),
         };
         let snapshot = stock_snapshot(target(), now, &state, now);

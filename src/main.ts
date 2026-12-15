@@ -3,6 +3,8 @@ import { initializeAppearance } from "./ui/appearance";
 import { shellMarkup } from "./ui/shell";
 import { createPanelFrame } from "./ui/panel-frame";
 import "./workspace.css";
+import { bindSimulator } from "./ui/sim-mode";
+import { dockAutoScroll } from "./dock-auto-scroll";
 import "./dock-rails.css";
 import { attachRails, landingSize, type SlotPlan } from "./dock-rails";
 import { bindBehaviorMap } from "./behavior-map";
@@ -12,6 +14,7 @@ import {
   renderLiveTemperatures,
 } from "./temperature-history";
 import { renderLiveCamera } from "./live-camera";
+import { SimulatorCameraFeed, type SimulatorCameraView } from "./sim-camera";
 import { startAppUpdates } from "./app-update";
 import { watchDualSense } from "./dualsense";
 import {
@@ -26,24 +29,31 @@ import {
   bindJoystick,
   finishJoystickGestures,
   formatHeadFeedback,
-  type JoystickPosition,
 } from "./joystick";
 import { bindMotors } from "./motors/panel";
 import { createLayoutMenu } from "./layout-menu";
 import {
   availableK1Profiles,
+  addK1Profile,
+  renameK1Profile,
+  removeK1Profile,
+  readK1Serial,
+  type K1Profile,
   connectK1Profile,
   currentK1Snapshot,
-  turnK1Head,
+  canUseSimulator,
+  connectSimulator,
   switchFixture,
   valueOf,
   type K1Snapshot,
+  type K1SshRequest,
 } from "./k1-client";
 import {
   compactLayout,
   compactRatios,
   contains,
   gap,
+  hiddenInSimulator,
   isPanel,
   minimum,
   panel,
@@ -52,6 +62,7 @@ import {
   remove,
   resizePosition,
   split,
+  simulatorLayout,
   type Layout,
   type Panel,
   type Split,
@@ -69,7 +80,7 @@ import { panelContent, sensorContent, type StatusTab } from "./panels";
 
 const bindAppearance = initializeAppearance();
 document.body.innerHTML = shellMarkup;
-const showAppearance = bindAppearance();
+const { open: showAppearance, setSimulator } = bindAppearance();
 
 const element = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -79,6 +90,50 @@ const viewport = element("canvas");
 const picker = element<HTMLSelectElement>("layouts");
 const adder = element<HTMLSelectElement>("add");
 const demoButton = element<HTMLButtonElement>("demo");
+const sources = element("connection");
+const statusDetails = element("session-details");
+statusDetails.textContent = element("state").textContent;
+sources.addEventListener(
+  "click",
+  (event) => {
+    if (
+      (event.target as Element).closest(
+        "#robot, #demo, #k1-simulator, #k1-ssh-connect",
+      )
+    ) {
+      sources.hidePopover();
+      element("source-toggle").focus();
+    }
+  },
+  true,
+);
+for (const popover of [sources, statusDetails]) {
+  popover.addEventListener("focusout", (event) => {
+    if (
+      event.relatedTarget instanceof Node &&
+      !popover.contains(event.relatedTarget)
+    )
+      popover.hidePopover();
+  });
+  window.addEventListener("blur", () => popover.hidePopover());
+}
+const backup = element<HTMLDetailsElement>("backup");
+document.addEventListener("pointerdown", (event) => {
+  if (!backup.contains(event.target as Node)) backup.open = false;
+});
+backup.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    backup.open = false;
+    backup.querySelector("summary")!.focus();
+  }
+});
+backup.addEventListener("focusout", (event) => {
+  if (
+    event.relatedTarget instanceof Node &&
+    !backup.contains(event.relatedTarget)
+  )
+    backup.open = false;
+});
 const freshWorkspace = (): Workspace => ({
   active: structuredClone(presets[0].tree),
   saved: [],
@@ -86,6 +141,30 @@ const freshWorkspace = (): Workspace => ({
 const workspacePersistence = createWorkspacePersistence();
 let workspace = freshWorkspace();
 let selection = "";
+let outsideSimulator: { workspace: Workspace; selection: string } | undefined;
+let editableField = false;
+function setSimulatorWorkspace(active: boolean, editable: boolean) {
+  if (active && !outsideSimulator) {
+    outsideSimulator = { workspace, selection };
+    editableField = editable;
+    workspace = {
+      ...workspace,
+      active: simulatorLayout(structuredClone(workspace.active), editable),
+    };
+    delete workspace.compact;
+    draw();
+  } else if (!active && outsideSimulator) {
+    ({ workspace, selection } = outsideSimulator);
+    outsideSimulator = undefined;
+    editableField = false;
+    draw();
+  }
+}
+
+function panelUnavailable(id: Panel): boolean {
+  if (id === "simulator") return !editableField;
+  return !!outsideSimulator && hiddenInSimulator.includes(id);
+}
 let demo = false;
 let snapshot: K1Snapshot | null = null;
 const liveBatteryHistory = new BatteryHistory();
@@ -95,6 +174,10 @@ let liveEpoch = 0;
 let liveTimer: number | undefined;
 let sampleExpiry: number | undefined;
 let sessionMessage = "";
+const k1ControlViews = new WeakMap<
+  HTMLElement,
+  (snapshot: K1Snapshot | null) => void
+>();
 const motorsView = new WeakMap<
   HTMLElement,
   (snapshot: K1Snapshot | null) => void
@@ -102,10 +185,19 @@ const motorsView = new WeakMap<
 let statusTab: StatusTab = "Joints";
 let compactSource: Layout | null = null;
 let compactTree: Layout | null = null;
-const shouldCompact = () =>
-  workspace.active !== null &&
-  viewport.clientWidth > 0 &&
-  minimum(workspace.active)[0] > viewport.clientWidth - 8;
+function shouldCompact() {
+  // Retain the original breakpoints for saved layouts. Give the space
+  // formerly occupied by the rail to the panels only after choosing the grid.
+  const rail =
+    window.innerWidth > 940
+      ? 152
+      : Math.max(46, Math.min(116, window.innerWidth - 434));
+  return (
+    workspace.active !== null &&
+    viewport.clientWidth > 0 &&
+    minimum(workspace.active)[0] > viewport.clientWidth - rail - 15
+  );
+}
 
 const notice = (message: string) => {
   element("notice").textContent = message;
@@ -145,6 +237,7 @@ try {
 syncRecovery();
 element("repair-storage").addEventListener("click", async () => {
   if (
+    outsideSimulator ||
     !storageBlocked ||
     !(await confirmChange(
       "Сохранить текущую сетку вместо нечитаемых данных? Исходный файл останется в резервных копиях.",
@@ -179,6 +272,7 @@ element("export-raw").addEventListener("click", () => {
 
 element("reload-workspace").addEventListener("click", async () => {
   if (
+    outsideSimulator ||
     !storageConflict ||
     !(await confirmChange(
       "Открыть последнюю сохранённую раскладку? Несохранённые изменения этого окна будут потеряны.",
@@ -200,6 +294,10 @@ element("reload-workspace").addEventListener("click", async () => {
 });
 
 function persist(message?: string): void {
+  if (outsideSimulator) {
+    if (message) notice(message);
+    return;
+  }
   if (storageConflict) {
     showStorageConflict();
     return;
@@ -265,10 +363,10 @@ const nativeLayouts = createLayoutMenu((action) => {
     void setDemo(!demo).finally(() => syncControls(true));
   } else if (action.startsWith("add:")) {
     const id = action.slice(4);
-    if (!isPanel(id)) return;
+    if (!isPanel(id) || panelUnavailable(id)) return;
     switchPage("dashboard");
     addPanel(id);
-  } else if (action === "import") {
+  } else if (action === "import" && !outsideSimulator) {
     switchPage("dashboard");
     element<HTMLDialogElement>("import-dialog").showModal();
   } else if (
@@ -299,6 +397,12 @@ const nativeLayouts = createLayoutMenu((action) => {
   }
 });
 
+function offeredPanels(): Panel[] {
+  return (Object.keys(panels) as Panel[]).filter(
+    (id) => id !== "simulator" || editableField,
+  );
+}
+
 function syncControls(forceMenu = false): void {
   picker.replaceChildren(
     new Option("Текущая", ""),
@@ -326,10 +430,12 @@ function syncControls(forceMenu = false): void {
         })),
       ],
       hasSavedSelection: selection.startsWith("s:"),
-      panels: (Object.keys(panels) as Panel[]).map((id) => ({
+      transient: !!outsideSimulator,
+      panels: offeredPanels().map((id) => ({
         id,
         label: panels[id].title,
         opened: contains(workspace.active, id),
+        unavailable: panelUnavailable(id),
       })),
       demo,
     },
@@ -337,14 +443,28 @@ function syncControls(forceMenu = false): void {
   );
   for (const id of ["update", "delete"])
     element(id).hidden = !selection.startsWith("s:");
-  const missing = (Object.keys(panels) as Panel[]).filter(
+  for (const id of [
+    "save",
+    "update",
+    "delete",
+    "import",
+    "repair-storage",
+    "reload-workspace",
+  ])
+    element<HTMLButtonElement>(id).disabled = !!outsideSimulator;
+  const missing = offeredPanels().filter(
     (id) => !contains(workspace.active, id),
   );
   adder.replaceChildren(
     new Option(missing.length ? "+ Добавить панель" : "Все панели открыты", ""),
   );
   adder.disabled = !missing.length;
-  for (const id of missing) adder.add(new Option(panels[id].title, id));
+  for (const id of missing) {
+    const unavailable = panelUnavailable(id);
+    const option = new Option((unavailable ? "× " : "") + panels[id].title, id);
+    option.disabled = unavailable;
+    adder.add(option);
+  }
 }
 
 const profile = element<HTMLSelectElement>("k1-profile");
@@ -352,16 +472,366 @@ const profileForm = element<HTMLFormElement>("k1-profile-form");
 const disconnect = element<HTMLButtonElement>("k1-stop");
 let listedLabels = new Map<string, string>();
 let bridgeProfiles = new Set<string>();
-const bridgeSetup = element<HTMLDetailsElement>("k1-bridge-setup");
-const bridgePassword = element<HTMLInputElement>("k1-bridge-password");
+const sshConnect = element<HTMLButtonElement>("k1-ssh-connect");
+const robotButton = element<HTMLButtonElement>("robot");
+const sshDialog = element<HTMLDialogElement>("k1-ssh-dialog");
+const sshForm = element<HTMLFormElement>("k1-ssh-form");
+const sshUser = element<HTMLInputElement>("k1-ssh-user");
+const sshPassword = element<HTMLInputElement>("k1-ssh-password");
+const sshError = element("k1-ssh-error");
+const sshWorking = element("k1-ssh-working");
+const sshSubmit = element<HTMLButtonElement>("k1-ssh-submit");
+const sshCancel = element<HTMLButtonElement>("k1-ssh-cancel");
+let sshTarget: string | undefined;
+let sshSwitchEpoch: number | undefined;
+const robotList = element("k1-robots");
+const newDialog = element<HTMLDialogElement>("k1-new-dialog");
+const newForm = element<HTMLFormElement>("k1-new-form");
+const newName = element<HTMLInputElement>("k1-new-name");
+const newAddress = element<HTMLInputElement>("k1-new-address");
+const newError = element("k1-new-error");
+const newSubmit = element<HTMLButtonElement>("k1-new-submit");
+const newCancel = element<HTMLButtonElement>("k1-new-cancel");
+const newTab = element<HTMLButtonElement>("k1-tab-new");
+const savedTab = element<HTMLButtonElement>("k1-tab-saved");
+const savedForm = element<HTMLFormElement>("k1-saved-form");
+const savedPicker = element<HTMLSelectElement>("k1-saved-profile");
+const savedName = element<HTMLInputElement>("k1-saved-name");
+const savedStatus = element("k1-saved-status");
+const savedSave = element<HTMLButtonElement>("k1-saved-save");
+const savedDelete = element<HTMLButtonElement>("k1-saved-delete");
+const deleteWarning = element("k1-delete-warning");
+let serialRead:
+  | {
+      id: string;
+      epoch: number;
+      pending: boolean;
+      verified: boolean;
+      retryAt: number;
+    }
+  | undefined;
+let savedBusy = false;
+let savedRobots: K1Profile[] = [];
+let newTarget: string | undefined;
+let newBusy = false;
 function updateBridgeForm() {
-  bridgeSetup.hidden = !bridgeProfiles.has(profile.value);
-  if (bridgeSetup.hidden) bridgeSetup.open = false;
-  bridgePassword.value = "";
+  const id = profile.value;
+  const connected =
+    snapshot?.connection.status === "connected" && snapshot.profile?.id === id;
+  sshConnect.hidden = !(
+    connected &&
+    snapshot?.stockPreviewAtMs !== undefined &&
+    bridgeProfiles.has(id)
+  );
+  for (const button of robotList.querySelectorAll<HTMLButtonElement>(
+    "[data-k1-profile-id]",
+  )) {
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.k1ProfileId === id),
+    );
+    button.classList.toggle(
+      "live",
+      snapshot?.connection.status === "connected" &&
+        snapshot.profile?.id === button.dataset.k1ProfileId,
+    );
+  }
 }
+function setProfileList(profiles: K1Profile[], selected: string) {
+  const list = [
+    ...new Map(profiles.map((profile) => [profile.id, profile])).values(),
+  ];
+  savedRobots = list;
+  listedLabels = new Map(list.map(({ id, label }) => [id, label]));
+  bridgeProfiles = new Set(
+    list.filter((p) => p.canPrepareBridges).map(({ id }) => id),
+  );
+  const options = list.map(({ id, label }) => {
+    const duplicate = list.some((p) => p.id !== id && p.label === label);
+    return new Option(duplicate ? `${id} · ${label}` : label, id);
+  });
+  profile.replaceChildren(...options);
+  if (list.some(({ id }) => id === selected)) profile.value = selected;
+  robotList.replaceChildren(
+    ...options.map((option) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.k1ProfileId = option.value;
+      const robot = list.find(({ id }) => id === option.value)!;
+      const number = document.createElement("span");
+      number.className = "k1-robot-serial";
+      number.textContent = robot.serialNumber ?? "Номер не прочитан";
+      const name = document.createElement("small");
+      name.textContent = option.text;
+      button.title = robot.serialNumber
+        ? `${robot.serialNumber} · ${option.text}`
+        : option.text;
+      button.append(number, name);
+      return button;
+    }),
+  );
+  updateBridgeForm();
+}
+robotList.addEventListener("click", (event) => {
+  const button = (event.target as Element).closest<HTMLButtonElement>(
+    "[data-k1-profile-id]",
+  );
+  if (!button?.dataset.k1ProfileId || demoButton.disabled) return;
+  profile.value = button.dataset.k1ProfileId;
+  updateBridgeForm();
+});
 profile.addEventListener("change", updateBridgeForm);
-bridgeSetup.addEventListener("toggle", () => {
-  if (!bridgeSetup.open) bridgePassword.value = "";
+
+function refreshSavedForm(prefer = savedPicker.value || profile.value) {
+  savedPicker.replaceChildren(
+    ...savedRobots.map(
+      (p) =>
+        new Option(
+          p.serialNumber ? `${p.serialNumber} · ${p.label}` : p.label,
+          p.id,
+        ),
+    ),
+  );
+  if (savedRobots.some((p) => p.id === prefer)) savedPicker.value = prefer;
+  savedName.value =
+    savedRobots.find((p) => p.id === savedPicker.value)?.label ?? "";
+  savedPicker.disabled =
+    savedName.disabled =
+    savedSave.disabled =
+    savedDelete.disabled =
+      savedBusy || !savedPicker.value;
+  deleteWarning.hidden = true;
+}
+function showRobotForm(saved: boolean) {
+  if (newBusy || savedBusy) return;
+  newForm.hidden = saved;
+  savedForm.hidden = !saved;
+  newTab.setAttribute("aria-pressed", String(!saved));
+  savedTab.setAttribute("aria-pressed", String(saved));
+  if (saved) {
+    savedStatus.textContent = savedRobots.length
+      ? ""
+      : "Пока нет сохранённых роботов.";
+    refreshSavedForm();
+  }
+}
+newTab.addEventListener("click", () => showRobotForm(false));
+savedTab.addEventListener("click", () => showRobotForm(true));
+savedPicker.addEventListener("change", () => refreshSavedForm());
+element("k1-saved-close").addEventListener("click", () => {
+  if (!savedBusy) newDialog.close();
+});
+savedDelete.addEventListener("click", () => {
+  deleteWarning.hidden = false;
+});
+element("k1-delete-no").addEventListener("click", () => {
+  deleteWarning.hidden = true;
+});
+element("k1-delete-yes").addEventListener("click", async () => {
+  const id = savedPicker.value;
+  if (!id || savedBusy) return;
+  savedBusy = true;
+  refreshSavedForm(id);
+  savedStatus.textContent = "Удаляю…";
+  try {
+    await removeK1Profile(id);
+    if (snapshot?.profile?.id === id) {
+      leaveDisplayedSource();
+      sessionStatus("Нет подключения.");
+    }
+    setProfileList(
+      savedRobots.filter((robot) => robot.id !== id),
+      profile.value,
+    );
+    profileForm.hidden = !savedRobots.length;
+    refreshSavedForm();
+    savedStatus.textContent = "Робот удалён из списка.";
+  } catch (error) {
+    savedStatus.textContent = k1ErrorText(error);
+  } finally {
+    savedBusy = false;
+    refreshSavedForm();
+  }
+});
+savedForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const id = savedPicker.value;
+  const label = savedName.value;
+  if (!id || savedBusy) return;
+  savedBusy = true;
+  refreshSavedForm(id);
+  savedStatus.textContent = "Сохраняю…";
+  try {
+    const next = await renameK1Profile(id, label);
+    setProfileList(
+      savedRobots.map((robot) => (robot.id === id ? next : robot)),
+      profile.value,
+    );
+    savedStatus.textContent = "Имя сохранено.";
+  } catch (error) {
+    savedStatus.textContent = k1ErrorText(error);
+  } finally {
+    savedBusy = false;
+    refreshSavedForm(id);
+  }
+});
+const serialMismatchMessage =
+  "По этому адресу отвечает K1 с другим серийным номером. Подключение прекращено.";
+function loadSerial(id: string) {
+  if (!savedRobots.some((p) => p.id === id && p.canPrepareBridges)) return;
+  if (serialRead?.id !== id || serialRead.epoch !== liveEpoch)
+    serialRead = {
+      id,
+      epoch: liveEpoch,
+      pending: false,
+      verified: false,
+      retryAt: 0,
+    };
+  const attempt = serialRead;
+  if (
+    attempt.pending ||
+    attempt.verified ||
+    attempt.retryAt > performance.now()
+  )
+    return;
+  attempt.pending = true;
+  const stillCurrent = () =>
+    serialRead === attempt &&
+    attempt.epoch === liveEpoch &&
+    snapshot?.profile?.id === id &&
+    savedRobots.some((p) => p.id === id);
+  void readK1Serial(id)
+    .then((result) => {
+      if (!stillCurrent()) return;
+      if (result?.status === "deferred") return; // Retry during the next live poll.
+      if (result?.status === "mismatch") {
+        // The native side disconnected only the matching generation.
+        leaveDisplayedSource();
+        sessionStatus(serialMismatchMessage);
+        settleNewRobot(id, false, serialMismatchMessage);
+        notice(serialMismatchMessage);
+        return;
+      }
+      if (result?.status !== "verified") {
+        attempt.retryAt = performance.now() + 5_000;
+        return;
+      }
+      attempt.verified = true;
+      setProfileList(
+        savedRobots.map((p) =>
+          p.id === id ? { ...p, serialNumber: result.serial } : p,
+        ),
+        profile.value,
+      );
+    })
+    .catch((error) => {
+      if (!stillCurrent()) return;
+      attempt.retryAt = performance.now() + 5_000;
+      if (typeof error === "string") notice(error);
+    })
+    .finally(() => {
+      attempt.pending = false;
+    });
+}
+function setNewBusy(busy: boolean) {
+  newBusy = busy;
+  newForm.setAttribute("aria-busy", String(busy));
+  newTab.disabled = savedTab.disabled = busy;
+  newSubmit.disabled = newCancel.disabled = busy;
+  newName.disabled = newAddress.disabled = busy || !!newTarget;
+  newSubmit.textContent = busy
+    ? "Подключаюсь…"
+    : newTarget
+      ? "Повторить подключение"
+      : "Добавить и подключить";
+}
+function settleNewRobot(
+  id: string,
+  success: boolean,
+  message = "K1 не ответил. Профиль сохранён.",
+) {
+  if (!newDialog.open || newTarget !== id) return;
+  setNewBusy(false);
+  if (success) newDialog.close();
+  else newError.textContent = message;
+}
+function showNewRobotDialog() {
+  if (demoButton.disabled || newDialog.open || simulator.managed) return;
+  newTarget = undefined;
+  showRobotForm(false);
+  newError.textContent = "";
+  newName.value = "Booster K1";
+  newAddress.value = "";
+  setNewBusy(false);
+  newDialog.showModal();
+  newAddress.focus();
+}
+robotButton.addEventListener("click", showNewRobotDialog);
+newDialog.addEventListener("cancel", (event) => {
+  if (newBusy || savedBusy) event.preventDefault();
+});
+newCancel.addEventListener("click", () => {
+  if (!newBusy) newDialog.close();
+});
+newDialog.addEventListener("close", () => {
+  newTarget = undefined;
+});
+newForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (newBusy) return;
+  newError.textContent = "";
+  const label = newName.value;
+  const address = newAddress.value;
+  setNewBusy(true);
+  try {
+    if (!newTarget) {
+      const added = await addK1Profile(label, address);
+      newTarget = added.id;
+      setProfileList([...savedRobots, added], added.id);
+      profileForm.hidden = false;
+    }
+    await startK1(newTarget);
+  } catch (error) {
+    setNewBusy(false);
+    newError.textContent = k1ErrorText(error);
+  }
+});
+function updateConnectBusy(busy: boolean) {
+  demoButton.disabled =
+    profile.disabled =
+    sshConnect.disabled =
+    robotButton.disabled =
+      busy;
+  const direct = profileForm.querySelector<HTMLButtonElement>(
+    'button[type="submit"]',
+  )!;
+  direct.disabled = busy;
+  sshForm.setAttribute("aria-busy", String(busy));
+  sshWorking.hidden = !busy;
+  sshUser.disabled =
+    sshPassword.disabled =
+    sshSubmit.disabled =
+    sshCancel.disabled =
+      busy;
+  sshConnect.textContent = busy ? "Подключаюсь…" : "Подключиться по SSH";
+}
+function askForSsh(id: string, username: string, message: string) {
+  sshTarget = id;
+  sshUser.value = username;
+  sshPassword.value = "";
+  sshError.textContent = message;
+  element("k1-ssh-target").textContent = listedLabels.get(id) ?? id;
+  if (!sshDialog.open) sshDialog.showModal();
+}
+sshDialog.addEventListener("cancel", (event) => {
+  if (demoButton.disabled) event.preventDefault();
+});
+sshDialog.addEventListener("close", () => {
+  sshTarget = undefined;
+  sshPassword.value = "";
+});
+sshCancel.addEventListener("click", () => {
+  if (!demoButton.disabled) sshDialog.close();
 });
 
 async function loadK1Profiles(): Promise<void> {
@@ -372,47 +842,27 @@ async function loadK1Profiles(): Promise<void> {
   try {
     const list = await availableK1Profiles();
     if (epoch !== liveEpoch) return;
-    profile.replaceChildren(
-      ...(list?.profiles ?? []).map(({ id, label }, _, profiles) => {
-        const duplicate = profiles.some(
-          (p) => p.id !== id && p.label === label,
-        );
-        // Keep the unique part visible even when the name is truncated.
-        const option = new Option(duplicate ? `${id} · ${label}` : label, id);
-        option.title = option.text;
-        return option;
-      }),
-    );
-    if (Array.from(profile.options).some((o) => o.value === previously))
-      profile.value = previously;
-    listedLabels = new Map(
-      (list?.profiles ?? []).map(({ id, label }) => [id, label]),
-    );
-    const previousBridge = bridgeProfiles.has(profile.value);
-    bridgeProfiles = new Set(
-      (list?.profiles ?? [])
-        .filter((p) => p.canPrepareBridges)
-        .map((p) => p.id),
-    );
-    if (
-      previously !== profile.value ||
-      previousBridge !== bridgeProfiles.has(profile.value)
-    )
-      updateBridgeForm();
+    setProfileList(list?.profiles ?? [], previously);
     profileForm.hidden = !list?.readerAvailable || !list.profiles.length;
-    if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
+    if (
+      sessionMessage &&
+      (demoButton.disabled || !disconnect.hidden || demo || simulator.managed)
+    )
       return;
     hint.textContent = !list
       ? "Подключение доступно только в настольном приложении."
       : !list.readerAvailable
         ? "В этой сборке нет подписчика K1."
         : !list.profiles.length
-          ? "Нет локальных профилей с подтверждённым источником K1."
-          : "Выбери K1 из локальных профилей. Автоподключения нет.";
+          ? "Пока нет сохранённых роботов."
+          : "";
   } catch (error) {
     if (epoch !== liveEpoch) return;
     profileForm.hidden = true;
-    if (sessionMessage && (demoButton.disabled || !disconnect.hidden || demo))
+    if (
+      sessionMessage &&
+      (demoButton.disabled || !disconnect.hidden || demo || simulator.managed)
+    )
       return;
     hint.textContent =
       typeof error === "string" ? error : "Не удалось прочитать профили K1.";
@@ -429,107 +879,75 @@ function repaintHistory(id: Panel, card = panelElements.get(id)): void {
   }
 }
 
+const simCamera = new SimulatorCameraFeed({
+  visible: () =>
+    !document.hidden &&
+    !element("dashboard").hidden &&
+    canvas.contains(panelElements.get("camera") ?? null),
+  accepts: (player) => simulator.acceptsTelemetry(player),
+  render: paintLiveCamera,
+});
+document.addEventListener("visibilitychange", simCamera.refresh);
+window.addEventListener("pagehide", () => simCamera.update(undefined));
+
+function paintLiveCamera(view: SimulatorCameraView | null): void {
+  renderLiveCamera(panelElements.get("camera"), snapshot, view);
+  for (const preview of document.querySelectorAll<HTMLElement>(
+    "[data-camera-preview]",
+  ))
+    renderLiveCamera(preview, snapshot, view);
+}
+
 function cancelLivePoll(): void {
   liveBatteryHistory.reset();
   liveTemperatureHistory.reset();
   repaintHistory("battery");
   repaintHistory("temperatures");
   liveEpoch++;
+  simCamera.update(undefined);
+  serialRead = undefined;
   clearTimeout(liveTimer);
   clearTimeout(sampleExpiry);
   liveLabel = null;
   disconnect.hidden = true;
 }
 
-let headDue: number | undefined;
-let headPending = false;
-let headInput:
-  { root: HTMLElement; point: JoystickPosition; robotId: string } | undefined;
-let headRobot: string | undefined;
-function updateHeadControl() {
-  const panel = panelElements.get("head");
-  const field = panel?.querySelector<HTMLElement>("[data-head-arm]");
-  const arm = field?.querySelector("input");
-  if (!field || !arm) return;
-  const robot =
-    snapshot?.connection.status === "connected" && snapshot.canRunRobotActions
-      ? snapshot.profile?.id
-      : undefined;
-  field.hidden = !robot;
-  if (robot !== headRobot || !robot) {
-    arm.checked = false;
-    headInput = undefined;
-    window.clearTimeout(headDue);
-    headDue = undefined;
-  }
-  headRobot = robot;
-}
-function driveHead(root: HTMLElement, point: JoystickPosition) {
-  if (
-    !headRobot ||
-    !root.querySelector<HTMLInputElement>("[data-head-arm] input")?.checked
-  )
-    return;
-  headInput = { root, point, robotId: headRobot };
-  planHeadCommand();
-}
-function planHeadCommand() {
-  if (headPending || headDue !== undefined || !headInput) return;
-  headDue = window.setTimeout(async () => {
-    headDue = undefined;
-    const input = headInput;
-    headInput = undefined;
-    const arm = input?.root.querySelector<HTMLInputElement>(
-      "[data-head-arm] input",
-    );
-    if (
-      !input?.root.isConnected ||
-      input.robotId !== headRobot ||
-      !arm?.checked ||
-      !document.hasFocus()
-    )
-      return;
-    headPending = true;
-    try {
-      await turnK1Head(
-        input.robotId,
-        -input.point.y * 0.3,
-        -input.point.x * 0.55,
-      );
-    } catch (error) {
-      arm.checked = false;
-      notice(
-        typeof error === "string" ? error : "K1 не подтвердил поворот головы.",
-      );
-    } finally {
-      headPending = false;
-      planHeadCommand();
-    }
-  }, 110);
-}
-function disableHeadInput() {
-  const arm = panelElements
-    .get("head")
-    ?.querySelector<HTMLInputElement>("[data-head-arm] input");
-  if (arm) arm.checked = false;
-  headInput = undefined;
-}
-window.addEventListener("blur", disableHeadInput);
 function applyLive(next: K1Snapshot | null): void {
+  const simulated =
+    next?.connection.source === "simulator" && next.profile === undefined;
+  if (next && simulated && !simulator.acceptsTelemetry(next.simulatorPlayer)) {
+    const unavailable = {
+      status: "unavailable",
+      reason: "waiting_for_simulator_player",
+    } as const;
+    next = {
+      ...next,
+      camera: unavailable,
+      joints: unavailable,
+      head: { feedback: unavailable },
+      imu: unavailable,
+      odometry: unavailable,
+      battery: unavailable,
+      temperatures: unavailable,
+    };
+  }
   snapshot = next;
-  updateHeadControl();
   const control = panelElements.get("k1control");
   if (control) k1ControlViews.get(control)?.(next);
+  simCamera.update(next?.simulatorCameraSession, next?.simulatorPlayer);
+  simulator.telemetry(
+    !!next &&
+      simulated &&
+      (next.connection.status === "connected" ||
+        (next.connection.status === "connecting" && !!next.simulatorPlayer)),
+  );
+  updateBridgeForm();
   const now = Date.now();
   liveBatteryHistory.update(next, now);
   liveTemperatureHistory.update(next, now);
   repaintHistory("battery");
   repaintHistory("temperatures");
-  renderLiveCamera(panelElements.get("camera"), next);
-  for (const preview of document.querySelectorAll<HTMLElement>(
-    "[data-camera-preview]",
-  ))
-    renderLiveCamera(preview, next);
+  paintLiveCamera(simCamera.view);
   const status = panelElements.get("joints");
   const joints = status?.querySelector("tbody");
   if (joints && statusTab === "Joints") {
@@ -558,7 +976,20 @@ function applyLive(next: K1Snapshot | null): void {
 function sessionStatus(message: string): void {
   sessionMessage = message;
   element("state").textContent = message;
-  element("k1-profile-message").textContent = message;
+  const state = element("state");
+  state.title = message;
+  state.dataset.mode = demo
+    ? "demo"
+    : (snapshot?.connection.status ?? "offline");
+  statusDetails.textContent = demo
+    ? (snapshot ? "Демо Rust" : "Веб-превью") +
+      " · команды отключены" +
+      (valueOf(snapshot?.battery)
+        ? " · заряд " + valueOf(snapshot?.battery)?.percent + "%"
+        : "")
+    : message;
+  demoButton.hidden = demo;
+  disconnect.textContent = demo ? "Выйти из демо" : "Отключиться";
 }
 
 function leaveDisplayedSource(): void {
@@ -577,14 +1008,39 @@ function uncertain(message: string): void {
   clearTimeout(sampleExpiry);
   applyLive(null);
   sessionStatus(message);
-  disconnect.hidden = false; // The operation may have failed before the reader was stopped.
+  element("state").dataset.mode = "error";
+  if (newTarget) settleNewRobot(newTarget, false, message);
+  // Only external readers can be disconnected independently. A managed
+  // simulator owns both Docker and its reader, including failed stops.
+  disconnect.hidden = simulator.managed;
+  simulator.lost(message);
 }
 
 function showLiveStatus(next: K1Snapshot): void {
   const status = next.connection.status;
+  if (next.connection.source === "simulator") {
+    const reason = next.connection.reason;
+    sessionStatus(
+      status === "connected"
+        ? simulator.managed
+          ? "Симулятор K1 · локальный стенд"
+          : "Симулятор K1 · только чтение"
+        : status === "connecting"
+          ? "Ожидаем данные симулятора…"
+          : reason === "target_identity_unverified"
+            ? "Симулятор не подтверждён: проверь источник на порту 8765."
+            : reason === "sdk_reader_start_failed"
+              ? simulator.managed
+                ? "Симулятор не передаёт данные."
+                : "Симулятор недоступен. Запусти make sim-camera и подключись снова."
+              : "Поток симулятора прерван. Подключись снова.",
+    );
+    return;
+  }
   const charge = valueOf(next.battery)?.percent;
   const reasons: Record<string, string> = {
     target_identity_unverified: "Источник K1 не подтверждён",
+    serial_mismatch: serialMismatchMessage,
     sdk_reader_not_configured: "В сборке нет подписчика K1",
     sdk_reader_start_failed: "Не удалось запустить подписчик K1",
     sdk_reader_exited: "Подписчик K1 завершился",
@@ -598,7 +1054,12 @@ function showLiveStatus(next: K1Snapshot): void {
         (next.stockPreviewAtMs === undefined
           ? " · только чтение"
           : " · камера и заряд") +
-        (charge === undefined ? "" : ` · заряд ${charge}%`)
+        (charge === undefined ? "" : ` · заряд ${charge}%`) +
+        (next.profile &&
+        bridgeProfiles.has(next.profile.id) &&
+        !(serialRead?.id === next.profile.id && serialRead.verified)
+          ? " · серийный номер не подтверждён"
+          : "")
       : status === "connecting"
         ? "Ожидаем данные выбранного K1…"
         : (next.connection.reason && reasons[next.connection.reason]) ||
@@ -626,10 +1087,12 @@ function remaining(received: number | undefined, ttl: number): number {
     : 0;
 }
 
+// A simulator has no hardware ID, including when a saved robot happens
+// to be named “Симулятор”. Never infer the source from a display label.
 function publishLive(
   next: K1Snapshot,
   epoch: number,
-  id: string,
+  id: string | null,
   label: string,
 ): boolean {
   clearTimeout(sampleExpiry);
@@ -640,21 +1103,31 @@ function publishLive(
       applyLive(null);
       showLiveStatus(next);
       cancelLivePoll();
+      if (id !== null) settleNewRobot(id, false);
+      else simulator.lost(sessionMessage);
     }
     return false;
   }
-  if (next.connection.source !== "stock_sdk" || next.profile?.id !== id) {
-    uncertain("Источник K1 не подтверждён. Показания скрыты.");
-    return false;
+  if (id === null) {
+    if (next.connection.source !== "simulator" || next.profile !== undefined) {
+      uncertain("Источник симулятора не подтверждён. Показания скрыты.");
+      return false;
+    }
+    liveLabel = label;
+  } else {
+    if (next.connection.source !== "stock_sdk" || next.profile?.id !== id) {
+      uncertain("Источник K1 не подтверждён. Показания скрыты.");
+      return false;
+    }
+    // Prefer the authority actually used to start the reader, not an old profile list.
+    liveLabel =
+      next.profile.label === listedLabels.get(id)
+        ? label
+        : id + " · " + next.profile.label;
   }
-  // Prefer the authority actually used to start the reader, not an old profile list.
-  liveLabel =
-    next.profile.label === listedLabels.get(id)
-      ? label
-      : id + " · " + next.profile.label;
-  disconnect.hidden = false;
+  disconnect.hidden = simulator.managed;
   if (next.connection.status === "connecting") {
-    applyLive(null);
+    applyLive(id === null && next.simulatorPlayer ? next : null);
     showLiveStatus(next);
     sampleExpiry = window.setTimeout(() => {
       if (epoch === liveEpoch)
@@ -723,19 +1196,30 @@ function publishLive(
     );
   }
   paint();
+  if (snapshot?.profile?.id === id) {
+    settleNewRobot(id, true);
+    loadSerial(id);
+  }
   return true;
 }
 
 async function pollLive(
   epoch: number,
-  id: string,
+  id: string | null,
   label: string,
 ): Promise<void> {
   if (epoch !== liveEpoch) return;
   try {
     const next = await currentK1Snapshot();
     if (epoch !== liveEpoch) return;
-    if (publishLive(next, epoch, id, label)) {
+    // While SSH prepares/replaces the reader, do not call a transient
+    // change of source an outage of the previous profile.
+    if (
+      (sshSwitchEpoch === epoch &&
+        (next.profile?.id !== id ||
+          !["connecting", "connected"].includes(next.connection.status))) ||
+      publishLive(next, epoch, id, label)
+    ) {
       liveTimer = window.setTimeout(
         () => void pollLive(epoch, id, label),
         pollIntervalMs,
@@ -743,32 +1227,72 @@ async function pollLive(
     }
   } catch {
     if (epoch !== liveEpoch) return;
+    if (sshSwitchEpoch === epoch) {
+      liveTimer = window.setTimeout(
+        () => void pollLive(epoch, id, label),
+        pollIntervalMs,
+      );
+      return;
+    }
     uncertain("Нет свежих данных K1");
     notice("Не удалось получить состояние K1. Отключись перед новой попыткой.");
   }
 }
 
-profileForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (demoButton.disabled || !profile.value) return;
-  const id = profile.value;
-  const label = profile.selectedOptions[0].text;
-  const password =
-    bridgeProfiles.has(id) && bridgeSetup.open ? bridgePassword.value : "";
-  bridgePassword.value = "";
-  leaveDisplayedSource();
-  const epoch = liveEpoch;
-  sessionStatus(
-    password
-      ? "Проверяем мосты K1 через SSH…"
-      : "Ожидаем данные выбранного K1…",
-  );
-  demoButton.disabled = true;
+function k1ErrorText(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (
+    error &&
+    typeof error === "object" &&
+    "message" in error &&
+    typeof error.message === "string"
+  )
+    return error.message;
+  return "Не удалось подключиться к K1.";
+}
+
+async function startK1(id: string | null, ssh?: K1SshRequest) {
+  if (
+    id === "" ||
+    demoButton.disabled ||
+    (id === null && ssh) ||
+    (id !== null && simulator.managed)
+  )
+    return;
+  const label =
+    id === null ? "Симулятор K1" : (profile.selectedOptions[0]?.text ?? id);
+  const previous = ssh && liveLabel && snapshot?.profile;
+  if (!previous) leaveDisplayedSource();
+  let epoch = liveEpoch;
+  if (previous) sshSwitchEpoch = epoch;
+  else
+    sessionStatus(
+      id === null
+        ? "Ожидаем данные симулятора…"
+        : ssh
+          ? "Подключаюсь к K1 по SSH…"
+          : "Ожидаем данные выбранного K1…",
+    );
+  if (sshDialog.open) sshError.textContent = "";
+  if (newTarget === id) setNewBusy(true);
+  updateConnectBusy(true);
   try {
-    const next = await connectK1Profile(id, password || undefined);
+    const next =
+      id === null ? await connectSimulator() : await connectK1Profile(id, ssh);
     if (epoch !== liveEpoch) return;
+    if (
+      ssh &&
+      (next.connection.status !== "connected" ||
+        next.stockPreviewAtMs !== undefined)
+    )
+      throw new Error("Свежая телеметрия от ROS-моста ещё не поступила.");
+    if (previous) {
+      leaveDisplayedSource();
+      epoch = liveEpoch;
+    }
     if (publishLive(next, epoch, id, label)) {
-      switchPage("dashboard");
+      if (sshDialog.open) sshDialog.close();
+      if (next.credentialWarning) notice(next.credentialWarning);
       liveTimer = window.setTimeout(
         () => void pollLive(epoch, id, label),
         pollIntervalMs,
@@ -776,22 +1300,112 @@ profileForm.addEventListener("submit", async (event) => {
     }
   } catch (error) {
     if (epoch !== liveEpoch) return;
-    uncertain("Не удалось подтвердить подключение K1");
-    notice(typeof error === "string" ? error : "Не удалось подключиться к K1.");
+    if (id === null) {
+      uncertain("Не удалось подключиться к симулятору.");
+      return;
+    }
+    const message = k1ErrorText(error);
+    let unchanged = false;
+    if (previous) {
+      // Authentication errors happen before replacement, but an error waiting
+      // for fresh bridge data can happen after it. Use the actual reader state.
+      try {
+        const current = await currentK1Snapshot();
+        if (epoch !== liveEpoch) return;
+        unchanged =
+          current.profile?.id === previous.id &&
+          current.connection.source === "stock_sdk" &&
+          ["connected", "connecting"].includes(current.connection.status);
+        if (!unchanged) {
+          leaveDisplayedSource();
+          if (current.connection.status === "disconnected")
+            showLiveStatus(current);
+          else uncertain("Не удалось подтвердить подключение K1");
+        }
+      } catch {
+        if (epoch !== liveEpoch) return;
+        leaveDisplayedSource();
+        uncertain("Не удалось подтвердить состояние K1");
+      }
+    }
+    if (
+      ssh &&
+      error &&
+      typeof error === "object" &&
+      "kind" in error &&
+      error.kind === "credentials"
+    ) {
+      const username =
+        "username" in error && typeof error.username === "string"
+          ? error.username
+          : "booster";
+      askForSsh(id, username, message);
+      if (!previous) sessionStatus("Нужны данные входа SSH");
+    } else if (sshDialog.open) {
+      sshError.textContent = message;
+      if (!previous) sessionStatus("Нет подключения по SSH");
+    } else if (unchanged) {
+      notice(message);
+    } else {
+      uncertain("Подключение K1 не подтверждено. Проверь адрес и сеть.");
+      statusDetails.append(document.createElement("hr"), message);
+      notice("Подробности ошибки доступны в строке источника.");
+    }
   } finally {
-    demoButton.disabled = false;
+    sshSwitchEpoch = undefined;
+    updateConnectBusy(false);
+    if (sshDialog.open) sshPassword.focus();
+    if (!newBusy) updateBridgeForm();
   }
+}
+
+profileForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  sources.hidePopover();
+  element("source-toggle").focus();
+  void startK1(profile.value);
+});
+sshConnect.addEventListener(
+  "click",
+  () => void startK1(profile.value, { kind: "saved" }),
+);
+sshForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!sshTarget || demoButton.disabled || !sshPassword.value) return;
+  const password = sshPassword.value;
+  sshPassword.value = "";
+  void startK1(sshTarget, {
+    kind: "password",
+    username: sshUser.value.trim(),
+    password,
+  });
+});
+
+const simulator = bindSimulator({
+  available: canUseSimulator(),
+  busy: () => demoButton.disabled,
+  demo: () => demo,
+  exitDemo: () => setDemo(false),
+  idle: () => !demo && disconnect.hidden && !liveLabel,
+  connect: () => startK1(null),
+  clear: leaveDisplayedSource,
+  refreshTelemetry: () => applyLive(snapshot),
+  status: sessionStatus,
+  palette: setSimulator,
+  dashboard: () => switchPage("dashboard"),
+  workspace: setSimulatorWorkspace,
 });
 
 disconnect.addEventListener("click", () => void setDemo(false));
 
 function switchPage(page: string): void {
   cancelDockDrag?.();
-  if (page !== "dashboard") disableHeadInput();
-  if (page === "connection") void loadK1Profiles();
-  else bridgePassword.value = "";
+  if (page === "connection") {
+    showNewRobotDialog();
+    return;
+  }
   if (page === "behavior-map") bindBehaviorMap(element(page));
-  for (const id of ["dashboard", "connection", "behavior-map"])
+  for (const id of ["dashboard", "behavior-map"])
     element(id).hidden = id !== page;
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "[data-page]",
@@ -801,10 +1415,12 @@ function switchPage(page: string): void {
       button.dataset.page === page ? "page" : "false",
     );
   }
+  simulator.refreshField();
+  simCamera.refresh();
 }
 
 async function setDemo(on: boolean): Promise<void> {
-  if (demoButton.disabled) return;
+  if (demoButton.disabled || simulator.managed) return;
   demoButton.disabled = true;
   leaveDisplayedSource();
   sessionStatus(on ? "Открываем демо…" : "Отключаемся…");
@@ -813,18 +1429,18 @@ async function setDemo(on: boolean): Promise<void> {
     cancelDockDrag?.();
     snapshot = on ? next : null;
     demo = on;
+    disconnect.hidden = !on;
     panelElements.clear();
     demoButton.setAttribute("aria-pressed", String(on));
     const charge = valueOf(snapshot?.battery)?.percent;
     sessionStatus(
       on
         ? snapshot
-          ? "Демо Rust · " +
+          ? "Демо · " +
             (charge === undefined
               ? "нет данных заряда"
-              : "заряд " + charge + "%") +
-            " · команды отключены"
-          : "Веб-превью · команды отключены"
+              : "заряд " + charge + "%")
+          : "Демо · веб-превью"
         : "Нет подключения.",
     );
     draw();
@@ -883,10 +1499,6 @@ function createPanelDragPreview(
 }
 
 const panelElements = new Map<Panel, HTMLElement>();
-const k1ControlViews = new WeakMap<
-  HTMLElement,
-  (snapshot?: K1Snapshot | null) => void
->();
 let cancelDockDrag: (() => void) | undefined;
 
 function beginDockDrag(
@@ -917,6 +1529,8 @@ function beginDockDrag(
     viewport.clientWidth,
     viewport.clientHeight,
   );
+  const autoScroll = dockAutoScroll(viewport, view);
+  let trackedScrollTop = viewport.scrollTop;
   const maxWidth = canvas.clientWidth;
   const maxHeight = canvas.clientHeight;
   const sourceScroll = snapshotDockScroll(card);
@@ -1057,6 +1671,8 @@ function beginDockDrag(
     );
   };
   const cleanup = () => {
+    autoScroll.stop();
+    viewport.removeEventListener("scroll", syncDockScroll);
     if (cancelDockDrag === abort) cancelDockDrag = undefined;
     document.removeEventListener("keydown", keydown, true);
     window.removeEventListener("blur", abort);
@@ -1091,6 +1707,17 @@ function beginDockDrag(
   };
   let lastX = start.clientX;
   let lastY = start.clientY;
+  const syncDockScroll = () => {
+    const top = viewport.scrollTop;
+    const delta = top - trackedScrollTop;
+    trackedScrollTop = top;
+    if (!delta || !ghost || outside(lastX, lastY)) return;
+    // The pointer is stationary, but visible panel boundaries pass under it.
+    // Reuse the same painted-rail hit test as an equivalent pointer movement.
+    const from = Math.max(view.top, Math.min(view.bottom - 1, lastY - delta));
+    const plan = rails?.crossed(lastX, from, lastX, lastY);
+    if (plan) shift(plan);
+  };
   const move = (event: PointerEvent) => {
     if (event.pointerId !== pointer) return;
     const x = event.clientX;
@@ -1108,12 +1735,14 @@ function beginDockDrag(
     rails?.focus(x, y);
     lastX = x;
     lastY = y;
+    autoScroll.move(x, y);
   };
   const cancel = (event: PointerEvent) => {
     if (event.pointerId === pointer) abort();
   };
   const finish = (event: PointerEvent) => {
     if (event.pointerId !== pointer) return;
+    syncDockScroll();
     if (!ghost || !projected || outside(event.clientX, event.clientY)) {
       abort();
       return;
@@ -1167,6 +1796,7 @@ function beginDockDrag(
   document.addEventListener("keydown", keydown, true);
   window.addEventListener("blur", abort);
   window.addEventListener("resize", abort);
+  viewport.addEventListener("scroll", syncDockScroll, { passive: true });
   canvas.addEventListener("pointermove", move);
   canvas.addEventListener("pointerup", finish);
   canvas.addEventListener("pointercancel", cancel);
@@ -1181,7 +1811,9 @@ function renderPanel(id: Panel): HTMLElement {
     panels[id].title,
     panelContent(id, demo, statusTab, snapshot),
   );
-  if (id === "camera") renderLiveCamera(card, snapshot);
+  if (id === "simulator")
+    card.querySelector(".panel-content")!.append(simulator.panel);
+  if (id === "camera") renderLiveCamera(card, snapshot, simCamera.view);
   if (id === "k1control") {
     const update = bindK1Control(
       card.querySelector<HTMLElement>("[data-k1-control]")!,
@@ -1195,8 +1827,7 @@ function renderPanel(id: Panel): HTMLElement {
       card,
       bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot),
     );
-  bindJoystick(card, driveHead);
-  if (id === "head") updateHeadControl();
+  bindJoystick(card);
   repaintHistory(id, card);
   handle.addEventListener("pointerdown", (event) =>
     beginDockDrag(event, id, card),
@@ -1322,6 +1953,8 @@ function draw(): void {
     canvas.style.minHeight = "";
     canvas.textContent =
       "Нет открытых панелей. Добавь панель или выбери готовую раскладку.";
+    simulator.refreshField();
+    simCamera.refresh();
     return;
   }
   if (compact && compactSource !== workspace.active) {
@@ -1332,6 +1965,8 @@ function draw(): void {
   mountDockLayout(visible, compact);
   for (const [id, card] of panelElements)
     if (!canvas.contains(card)) panelElements.delete(id);
+  simulator.refreshField();
+  simCamera.refresh();
 }
 
 function mountDockLayout(
@@ -1381,9 +2016,12 @@ function selectLayout(value: string): void {
     selection = value;
     workspace.selectedName =
       kind === "s" ? workspace.saved[Number(index)].name : undefined;
-    workspace.active = structuredClone(source.tree);
+    const selectedTree = structuredClone(source.tree);
+    workspace.active = outsideSimulator
+      ? simulatorLayout(selectedTree, contains(workspace.active, "simulator"))
+      : selectedTree;
     workspace.compact =
-      kind === "s"
+      kind === "s" && !outsideSimulator
         ? workspace.saved[Number(index)]?.compact?.slice()
         : undefined;
     draw();
@@ -1392,11 +2030,11 @@ function selectLayout(value: string): void {
 }
 picker.addEventListener("change", () => selectLayout(picker.value));
 function addPanel(id: Panel): void {
-  if (contains(workspace.active, id)) return;
+  if (panelUnavailable(id) || contains(workspace.active, id)) return;
   const next = panel(id);
   delete workspace.compact;
   workspace.active = workspace.active
-    ? split("column", 0.7, workspace.active, next)
+    ? split(id === "simulator" ? "row" : "column", 0.7, workspace.active, next)
     : next;
   draw();
   persist("Панель добавлена");
@@ -1468,7 +2106,7 @@ async function writeExport(contents: string, recovery = false): Promise<void> {
   }
 }
 element("export").addEventListener("click", () =>
-  writeExport(serialize(workspace)),
+  writeExport(serialize(outsideSimulator?.workspace ?? workspace)),
 );
 const input = element<HTMLInputElement>("file");
 element("import").addEventListener("click", () => input.click());
@@ -1479,6 +2117,7 @@ element("choose-import").addEventListener("click", () => {
 input.addEventListener("change", async () => {
   const entry = input.files?.[0];
   input.value = "";
+  if (outsideSimulator) return;
   if (!entry || entry.size > 200_000) {
     if (entry) notice("Файл раскладок слишком большой.");
     return;
@@ -1491,6 +2130,7 @@ input.addEventListener("change", async () => {
       ))
     )
       return;
+    if (outsideSimulator) return;
     if (!workspacePersistence.save(imported, storageBlocked)) {
       showStorageConflict();
       return;
@@ -1507,9 +2147,8 @@ input.addEventListener("change", async () => {
 });
 for (const tab of document.querySelectorAll<HTMLButtonElement>("[data-page]"))
   tab.addEventListener("click", () => switchPage(tab.dataset.page!));
-element("robot").addEventListener("click", () => switchPage("dashboard"));
-demoButton.addEventListener("click", () => setDemo(!demo));
-element("preview").addEventListener("click", () => {
+void loadK1Profiles();
+demoButton.addEventListener("click", () => {
   switchPage("dashboard");
   setDemo(true);
 });

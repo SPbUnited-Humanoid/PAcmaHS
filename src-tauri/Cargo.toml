@@ -20,19 +20,26 @@ tauri = { version = "2", features = [] }
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-updater = "2.14"
-tokio = { version = "1", features = ["net", "rt", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 russh = { version = "0.63", default-features = false, features = ["ring"] }
 zeroize = "1"
-
-[dev-dependencies]
-hyper = { version = "1", features = ["server", "http2"] }
-tokio = { version = "1", features = ["macros", "rt"] }
+tempfile = "3"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 gilrs = "0.11.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust", "vendored"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFDate", "CFDictionary", "CFNumber", "CFRunLoop", "CFString"] }
 objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "hid", "libc"] }
+
+[dev-dependencies]
+hyper = { version = "1", features = ["server", "http2"] }

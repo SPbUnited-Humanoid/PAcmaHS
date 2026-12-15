@@ -17,7 +17,7 @@ const shell = readFileSync(
 );
 
 test(
-  "K1 bridge startup reuses running services and refuses network-exposed motion",
+  "K1 starts only the missing ROS telemetry bridge",
   { skip: process.platform === "win32" },
   () => {
     const dir = mkdtempSync(join(tmpdir(), "pacmahs-bootstrap-"));
@@ -32,7 +32,6 @@ test(
         `#!/bin/sh
 case "$*" in
   *8765*) if [ "$ROS_UP" = yes ] || [ -f "$TEST_DIR/started-ros" ]; then echo "LISTEN 0 128 0.0.0.0:8765 0.0.0.0:*"; fi ;;
-  *8051*) if [ "$MOTION_UP" != missing ]; then echo "LISTEN 0 3 $MOTION_UP:8051 0.0.0.0:*"; elif [ -f "$TEST_DIR/started-motion" ]; then echo "LISTEN 0 3 127.0.0.1:8051 0.0.0.0:*"; fi ;;
 esac
 `,
         { mode: 0o755 },
@@ -43,12 +42,10 @@ esac
         join(base, "Ros/manage/scripts/ros-bridge-server-manager.sh"),
         'test "$1" = start && printf "ROS\n" && touch "$TEST_DIR/started-ros"\n',
       );
-      writeFileSync(
-        join(dir, "bin", "python3"),
-        '#!/bin/sh\ntest "$2" = start && printf "MOTION\n" && touch "$TEST_DIR/started-motion"\n',
-        { mode: 0o755 },
-      );
-      const exec = (rosUp, motion) =>
+      writeFileSync(join(dir, "bin", "python3"), "#!/bin/sh\nexit 97\n", {
+        mode: 0o755,
+      });
+      const exec = (rosUp) =>
         spawnSync(
           "bash",
           [
@@ -67,22 +64,19 @@ esac
               HOME: dir,
               TEST_DIR: dir,
               ROS_UP: rosUp,
-              MOTION_UP: motion,
             },
             encoding: "utf8",
             timeout: 5000,
           },
         );
-      let r = exec("yes", "127.0.0.1");
+      assert.doesNotMatch(shell, /8051|Motion\/manage|python3/);
+      let r = exec("yes");
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout, "");
-      r = exec("no", "0.0.0.0");
-      assert.equal(r.status, 23);
-      assert.equal(r.stdout, "");
-      r = exec("no", "missing");
+      r = exec("no");
       assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.stdout, "ROS\nMOTION\n");
-      r = exec("no", "missing");
+      assert.equal(r.stdout, "ROS\n");
+      r = exec("no");
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout, "");
     } finally {

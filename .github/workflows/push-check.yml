@@ -1,0 +1,98 @@
+name: Push Check
+
+on:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: push-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    if: "!github.event.deleted"
+    name: Select affected components
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      scopes: ${{ steps.plan.outputs.scopes }}
+      code: ${{ steps.plan.outputs.code }}
+      browser: ${{ steps.plan.outputs.browser }}
+      rust: ${{ steps.plan.outputs.rust }}
+      reader: ${{ steps.plan.outputs.reader }}
+      installer: ${{ steps.plan.outputs.installer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+      - name: Check whether this commit already has a full PR run
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: node scripts/ci-test-scope.mjs detect-pr
+      - name: Plan checks from the Git diff
+        if: steps.pr.outputs.covered != 'true'
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: node scripts/ci-test-scope.mjs plan
+
+  check:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    uses: ./.github/workflows/code-tests.yml
+    with:
+      scopes: ${{ needs.scope.outputs.scopes }}
+      browser: ${{ needs.scope.outputs.browser == 'true' }}
+      rust: ${{ needs.scope.outputs.rust == 'true' }}
+
+  reader:
+    needs: scope
+    if: needs.scope.outputs.reader == 'true'
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/k1-windows-reader.yml
+
+  installer:
+    needs: scope
+    if: needs.scope.outputs.installer == 'true'
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/installer-preview.yml
+
+  windows-setup-script:
+    needs: scope
+    if: needs.scope.outputs.installer == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ./scripts/installers/windows.ps1 check
+
+  failure-summary:
+    needs: [scope, check, reader, installer, windows-setup-script]
+    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/failure-summary.yml

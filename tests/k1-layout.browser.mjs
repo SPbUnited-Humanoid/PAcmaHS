@@ -38,7 +38,7 @@ function assertGeometry(result, size) {
   assert.equal(result.panel.length, 6);
   assert(
     result.scrollWidth - result.clientWidth <= 1,
-    "standard layout must not overflow horizontally",
+    `Studio preset at ${size.width}×${size.height} has ${result.scrollWidth - result.clientWidth}px horizontal overflow (scroll width ${result.scrollWidth}px; viewport ${result.clientWidth}px; expected at most 1px).`,
   );
   assert(
     Math.abs(result.dock.right - result.canvas.right) < 26,
@@ -444,7 +444,7 @@ test("the native minimum supports the full toolbar and a scrollable default dash
     // Reproduce the wider font metrics seen in Ubuntu WebKit.
     await page.addStyleTag({
       content:
-        ':root { font-family: "DejaVu Sans", sans-serif; } .tabs button { letter-spacing: 0.06em; }',
+        ':root { font-family: "DejaVu Sans", sans-serif; } .tabs button { letter-spacing: 0.06em; } .canvas::-webkit-scrollbar { width: 17px; }',
     });
     await page.locator("#dock article").first().waitFor();
     await page.locator("#save").click();
@@ -482,7 +482,10 @@ test("the native minimum supports the full toolbar and a scrollable default dash
       };
     });
     assert(geometry.height >= 140);
-    assert(geometry.overflow <= 1);
+    assert(
+      geometry.overflow <= 1,
+      `Native minimum ${width}×${height}: dashboard overflows horizontally by ${geometry.overflow}px after saving a long layout name (expected at most 1px).`,
+    );
     assert(geometry.scroll);
     assert.deepEqual(
       geometry.buttons.filter((b) => !b.fits),
@@ -543,7 +546,8 @@ test("compact preview keeps full width and commits its projected order without m
 
 test("docking preserves a moved table and split resizing uses the new pane", async () => {
   const page = await fixture.browser.newPage({
-    viewport: sizes[0],
+    // A compact theme can fit the entire table at 900px height.
+    viewport: { width: 1440, height: 740 },
     reducedMotion: "reduce",
   });
   try {
@@ -938,13 +942,16 @@ test("tight grids trim or omit side guides without crossing panel minima", async
     });
     await page.goto(fixture.url);
     const dock = page.locator("#dock");
-    const width = (await dock.boundingBox()).width;
+    // Constrain the dock itself to test the guides independently of the
+    // compact breakpoint and the width of the shell.
     // Leave room for 9 px on each side, then just 3 px (not a usable guide).
     for (const spare of [18, 6]) {
-      await page.setViewportSize({
-        width: 860 - Math.round(width) + 390 + 6 + 306 + spare,
-        height: 860,
-      });
+      await dock.evaluate(
+        (node, width) => {
+          node.style.width = width + "px";
+        },
+        390 + 6 + 306 + spare,
+      );
       const before = await geometry(page);
       const grip = await page
         .locator("[data-panel=joints] .panel-header")

@@ -1,9 +1,5 @@
 :root {
-  font:
-    13px/1.35 -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
+  font: 13px/1.35 var(--ui-font, system-ui);
   color: var(--fg);
   background: var(--bg);
 }
@@ -39,9 +35,9 @@ button,
 select {
   border: 1px solid var(--line);
   background: var(--control);
-  padding: 5px 9px;
+  padding: var(--ui-control-padding);
   min-height: 28px;
-  border-radius: 4px;
+  border-radius: var(--ui-control-radius);
   white-space: nowrap;
 }
 button:hover,
@@ -74,68 +70,209 @@ footer {
   gap: 12px;
   background: var(--chrome);
 }
-.side-label {
-  color: var(--muted);
-  font-size: 10px;
-  letter-spacing: 0.09em;
-}
-.shell {
-  min-height: 0;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: 152px minmax(0, 1fr);
-  gap: 5px;
-  padding: 5px;
-}
-.sidebar {
-  background: var(--sidebar);
-  border: 1px solid var(--sidebar-line);
-  border-radius: 4px;
-  padding: 12px 8px;
-  min-width: 0;
-}
-.robot {
-  display: flex;
-  width: 100%;
-  text-align: left;
-  align-items: center;
-  gap: 8px;
-  margin: 9px 0 20px;
-  padding: 8px;
-  background: var(--robot-surface);
-  border-color: var(--robot-border);
-  color: var(--robot-text);
-}
-.robot small {
-  display: block;
-  color: var(--robot-muted);
-  font-size: 10px;
-}
+
+.shell,
 main {
   display: grid;
+  min-width: 0;
+  min-height: 0;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(33px, max-content) minmax(0, 1fr);
+}
+main {
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
 }
-.tabs {
+.ui-icon,
+.robot-icon {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  display: block;
+}
+.console-bar,
+.source-bar,
+.tabs,
+.tabs button,
+#source-toggle,
+.source-section,
+.k1-sidebar > button,
+.robot,
+.backup summary {
   display: flex;
-  align-items: flex-end;
-  background: var(--tab-strip);
+  align-items: center;
+  gap: 8px;
+}
+.console-bar {
+  padding: 0 10px;
+  background: var(--chrome);
+  background-image: var(--console-gradient, none);
   border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+}
+.source-bar {
+  min-width: 0;
+  min-height: var(--ui-console-height);
+  flex: 1;
+}
+#source-toggle {
+  font-weight: 600;
+  background: var(--control);
+  border-color: var(--input-border);
+  padding: 6px 10px;
+}
+#source-toggle .ui-icon:first-child {
+  color: var(--accent);
+}
+#source-toggle .ui-icon:last-child {
+  width: 13px;
+}
+#source-toggle:hover,
+#source-toggle:has(+ :popover-open) {
+  background: var(--accent-surface);
+  border-color: var(--accent-border);
+}
+#state {
+  text-align: left;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding-inline: 5px;
+}
+#state:not(:hover),
+.tabs button:not(:hover),
+.panel-header button:not(:hover),
+.k1-sidebar > button:not(:hover),
+.robot:not(:hover),
+.backup button:not(:hover) {
+  background: transparent;
+}
+#state,
+.panel-header button,
+.tabs button,
+.k1-sidebar > button,
+.robot,
+.backup button {
+  border: 0;
+}
+#state[data-mode="demo"] {
+  color: var(--accent-text);
+}
+#state[data-mode="connected"] {
+  color: var(--connected);
+}
+#state[data-mode="error"] {
+  color: var(--warning);
+}
+#state[data-mode="demo"]::before,
+#state[data-mode="connected"]::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 7px;
+  background: var(--connected);
+}
+#state[data-mode="demo"]::before {
+  background: var(--accent);
+}
+.source-bar > button:not(#source-toggle, #state) {
+  font-size: 12px;
+  border-color: var(--input-border);
+}
+[popover],
+.backup div {
+  color: var(--fg);
+  background: var(--dialog);
+  border: 1px solid var(--dialog-line);
+  border-radius: 8px;
+  box-shadow: 0 12px 36px var(--drag-shadow);
+  padding: 8px;
+}
+[popover] {
+  inset: 44px auto auto 10px;
+  margin: 0;
+  width: min(336px, 95vw);
+  max-height: calc(100vh - 60px);
+  overflow-wrap: anywhere;
+  overflow: auto;
+}
+[popover]:not(:popover-open) {
+  display: none;
+}
+#session-details {
+  left: min(145px, 10vw);
+  width: min(420px, 86vw);
+  padding: 14px;
+  white-space: pre-wrap;
+}
+#session-details hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+#connection > button {
+  padding: var(--ui-menu-item-padding);
+  gap: 12px;
+}
+#connection > button .ui-icon {
+  color: var(--accent);
+}
+.source-section {
+  border-top: 1px solid var(--dialog-line);
+  padding: 8px 4px 0 10px;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.source-section .robot {
+  width: auto;
+  color: var(--accent-text);
+  gap: 5px;
+}
+#connection p {
+  padding: 0 10px 6px;
+  font-size: 12px;
+}
+.tabs {
+  gap: 0;
+  align-self: stretch;
 }
 .tabs button {
-  border: 0;
+  align-self: stretch;
+  padding: 0 var(--ui-tab-padding);
   border-radius: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  padding: 5px 13px;
   color: var(--muted);
+  font-weight: 500;
+  gap: var(--ui-icon-gap);
 }
-.tabs [aria-current="page"] {
+.tabs button[aria-current="page"] {
   color: var(--fg);
-  border-color: var(--accent);
-  background: var(--tab-active);
+  border-bottom: var(--ui-tab-indicator-width) solid var(--accent);
+  padding-top: var(--ui-tab-indicator-width);
+  background: var(--ui-active-tab-fill);
 }
+.tabs [aria-current="page"] .ui-icon {
+  color: var(--accent);
+}
+.tabs #appearance-open {
+  margin-left: 8px;
+  border-left: 1px solid var(--line);
+  padding: 0 10px;
+}
+@media (max-width: 820px) {
+  .console-bar {
+    display: block;
+  }
+  .source-bar {
+    min-height: 40px;
+  }
+  .tabs {
+    height: 32px;
+  }
+  .tabs #appearance-open {
+    margin-left: auto;
+  }
+}
+
 #dashboard {
   display: grid;
   min-height: 0;
@@ -182,26 +319,39 @@ main {
   z-index: 4;
 }
 .backup summary {
+  list-style: none;
+  padding: 5px 8px;
   color: var(--muted);
-  padding: 5px;
+}
+.backup summary::-webkit-details-marker {
+  display: none;
+}
+.backup summary:hover,
+.backup[open] summary {
+  background: var(--control-hover);
+  color: var(--fg);
+  border-radius: 4px;
 }
 .backup div {
   position: absolute;
   right: 0;
-  margin-top: 4px;
+  margin-top: 5px;
   display: grid;
-  gap: 4px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  padding: 7px;
-  border-radius: 4px;
+  gap: 2px;
+  min-width: 180px;
 }
+.backup button {
+  text-align: left;
+  padding: 7px 10px;
+}
+
 .canvas {
   overflow: auto;
   scrollbar-gutter: stable;
   min-height: 0;
   min-width: 0;
-  padding: 4px;
+  margin-inline: 4px;
+  padding: 4px 0;
   scrollbar-color: var(--scroll-thumb) var(--scroll-track);
 }
 #dock {
@@ -248,13 +398,13 @@ main {
 }
 .panel {
   display: grid;
-  grid-template-rows: 30px minmax(0, 1fr);
+  grid-template-rows: var(--ui-panel-header-height) minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
   position: relative;
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  border: 1px solid var(--panel-divider);
+  border-radius: var(--ui-panel-radius);
   overflow: hidden;
 }
 .panel-dock-slot {
@@ -312,15 +462,39 @@ main {
 }
 .grip {
   color: var(--grip);
+  margin: 0 2px;
+}
+.grip-icon {
+  display: var(--ui-panel-icon);
+}
+.grip-dots {
+  display: var(--ui-panel-dots);
+}
+.panel-header {
+  background: var(--chrome);
+  font-size: 13px;
+  padding: var(--ui-panel-padding);
+  gap: var(--ui-icon-gap);
+}
+.panel-header button {
+  display: grid;
+  place-items: center;
+  min-height: 24px;
+  width: 24px;
+  padding: 0;
+  line-height: 1;
+  color: var(--muted);
+}
+.panel-header button:hover {
+  color: var(--fg);
+}
+.panel-header .close:hover {
+  color: var(--error);
 }
 .close {
-  background: transparent;
-  border: 0;
-  min-height: 0;
-  line-height: 1;
   font-size: 17px;
-  padding: 2px 6px;
 }
+
 .panel-content {
   display: flex;
   flex-direction: column;
@@ -339,27 +513,40 @@ main {
   padding: 8px;
   gap: 8px;
 }
-.offline i,
-.led {
+.offline i {
+  width: 14px;
+  height: 2px;
   background: var(--offline);
-  border-radius: 50%;
-  width: 7px;
-  height: 7px;
-  flex: none;
 }
-.subtabs {
+.subtabs,
+.k1-manage-tabs {
   display: flex;
   gap: 4px;
-  padding: 4px;
   border-bottom: 1px solid var(--line);
 }
-.subtab {
-  padding: 2px 6px;
-  min-height: 23px;
-  border-color: transparent;
-  background: transparent;
-  font-size: 11px;
+.subtabs {
+  padding: 0 8px;
 }
+.subtabs .subtab,
+.k1-manage-tabs button {
+  font-size: var(--ui-tab-size);
+  border: none;
+  border-radius: 0;
+  color: var(--muted);
+  font-weight: 500;
+}
+.subtabs button:not(:hover),
+.k1-manage-tabs button:not(:hover) {
+  background: transparent;
+}
+.subtabs .subtab[aria-pressed="true"],
+.k1-manage-tabs button[aria-pressed="true"] {
+  color: var(--accent);
+  border-bottom: var(--ui-tab-indicator-width) solid var(--accent);
+  padding-top: var(--ui-tab-indicator-width);
+  background: var(--ui-active-tab-fill);
+}
+
 .table-scroll {
   flex: 1;
   min-height: 0;
@@ -375,6 +562,20 @@ table {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+.table-scroll td:not(:first-child) {
+  font-family: var(--ui-number-font);
+}
+.table-scroll td:first-child {
+  color: var(--fg);
+}
+.table-scroll td.missing {
+  color: var(--muted);
+}
+@container (min-width:410px) {
+  .table-scroll table {
+    font-size: var(--ui-table-wide-size);
+  }
+}
 thead {
   position: sticky;
   top: 0;
@@ -382,7 +583,7 @@ thead {
 }
 th,
 td {
-  padding: 4px;
+  padding: var(--ui-row-padding);
   text-align: center;
   white-space: nowrap;
 }
@@ -416,7 +617,7 @@ tbody tr:nth-child(even) {
   position: relative;
   flex: 1;
   min-height: 0;
-  margin: 6px;
+  margin: 0;
   background: var(--camera-bg);
 }
 .camera-demo svg {
@@ -428,8 +629,7 @@ tbody tr:nth-child(even) {
   position: absolute;
   left: 7px;
   top: 7px;
-  font-size: 9px;
-  letter-spacing: 0.07em;
+  font-size: 11px;
   background: var(--camera-tag);
   color: var(--camera-tag-text);
   border-radius: 3px;
@@ -493,56 +693,127 @@ tbody tr:nth-child(even) {
   color: var(--muted);
   font-size: 11px;
 }
-#connection {
+.sidebar {
   min-height: 0;
-  grid-template-columns: minmax(0, 1fr);
   overflow: auto;
-  display: grid;
-  place-items: center;
-  padding: 20px;
 }
-.connect-card {
-  width: min(440px, 100%);
+.k1-sidebar {
+  display: grid;
+  gap: 7px;
   min-width: 0;
   overflow-wrap: anywhere;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 22px;
 }
-#k1-profile-form,
-#k1-profile-form label {
-  display: flex;
-  align-items: center;
+#k1-profile-form[hidden],
+#k1-ssh-working[hidden] {
+  display: none;
+}
+.k1-sidebar p:empty {
+  display: none;
+}
+.k1-robots {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.k1-robots:empty {
+  display: none;
+}
+.k1-robots > button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.k1-robots > button[aria-pressed="true"] {
+  border-color: var(--robot-border);
+  background: var(--robot-surface);
+}
+.k1-robots > button.live::before {
+  content: "●";
+  color: var(--connected);
+  margin-right: 5px;
+}
+#k1-new-dialog form label {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+}
+#k1-new-dialog form select,
+#k1-new-dialog form input {
+  width: 100%;
+  min-width: 0;
+}
+#k1-new-error {
+  color: var(--notice);
+}
+.k1-robot-serial {
+  display: block;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.k1-robots small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+}
+.k1-manage-tabs {
+  margin-bottom: 16px;
+}
+#k1-new-form[hidden],
+#k1-saved-form[hidden],
+#k1-delete-warning[hidden],
+#k1-profile[hidden] {
+  display: none;
+}
+.k1-sidebar p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+#k1-profile-form {
+  display: grid;
   gap: 6px;
   min-width: 0;
 }
-#k1-profile-form {
-  flex-wrap: wrap;
-}
-#k1-bridge-setup {
-  flex: 1 0 100%;
-  min-width: 0;
-}
-#k1-bridge-setup summary {
-  cursor: pointer;
-}
-#k1-bridge-setup label {
-  margin-top: 6px;
-}
-#k1-bridge-password {
+#k1-profile-form label {
+  display: grid;
+  gap: 4px;
   min-width: 0;
 }
 #k1-profile {
   min-width: 0;
+  width: 100%;
   text-overflow: ellipsis;
 }
-.connect-card h1 {
-  font-size: 19px;
-  margin: 4px 0;
+.k1-sidebar button {
+  white-space: normal;
+  width: 100%;
 }
-.connect-card p {
-  color: var(--muted);
+#k1-ssh-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#k1-ssh-error {
+  color: var(--notice);
+  min-height: 1.25em;
+}
+.k1-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: k1-spin 0.8s linear infinite;
+}
+@keyframes k1-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .k1-spinner {
+    animation-duration: 2s;
+  }
 }
 footer {
   border-top: 1px solid var(--footer-line);
@@ -557,18 +828,28 @@ footer {
 }
 #notice {
   flex-shrink: 0;
-  max-width: 60%;
-  margin-left: auto;
+  max-width: calc(100% - 34px);
   color: var(--notice);
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
+.input-state {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#notice:not(:empty) {
+  overflow: auto;
+  text-overflow: clip;
+  max-width: calc(100% - 225px);
+  scrollbar-width: none;
+}
 #dualsense {
   display: inline-grid;
   place-items: center;
   flex: 0 0 26px;
-  color: var(--disconnected);
+  color: var(--muted);
 }
 #dualsense svg {
   width: 23px;
@@ -588,16 +869,27 @@ dialog {
   background: var(--dialog);
   border: 1px solid var(--dialog-line);
   border-radius: 7px;
-  padding: 17px;
+  padding: var(--ui-dialog-padding);
+  box-shadow: var(--ui-dialog-shadow);
   color: var(--fg);
-  width: min(365px, 95vw);
+  width: min(var(--ui-dialog-width), 95vw);
 }
 dialog::backdrop {
   background: var(--backdrop);
 }
 dialog h2 {
-  font-size: 17px;
-  margin: 0 0 12px;
+  font-size: var(--ui-dialog-heading);
+  margin: 0 0 16px;
+}
+.k1-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+#simulator-dialog code {
+  color: var(--accent-text);
+  white-space: nowrap;
 }
 dialog input {
   display: block;
@@ -617,21 +909,18 @@ dialog form div {
   color: var(--save-error);
   min-height: 17px;
 }
-@media (max-width: 940px) {
-  .shell {
-    grid-template-columns: 46px minmax(0, 1fr);
+@media (max-width: 650px) {
+  .toolbar {
+    gap: 4px;
   }
-  .sidebar {
-    padding: 8px 4px;
+  .toolbar button,
+  .toolbar select,
+  .toolbar summary,
+  .toolbar label {
+    font-size: 12px;
   }
-  .sidebar .side-label,
-  .robot span {
-    display: none;
-  }
-  .robot {
-    display: block;
-    text-align: center;
-    padding: 4px;
+  #layouts {
+    max-width: 145px;
   }
 }
 
@@ -657,4 +946,96 @@ body.docking-panel * {
 .panel-drag-preview *,
 .panel-dock-landing * {
   pointer-events: none !important;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--bg);
+  font-weight: 600;
+}
+button.primary:hover {
+  filter: brightness(1.09);
+}
+button.primary:focus-visible {
+  outline-color: var(--fg);
+  outline-offset: 2px;
+}
+button:enabled:active {
+  filter: brightness(0.88);
+}
+dialog :is(button, input:not([type="radio"]), select) {
+  min-height: 32px;
+}
+dialog p {
+  line-height: 1.45;
+}
+dialog form > label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 12px 0;
+}
+dialog form > label :is(input, select) {
+  margin: 0;
+  font-size: 13px;
+}
+dialog form > div:last-child {
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+dialog :is([role="alert"], #k1-new-error, #k1-saved-status, #save-error):empty {
+  display: none;
+}
+#k1-new-form > p:not([role]),
+#import-dialog p {
+  color: var(--muted);
+  font-size: 12px;
+}
+#k1-delete-warning {
+  color: var(--warning);
+}
+#k1-delete-yes,
+#k1-saved-delete,
+#delete {
+  color: var(--error);
+}
+#k1-robots button {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 3px;
+  align-items: flex-start;
+}
+#k1-robots button small {
+  font-size: 13px;
+  color: var(--fg);
+  font-weight: 500;
+}
+#k1-robots .k1-robot-serial {
+  font:
+    11px ui-monospace,
+    monospace;
+  color: var(--muted);
+}
+#k1-robots button.live::before {
+  content: "Подключён";
+  font-size: 11px;
+}
+#k1-robots button:hover {
+  border-color: var(--accent);
+}
+#k1-robots button:focus-visible {
+  outline-offset: 1px;
+}
+#k1-profile-form {
+  position: sticky;
+  bottom: 0;
+  background: var(--dialog);
+}
+#k1-robots {
+  grid-template-columns: minmax(0, 1fr);
+}
+#k1-profile-form button {
+  min-height: 32px;
 }

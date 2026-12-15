@@ -13,7 +13,7 @@
   gap: 6px;
   min-width: 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--ui-stick-mode);
 }
 .joystick-mode select {
   min-height: 22px;
@@ -46,8 +46,8 @@
   background-size:
     1px 100%,
     100% 1px,
-    14px 14px,
-    14px 14px,
+    20px 20px,
+    20px 20px,
     auto;
 }
 .joystick-pad[data-joystick-pad="rotation"] {
@@ -66,6 +66,7 @@
   height: 10px;
   border-radius: 50%;
   border: 1px solid var(--stick-thumb-line);
+  box-shadow: 0 0 0 3px var(--accent-border);
   background: var(--accent);
   pointer-events: none;
 }
@@ -81,18 +82,20 @@
   justify-content: space-between;
   align-items: center;
   padding: 0 3px;
-  border: 1px solid var(--stick-value-line);
-  border-radius: 3px;
+  border: solid var(--stick-value-line);
+  border-width: var(--ui-stick-frame);
+  border-radius: var(--ui-stick-frame-radius);
 }
 .joystick-values dt,
 .joystick-values dd {
   margin: 0;
-  font-size: 9px;
+  font-size: var(--ui-stick-label);
   font-variant-numeric: tabular-nums;
 }
 .joystick-values dd {
   min-inline-size: 5.25ch;
-  font-family: ui-monospace, monospace;
+  font-size: var(--ui-stick-reading);
+  font-family: var(--ui-number-font);
   text-align: end;
   white-space: nowrap;
 }

@@ -12,6 +12,7 @@ use super::telemetry::{Battery, ImuReading, JointReading, Received};
 )]
 pub enum ConnectRequest {
     Demo {},
+    Simulator {},
     StockSdk {
         host_ipv4: String,
         #[serde(default)]
@@ -30,6 +31,7 @@ pub struct SdkTarget {
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Demo,
+    Simulator,
     StockSdk,
 }
 
@@ -52,6 +54,7 @@ pub enum Reason {
     InvalidHostIpv4,
     InvalidDomainId,
     TargetIdentityUnverified,
+    SerialMismatch,
     SdkReaderNotConfigured,
     SdkReaderStartFailed,
     SdkReaderExited,
@@ -102,7 +105,7 @@ impl<T> Readout<T> {
         };
         match source {
             Source::Demo => Self::Demo { sample },
-            Source::StockSdk => Self::Available { sample },
+            Source::Simulator | Source::StockSdk => Self::Available { sample },
         }
     }
 }
@@ -136,6 +139,7 @@ pub struct JointTemperature {
 #[serde(rename_all = "camelCase")]
 pub struct CameraFrame {
     pub jpeg_base64: String,
+    pub fps: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -162,20 +166,28 @@ impl From<Battery> for BatteryDisplay {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SimulatorPlayer {
+    pub id: String,
+    pub epoch: u64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct K1Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<super::RobotChoice>,
     pub connection: Connection,
+    #[serde(rename = "simulatorPlayer", skip_serializing_if = "Option::is_none")]
+    pub simulator_player: Option<SimulatorPlayer>,
+    #[serde(
+        rename = "simulatorCameraSession",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub simulator_camera_session: Option<u64>,
     #[serde(rename = "stockPreviewAtMs", skip_serializing_if = "Option::is_none")]
     pub stock_preview_at_ms: Option<u64>,
-    #[serde(rename = "canSetRobotMode", skip_serializing_if = "std::ops::Not::not")]
-    pub can_set_robot_mode: bool,
-    #[serde(
-        rename = "canRunRobotActions",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    pub can_run_robot_actions: bool,
+    #[serde(rename = "credentialWarning", skip_serializing_if = "Option::is_none")]
+    pub credential_warning: Option<&'static str>,
     pub joints: Readout<Vec<JointReading>>,
     pub camera: Readout<CameraFrame>,
     pub motion: Unavailable,
@@ -191,9 +203,10 @@ impl K1Snapshot {
         let reason = connection.reason.unwrap_or(Reason::WaitingForLowState);
         Self {
             profile: None,
+            simulator_player: None,
+            simulator_camera_session: None,
             stock_preview_at_ms: None,
-            can_set_robot_mode: false,
-            can_run_robot_actions: false,
+            credential_warning: None,
             connection,
             joints: Readout::Unavailable { reason },
             camera: Readout::Unavailable {

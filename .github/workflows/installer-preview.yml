@@ -1,28 +1,15 @@
 name: Installer Preview
 
 on:
+  workflow_call:
   pull_request:
     branches: [dev, main]
-    paths:
-      - ".github/workflows/installer-preview.yml"
-      - "Makefile"
-      - "scripts/desktop.sh"
-      - "scripts/stage-k1-reader.mjs"
-      - "scripts/installers/**"
-      - "scripts/ci-smoke-package.sh"
-      - "scripts/build-k1-windows-reader.mjs"
-      - "src-tauri/k1-native-reader/**"
-      - "src-tauri/tauri.k1-linux.conf.json"
-      - "src-tauri/tauri.k1-macos.conf.json"
-      - "src-tauri/tauri.conf.json"
-      - "src-tauri/tauri.bundle.conf.json"
-      - "src/motors/assets/*-LICENSE.txt"
 
 permissions:
   contents: read
 
 concurrency:
-  group: installer-preview-${{ github.event.pull_request.number }}
+  group: installer-preview-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -94,3 +81,12 @@ jobs:
           name: PAcmaHS-preview-${{ matrix.bundle }}
           path: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}/*.${{ matrix.extension }}
           if-no-files-found: error
+
+  failure-summary:
+    needs: [package]
+    if: ${{ always() && github.event_name != 'push' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/failure-summary.yml

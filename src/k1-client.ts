@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { SimulatorPlayer } from "./sim-match";
 
 type Readout<T> =
   | { status: "unavailable"; reason: string }
@@ -27,8 +28,11 @@ export type K1Snapshot = {
   stockPreviewAtMs?: number;
   canSetRobotMode?: boolean;
   canRunRobotActions?: boolean;
+  simulatorPlayer?: SimulatorPlayer;
+  simulatorCameraSession?: number;
+  credentialWarning?: string;
   joints: Readout<JointReading[]>;
-  camera: Readout<{ jpegBase64: string }>;
+  camera: Readout<{ jpegBase64: string; fps?: number | null }>;
   odometry: Readout<{ x: number; y: number; theta: number }>;
   temperatures: Readout<{ index: number; celsius: number }[]>;
   battery: Readout<{
@@ -63,21 +67,60 @@ export async function switchFixture(
   return snapshot;
 }
 
-export type K1Profiles = {
-  profiles: { id: string; label: string; canPrepareBridges?: boolean }[];
-  readerAvailable: boolean;
-};
+export const canUseSimulator = isTauri;
+export const connectSimulator = (): Promise<K1Snapshot> =>
+  invoke("k1_connect", { request: { source: "simulator" } });
 
+export type SimulatorCameraFrame = {
+  sequence: number;
+  player: SimulatorPlayer | null;
+  jpegBase64: string;
+  fps: number | null;
+};
+export type SimulatorCameraPoll = {
+  active: boolean;
+  frame: SimulatorCameraFrame | null;
+};
+export const nextSimulatorCamera = (
+  sessionId: number,
+  after: number | null,
+): Promise<SimulatorCameraPoll> =>
+  invoke("k1_next_simulator_camera", { sessionId, after });
+
+export type K1Profile = {
+  id: string;
+  label: string;
+  serialNumber?: string;
+  canPrepareBridges?: boolean;
+};
+export type K1Profiles = { profiles: K1Profile[]; readerAvailable: boolean };
+export const addK1Profile = (
+  label: string,
+  address: string,
+): Promise<K1Profile> => invoke("k1_add_profile", { label, address });
+export const renameK1Profile = (
+  robotId: string,
+  label: string,
+): Promise<K1Profile> => invoke("k1_rename_profile", { robotId, label });
+export const removeK1Profile = (robotId: string): Promise<void> =>
+  invoke("k1_remove_profile", { robotId });
+export type K1SerialRead =
+  | { status: "deferred" }
+  | { status: "unavailable" }
+  | { status: "verified"; serial: string }
+  | { status: "mismatch" };
+export const readK1Serial = (robotId: string): Promise<K1SerialRead> =>
+  invoke("k1_read_serial", { robotId });
 export const availableK1Profiles = (): Promise<K1Profiles | null> =>
   isTauri() ? invoke("k1_list_profiles") : Promise.resolve(null);
+export type K1SshRequest =
+  { kind: "saved" } | { kind: "password"; username: string; password: string };
+
 export const connectK1Profile = (
   robotId: string,
-  bridgePassword?: string,
+  ssh?: K1SshRequest,
 ): Promise<K1Snapshot> =>
-  invoke(
-    "k1_connect_pinned",
-    bridgePassword ? { robotId, bridgePassword } : { robotId },
-  );
+  invoke("k1_connect_pinned", ssh ? { robotId, ssh } : { robotId });
 export const currentK1Snapshot = (): Promise<K1Snapshot> =>
   invoke("k1_get_snapshot");
 
@@ -98,9 +141,3 @@ export const runK1Action = (
   robotId: string,
   action: "stand" | "lie",
 ): Promise<void> => invoke("k1_robot_action", { robotId, action });
-
-export const turnK1Head = (
-  robotId: string,
-  pitch: number,
-  yaw: number,
-): Promise<void> => invoke("k1_turn_head", { robotId, pitch, yaw });

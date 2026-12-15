@@ -5,7 +5,13 @@ type Entry = { choice: string; label: string; selected: boolean };
 type Model = {
   entries: Entry[];
   hasSavedSelection: boolean;
-  panels: { id: string; label: string; opened: boolean }[];
+  panels: {
+    id: string;
+    label: string;
+    opened: boolean;
+    unavailable: boolean;
+  }[];
+  transient: boolean;
   demo: boolean;
 };
 

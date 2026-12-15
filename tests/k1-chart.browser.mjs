@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { workspaceBrowser } from "./browser-fixture.mjs";
+import { workspaceBrowser, openDemo } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
 
@@ -37,7 +37,7 @@ function waitForBatteryValue(page, expected) {
 
 test("battery chart inspects the data at the pointer, then clears on leave", async () => {
   await withPage(async (page) => {
-    await page.locator("#demo").click();
+    await openDemo(page);
     const plot = page.locator('[data-panel="battery"] k1-chart-plot');
     await plot.waitFor();
     const line = plot.locator(".chart-crosshair");
@@ -62,7 +62,7 @@ test("battery chart inspects the data at the pointer, then clears on leave", asy
 
 test("temperature intersections keep their marks when labels would overlap", async () => {
   await withPage(async (page) => {
-    await page.locator("#demo").click();
+    await openDemo(page);
     const plot = page.locator('[data-panel="temperatures"] k1-chart-plot');
     await plot.waitFor();
     const box = await plot.boundingBox();
@@ -95,7 +95,7 @@ test("chart inspection is keyboard-accessible and unavailable without data", asy
     const plot = page.locator('[data-panel="battery"] .plot');
     assert.equal(await plot.getAttribute("tabindex"), null);
     assert.equal(await plot.locator(".chart-crosshair").count(), 0);
-    await page.locator("#demo").click();
+    await openDemo(page);
     await page.locator('[data-panel="battery"] k1-chart-plot').focus();
     await plot.press("Home");
     await waitForBatteryValue(page, /74[.,]2\s?%/);
@@ -111,7 +111,7 @@ test("chart inspection is keyboard-accessible and unavailable without data", asy
     );
     await plot.press("Escape");
     await plot.locator(".chart-crosshair").waitFor({ state: "hidden" });
-    await page.locator("#demo").click();
+    await page.locator("#k1-stop").click();
     await plot.locator(".chart-crosshair").waitFor({ state: "detached" });
   });
 });
@@ -120,7 +120,7 @@ test("each illustrative temperature curve has a matching legend and accessible v
   withPage(async (page) => {
     const panel = page.locator('[data-panel="temperatures"]');
     assert.equal(await panel.locator(".chart-key").count(), 0);
-    await page.locator("#demo").click();
+    await openDemo(page);
     const plot = panel.locator("k1-chart-plot");
     const labels = await panel.locator(".chart-key").allTextContents();
     assert.deepEqual(labels, ["Демо 1", "Демо 2", "Демо 3", "Демо 4"]);

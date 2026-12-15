@@ -1,16 +1,35 @@
 export const panels = {
   k1control: { title: "K1 · Управление", min: [280, 270] },
+  simulator: { title: "Поле симулятора", min: [278, 316] },
   behavior: { title: "Игровые развилки", min: [300, 240] },
-  motors: { title: "K1 · Моторы", min: [338, 328] },
-  joints: { title: "Robot Status", min: [306, 226] },
-  camera: { title: "Camera", min: [390, 236] },
-  motion: { title: "Motion Control", min: [228, 176] },
-  head: { title: "Head Control", min: [204, 176] },
-  battery: { title: "Battery History", min: [278, 156] },
-  temperatures: { title: "Joint Temperature History", min: [290, 156] },
+  motors: { title: "Приводы K1", min: [338, 328] },
+  joints: { title: "Состояние робота", min: [306, 226] },
+  camera: { title: "Камера", min: [390, 236] },
+  motion: { title: "Движение", min: [228, 176] },
+  head: { title: "Голова", min: [204, 176] },
+  battery: { title: "Заряд батареи", min: [278, 156] },
+  temperatures: { title: "Температура приводов", min: [290, 156] },
 } as const;
 
 export type Panel = keyof typeof panels;
+
+export const hiddenInSimulator: readonly Panel[] = [
+  "battery",
+  "temperatures",
+  "motors",
+];
+
+export function simulatorLayout(
+  tree: Layout | null,
+  withField: boolean,
+): Layout | null {
+  for (const id of [...hiddenInSimulator, "simulator"] as const) {
+    if (tree && contains(tree, id)) tree = remove(tree, id);
+  }
+  if (!withField) return tree;
+  const field = panel("simulator");
+  return tree ? split("row", 0.72, tree, field) : field;
+}
 type Axis = "row" | "column";
 export type Edge = "left" | "right" | "top" | "bottom";
 
@@ -184,7 +203,12 @@ export function decode(value: unknown): Layout | null {
     )
       throw new Error("Неверная сетка");
     const v = raw as Record<string, unknown>;
-    if (v.kind === "panel" && isPanel(v.id) && !seen.has(v.id)) {
+    if (
+      v.kind === "panel" &&
+      isPanel(v.id) &&
+      v.id !== "simulator" &&
+      !seen.has(v.id)
+    ) {
       seen.add(v.id);
       return panel(v.id);
     }

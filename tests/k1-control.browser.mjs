@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { workspaceBrowser } from "./browser-fixture.mjs";
+import { openDemo, openSources, workspaceBrowser } from "./browser-fixture.mjs";
 
 const fixture = workspaceBrowser();
 const panel = '[data-panel="k1control"]';
@@ -12,6 +12,7 @@ test("optional K1 controls work in demo and fit a narrow docked panel", async ()
   });
   try {
     await page.goto(fixture.url);
+    page.setDefaultTimeout(5000);
     assert.equal(await page.locator(panel).count(), 0);
     await page.locator("#add").selectOption("k1control");
     await page.locator(panel).waitFor();
@@ -20,7 +21,7 @@ test("optional K1 controls work in demo and fit a narrow docked panel", async ()
       await within(page, '[data-k1-mode="WALK"]').isDisabled(),
       true,
     );
-    await page.locator("#demo").click();
+    await openDemo(page);
     await page.waitForFunction(
       () =>
         document.querySelector("[data-k1-control]")?.dataset.source === "demo",
@@ -54,7 +55,7 @@ test("optional K1 controls work in demo and fit a narrow docked panel", async ()
       el.clientWidth,
     ]);
     assert.ok(sizes[0] <= sizes[1] + 1, JSON.stringify(sizes));
-    await page.locator("#demo").click();
+    await page.locator("#k1-stop").click();
     await page.waitForFunction(
       () =>
         document.querySelector("[data-k1-control]")?.dataset.source ===
@@ -154,14 +155,15 @@ for (const [canSetRobotMode, canRunRobotActions] of [
           { canSetRobotMode, canRunRobotActions },
         );
         await page.goto(fixture.url);
+        page.setDefaultTimeout(5000);
         await page.waitForFunction(() => !!window.onLayout);
         await page.evaluate(() =>
           window.onLayout({ payload: "add:k1control" }),
         );
         await page.locator(panel).waitFor();
-        await page.locator('[data-page="connection"]').click();
-        await page.locator("#k1-profile-form button").click();
-        await page.locator('[data-page="dashboard"]').click();
+        await openSources(page);
+        await page.locator('[data-k1-profile-id="blue"]').click();
+        await page.locator('#k1-profile-form button[type="submit"]').click();
         await page.waitForFunction(
           (source) =>
             document.querySelector("[data-k1-control]")?.dataset.source ===
@@ -224,28 +226,6 @@ for (const [canSetRobotMode, canRunRobotActions] of [
               await within(page, '[data-k1-action="dance"]').isDisabled(),
               true,
             );
-            const head = page.locator('[data-panel="head"]');
-            if (!(await head.count()))
-              await page.evaluate(() =>
-                window.onLayout({ payload: "add:head" }),
-              );
-            const stick = head.locator('[data-joystick-pad="xy"]');
-            const arm = head.locator("[data-head-arm] input");
-            await stick.focus();
-            await stick.press("ArrowRight");
-            assert.equal(await page.evaluate(() => window.writes.length), 2);
-            await arm.check();
-            await stick.focus();
-            await page.keyboard.down("ArrowRight");
-            await page.waitForFunction(() => window.writes.length === 3);
-            assert.deepEqual(
-              await page.evaluate(() => {
-                const { robotId, pitch, yaw } = window.writes[2];
-                return [robotId, Math.abs(pitch), Number(yaw.toFixed(3))];
-              }),
-              ["blue", 0, -0.055],
-            );
-            await page.keyboard.up("ArrowRight");
           }
           return;
         }
@@ -259,6 +239,7 @@ for (const [canSetRobotMode, canRunRobotActions] of [
                     "k1_list_profiles",
                     "k1_connect_pinned",
                     "k1_get_snapshot",
+                    "k1_read_serial",
                     "k1_disconnect",
                     "k1_read_agents",
                   ].includes(method),

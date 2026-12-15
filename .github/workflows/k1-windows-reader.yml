@@ -1,15 +1,10 @@
 name: Verify Windows K1 reader
 
 on:
+  workflow_call:
   workflow_dispatch:
   pull_request:
     branches: [dev, main]
-    paths:
-      - ".github/workflows/k1-windows-reader.yml"
-      - "scripts/build-k1-windows-reader.mjs"
-      - "scripts/smoke-k1-windows-reader.mjs"
-      - "src-tauri/k1-native-reader/**"
-      - "src-tauri/tauri.k1-windows.conf.json"
 
 permissions:
   contents: read
@@ -28,3 +23,12 @@ jobs:
           node-version: "24"
       - name: Build and verify the K1 sidecar
         run: node scripts/build-k1-windows-reader.mjs
+
+  failure-summary:
+    needs: [loopback]
+    if: ${{ always() && github.event_name != 'push' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/failure-summary.yml

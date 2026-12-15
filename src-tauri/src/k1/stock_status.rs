@@ -32,6 +32,25 @@ struct Camera {
     jpeg: Vec<u8>,
 }
 
+#[derive(Message)]
+struct RobotInfo {
+    #[prost(string, tag = "1")]
+    serial: String,
+}
+
+pub(super) fn serial(bytes: &[u8]) -> Option<String> {
+    let packet = Envelope::decode(bytes).ok()?;
+    uuid::Uuid::parse_str(&packet.id).ok()?;
+    if packet.kind != 10_000 {
+        return None;
+    }
+    let status = Status::decode(packet.payload.as_slice()).ok()?;
+    let serial = RobotInfo::decode(status.robot_info?.as_slice())
+        .ok()?
+        .serial;
+    super::valid_robot_serial(&serial).then_some(serial)
+}
+
 pub(super) enum Frame {
     Status { percent: Option<f32> },
     Jpeg(Vec<u8>),
@@ -78,6 +97,25 @@ mod tests {
             payload: payload.encode_to_vec(),
         }
         .encode_to_vec()
+    }
+
+    #[test]
+    fn reads_serial_only_from_robot_info_in_a_stock_status_frame() {
+        let status = |value: &str| Status {
+            robot_info: Some(
+                RobotInfo {
+                    serial: value.to_string(),
+                }
+                .encode_to_vec(),
+            ),
+            battery: None,
+        };
+        assert_eq!(
+            serial(&packet(10_000, status("01032026080001"))).as_deref(),
+            Some("01032026080001")
+        );
+        assert!(serial(&packet(10_001, status("01032026080001"))).is_none());
+        assert!(serial(&packet(10_000, status("robot"))).is_none());
     }
 
     #[test]

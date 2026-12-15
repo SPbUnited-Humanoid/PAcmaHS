@@ -30,9 +30,18 @@ async function openUpdater(page, deferCheck = false) {
         if (method === "check_app_update")
           return { current: "0.2.0", version: "0.3.0" };
         if (method === "download_app_update") {
-          return new Promise((resolve) => {
-            window.completeUpdateDownload = resolve;
+          window.downloadId = args?.downloadId;
+          return new Promise((resolve, reject) => {
+            window.completeUpdateDownload = () => resolve("downloaded");
+            window.stallUpdateDownload = () =>
+              reject("Загрузка не отвечает. Попробуй ещё раз.");
+            window.cancelUpdateDownload = () => resolve("cancelled");
           });
+        }
+        if (method === "cancel_app_update_download") {
+          if (args.downloadId !== window.downloadId) return false;
+          window.cancelUpdateDownload();
+          return true;
         }
         if (method === "open_update_notes") return;
         if (method === "install_app_update")
@@ -129,7 +138,10 @@ test("startup notification card can be dismissed and reopened; installation is a
     await page.waitForFunction(() => window.completeUpdateDownload);
     const updateProgress = (payload) =>
       page.evaluate(
-        (payload) => window.updateHandlers["app-update-progress"]({ payload }),
+        (payload) =>
+          window.updateHandlers["app-update-progress"]({
+            payload: { downloadId: window.downloadId, ...payload },
+          }),
         payload,
       );
     await updateProgress({
@@ -187,6 +199,52 @@ test("normal web workspace never offers a native update", async () => {
   try {
     await page.goto(fixture.url);
     assert.equal(await page.locator("#app-update").count(), 0);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a stalled or cancelled download can restart without showing stale progress", async () => {
+  const page = await fixture.browser.newPage();
+  try {
+    await openUpdater(page);
+    page.setDefaultTimeout(4500);
+    const card = page.getByRole("region", { name: "Обновление PAcmaHS" });
+    await card.getByRole("button", { name: "Обновить", exact: true }).click();
+    const first = await page.evaluate(() => window.downloadId);
+    await card.getByRole("link", { name: "Что нового" }).click();
+    await page.waitForFunction(() =>
+      window.updaterCalls.includes("open_update_notes"),
+    );
+    await card.getByRole("button", { name: "Отменить загрузку" }).click();
+    await card.getByText("Загрузка отменена.").waitFor();
+    await card.getByRole("button", { name: "Обновить", exact: true }).click();
+    await page.waitForFunction(
+      (id) => window.downloadId && window.downloadId !== id,
+      first,
+    );
+    await page.evaluate(
+      (id) =>
+        window.updateHandlers["app-update-progress"]({
+          payload: {
+            downloadId: id,
+            received: 71000000,
+            total: null,
+            bytesPerSecond: null,
+          },
+        }),
+      first,
+    );
+    assert.doesNotMatch(await card.textContent(), /71 МБ/);
+    await page.evaluate(() => window.stallUpdateDownload());
+    await card.getByText("Загрузка не отвечает. Попробуй ещё раз.").waitFor();
+    assert.equal(
+      await card.getByRole("button", { name: "Установить" }).count(),
+      0,
+    );
+    await card.getByRole("button", { name: "Обновить", exact: true }).click();
+    await page.evaluate(() => window.completeUpdateDownload());
+    await card.getByRole("button", { name: "Установить" }).waitFor();
   } finally {
     await page.close();
   }

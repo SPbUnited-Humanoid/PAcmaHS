@@ -76,7 +76,11 @@
 }
 .mi-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 172px;
+  grid-template-columns: minmax(0, 1fr) clamp(
+      172px,
+      var(--ui-motor-rail-ideal),
+      240px
+    );
   align-items: start;
 }
 .mi-figure {
@@ -92,12 +96,12 @@
   display: block;
   width: 100%;
   height: auto;
-  max-height: none;
+  max-height: max(540px, calc(100cqh - 48px));
   overflow: hidden;
 }
 .mi-rail {
   min-width: 0;
-  padding: 10px;
+  padding: var(--ui-motor-rail-padding);
   border-left: 1px solid var(--motor-rail-line);
 }
 .mi-controls {
@@ -341,7 +345,7 @@
 .mi-rows {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(144px, 100%), 1fr));
-  gap: 4px;
+  gap: var(--ui-motor-card-gap);
 }
 .mi-rowbtn {
   min-width: 0;
@@ -350,7 +354,7 @@
   text-align: left;
   gap: 3px;
   background: var(--motor-row);
-  padding: 5px 7px;
+  padding: var(--ui-motor-row-padding);
   transition: background 0.1s;
 }
 .mi-rowbtn:hover,
@@ -464,6 +468,21 @@
   display: none;
 }
 @container mi-shell (max-width:400px) and (max-height:340px) {
+  .mi .mi-settings summary {
+    padding: 2px 3px;
+    font-size: 11px;
+  }
+  .mi-settings .mi-limits {
+    gap: 3px;
+  }
+  .mi-settings .mi-limits label {
+    font-size: 10px;
+    gap: 2px;
+  }
+  .mi-settings .mi-controls {
+    max-height: 106px;
+    overflow: auto;
+  }
   .mi-controls {
     padding: 3px 8px;
     gap: 1px 6px;
@@ -524,4 +543,27 @@
     [data-level="error"]
   ) {
   stroke-width: 2;
+}
+
+.mi-settings summary {
+  font-weight: 550;
+  color: var(--accent-text);
+  padding: 8px 3px;
+}
+.mi-settings summary:hover {
+  background: var(--control-hover);
+}
+.mi-settings summary::marker {
+  color: var(--accent);
+}
+.mi-rowbtn:hover:not([aria-pressed="true"]) {
+  background: var(--row-hover);
+}
+@container (max-width:650px) {
+  .mi-settings {
+    order: -1;
+    width: 100%;
+    padding: 0 8px;
+    background: var(--chrome);
+  }
 }

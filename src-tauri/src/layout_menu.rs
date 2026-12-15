@@ -26,15 +26,25 @@ pub struct PanelEntry {
     id: String,
     label: String,
     opened: bool,
+    #[serde(default)]
+    unavailable: bool,
 }
 
 pub fn install(app: &mut App) -> tauri::Result<()> {
+    let version = app.package_info().version.to_string();
+    let version_line = MenuItem::with_id(
+        app,
+        "app-version",
+        format!("Версия {version}"),
+        false,
+        None::<&str>,
+    )?;
     let about = PredefinedMenuItem::about(
         app,
         Some("О PAcmaHS"),
         Some(AboutMetadata {
             name: Some("PAcmaHS".into()),
-            version: Some(app.package_info().version.to_string()),
+            version: Some(version),
             ..Default::default()
         }),
     )?;
@@ -47,8 +57,20 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
     )?;
     let appearance = action(app.handle(), "appearance", "Оформление…", true)?;
     let quit = MenuItem::with_id(app, "app-quit", "Выход", true, Some("CmdOrCtrl+Q"))?;
-    let product =
-        Submenu::with_items(app, "PAcmaHS", true, &[&about, &appearance, &update, &quit])?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let product = Submenu::with_items(
+        app,
+        "PAcmaHS",
+        true,
+        &[
+            &version_line,
+            &about,
+            &separator,
+            &appearance,
+            &update,
+            &quit,
+        ],
+    )?;
     let robot = Submenu::new(app, "Робот", true)?;
     robot.append(&action(app.handle(), "connection", "Подключение…", true)?)?;
     let demo = CheckMenuItem::with_id(
@@ -124,9 +146,10 @@ pub fn sync_layout_menu(
     has_saved_selection: bool,
     panels: Vec<PanelEntry>,
     demo: bool,
+    transient: bool,
 ) -> Result<(), String> {
     if entries.len() > 80
-        || panels.len() > 8
+        || panels.len() > 9
         || entries.iter().any(|e| {
             e.label.len() > 360
                 || e.choice.len() > 380
@@ -146,6 +169,7 @@ pub fn sync_layout_menu(
                         | "battery"
                         | "temperatures"
                         | "behavior"
+                        | "simulator"
                 )
         })
     {
@@ -179,6 +203,15 @@ pub fn sync_layout_menu(
             }
         }
         for panel in &panels {
+            if panel.unavailable {
+                add.append(&action(
+                    &app,
+                    &format!("add:{}", panel.id),
+                    &format!("× {}", display_label(&panel.label)),
+                    false,
+                )?)?;
+                continue;
+            }
             add.append(&CheckMenuItem::with_id(
                 &app,
                 format!("{PREFIX}add:{}", panel.id),
@@ -189,13 +222,23 @@ pub fn sync_layout_menu(
             )?)?;
         }
         backup.append_items(&[
-            &action(&app, "import", "Импортировать JSON…", true)?,
+            &action(&app, "import", "Импортировать JSON…", !transient)?,
             &action(&app, "export", "Экспортировать JSON…", true)?,
         ])?;
         let separator = PredefinedMenuItem::separator(&app)?;
-        let save = action(&app, "save", "Сохранить как…", true)?;
-        let update = action(&app, "update", "Обновить текущую", has_saved_selection)?;
-        let delete = action(&app, "delete", "Удалить сохранённую…", has_saved_selection)?;
+        let save = action(&app, "save", "Сохранить как…", !transient)?;
+        let update = action(
+            &app,
+            "update",
+            "Обновить текущую",
+            has_saved_selection && !transient,
+        )?;
+        let delete = action(
+            &app,
+            "delete",
+            "Удалить сохранённую…",
+            has_saved_selection && !transient,
+        )?;
         let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![
             &ready, &saved, &add, &separator, &save, &update, &delete, &backup,
         ];
