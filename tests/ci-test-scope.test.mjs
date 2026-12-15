@@ -14,6 +14,7 @@ import {
   changedScopes,
   ciRustArgs,
   confirmedPr,
+  waitForPrChecks,
   fullPrWorkflows,
   ranScopePlanner,
   dispatch,
@@ -208,7 +209,7 @@ test("CI does not download the simulator, and the local entry points are unchang
   }
 });
 
-test("push skips only when the exact open PR has all of its checks registered", async () => {
+function prFixture() {
   const repo = "org/app";
   const branch = "feat/field";
   const sha = "a".repeat(40);
@@ -234,6 +235,11 @@ test("push skips only when the exact open PR has all of its checks registered", 
     assert.equal(params.head_sha, sha);
     return { workflow_runs };
   };
+  return { repo, branch, sha, pr, good, query };
+}
+
+test("push skips only when the exact open PR has all of its checks registered", async () => {
+  const { repo, branch, sha, pr, good, query } = prFixture();
   assert.equal(await confirmedPr(repo, branch, sha, query([pr], good)), 7);
   for (const pulls of [
     [],
@@ -262,6 +268,55 @@ test("push skips only when the exact open PR has all of its checks registered", 
     }),
     null,
   );
+});
+
+test("wait for PR registration and stop polling as soon as the last workflow appears", async () => {
+  const { repo, branch, sha, pr, good, query } = prFixture();
+  const delays = [];
+  const result = await waitForPrChecks(
+    repo,
+    branch,
+    sha,
+    (path, params) =>
+      query(
+        delays.length ? [pr] : [],
+        delays.length === 1 ? good.slice(0, 2) : good,
+      )(path, params),
+    (ms) => delays.push(ms),
+  );
+  assert.equal(result, pr.number);
+  assert.deepEqual(delays, [5000, 10000]);
+  assert.equal(
+    await waitForPrChecks(repo, branch, sha, query([pr], good), assert.fail),
+    pr.number,
+  );
+});
+
+test("keep the push plan after the last poll if coverage is incomplete or unknown", async () => {
+  const { repo, branch, sha, pr, good, query } = prFixture();
+  for (const lookup of [
+    query([], []),
+    query([pr], good.slice(0, 2)),
+    query(
+      [pr],
+      good.map((run) => ({ ...run, head_sha: "b".repeat(40) })),
+    ),
+    async () => {
+      throw new Error("offline");
+    },
+  ]) {
+    const delays = [];
+    assert.equal(
+      await waitForPrChecks(repo, branch, sha, lookup, (ms) => delays.push(ms)),
+      null,
+    );
+    assert.deepEqual(delays, [5000, 10000, 15000]);
+  }
+  for (const target of ["dev", "main"])
+    assert.equal(
+      await waitForPrChecks(repo, target, sha, assert.fail, assert.fail),
+      null,
+    );
 });
 
 test("a push that skipped its planner cannot become a verified diff baseline", () => {

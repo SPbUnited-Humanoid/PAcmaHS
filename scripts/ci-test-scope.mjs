@@ -1,6 +1,7 @@
 // CI-only selection. Local npm/Make commands deliberately keep their full suites.
 import { appendFileSync, readdirSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const all = "all";
 const sections = [
@@ -212,6 +213,25 @@ export async function confirmedPr(repo, branch, after, query) {
   return null;
 }
 
+// A push can reach Actions before the PR (or its last workflow) is visible.
+// Check the exact head again each time, including on the very first push.
+export async function waitForPrChecks(
+  repo,
+  branch,
+  after,
+  query,
+  wait = sleep,
+) {
+  if (!query || !branch || !repo || !sha.test(after ?? "")) return null;
+  if (branch === "main" || branch === "dev") return null;
+  for (const delay of [0, 5000, 10000, 15000]) {
+    if (delay) await wait(delay);
+    const number = await confirmedPr(repo, branch, after, query);
+    if (number) return number;
+  }
+  return null;
+}
+
 export function ranScopePlanner(jobs) {
   return (
     Array.isArray(jobs) &&
@@ -362,7 +382,7 @@ function runTests(kind, scopes) {
 
 if (import.meta.main) {
   if (process.argv[2] === "detect-pr") {
-    const pr = await confirmedPr(
+    const pr = await waitForPrChecks(
       process.env.GITHUB_REPOSITORY,
       process.env.GITHUB_REF_NAME,
       process.env.PUSH_AFTER,
