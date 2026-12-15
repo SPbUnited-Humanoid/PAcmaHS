@@ -48,6 +48,20 @@ test("reports the specific Windows test, assertion, and source with the failed s
   assert.ok(result.includes(run + "/job/20"));
 });
 
+test("keep Playwright timeout and locator details without publishing secrets", () => {
+  const details = [
+    "page.goto: Timeout 4500ms exceeded.",
+    "locator.waitFor: Timeout 30000ms exceeded.",
+    "  - waiting for locator('.live-camera') to be visible",
+  ];
+  assert.deepEqual(
+    diagnostics(
+      [...details, "  - waiting for locator('token=private')"].join("\n"),
+    ),
+    details.map((line) => line.trim()),
+  );
+});
+
 test("also reports native build errors and does not echo credential-looking diagnostics", () => {
   const result = diagnostics(
     [
@@ -78,7 +92,111 @@ test("states that logs were unavailable instead of inventing a root cause", asyn
   assert.doesNotMatch(result, /Skipped|not available/);
 });
 
-test("every top-level workflow calls the shared failure reporter only after a failing job", () => {
+test("explain a job that never acquired a runner using its check run, without fetching a missing log", async () => {
+  let logCalls = 0;
+  const result = await makeSummary(
+    [
+      {
+        ...job,
+        name: "Code · macos-15",
+        conclusion: "cancelled",
+        steps: [],
+        runner_id: 0,
+        check_run_url:
+          "https://api.github.com/repos/example/project/check-runs/31",
+      },
+    ],
+    async () => {
+      logCalls++;
+    },
+    run,
+    async (id) => {
+      assert.equal(id, 31);
+      return [
+        {
+          message:
+            "The job was not acquired by Runner of type hosted even after multiple attempts",
+        },
+        {
+          message:
+            "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.",
+        },
+        { message: "TOKEN=do-not-echo" },
+      ];
+    },
+  );
+  assert.match(result, /runner capacity/i);
+  assert.match(result, /No steps ran/);
+  assert.doesNotMatch(result, /do-not-echo|log unavailable/);
+  assert.equal(logCalls, 0);
+});
+
+test("a timeout reports the interrupted setup step, even when GitHub says cancelled", async () => {
+  const result = await makeSummary(
+    [
+      {
+        ...job,
+        conclusion: "cancelled",
+        steps: [
+          {
+            name: "Install browser and Linux dependencies",
+            conclusion: "cancelled",
+          },
+          { name: "Run browser tests", conclusion: "skipped" },
+        ],
+      },
+    ],
+    async () => "",
+    run,
+    async () => [
+      { message: "The job has exceeded the maximum execution time of 10m0s" },
+    ],
+  );
+  assert.match(result, /time limit of 10m0s/);
+  assert.match(result, /Install browser and Linux dependencies/);
+  assert.doesNotMatch(result, /Run browser tests/);
+});
+
+test("distinguish superseded and manual runs from infrastructure failures", async () => {
+  for (const [message, expected] of [
+    [
+      "Canceling since a higher priority waiting request for push-check-refs/heads/feature exists",
+      /newer run/i,
+    ],
+    ["The run was canceled by @example.", /manually/i],
+  ]) {
+    const result = await makeSummary(
+      [{ ...job, conclusion: "cancelled", runner_id: 0, steps: [] }],
+      async () => "",
+      run,
+      async () => [
+        { message: "Due to capacity constraints, jobs may wait." },
+        { message },
+      ],
+    );
+    assert.match(result, expected);
+    assert.doesNotMatch(result, /runner capacity|@example|failed step/i);
+  }
+});
+
+test("annotation errors do not hide test failures or turn unknown cancellations into timeouts", async () => {
+  const result = await makeSummary(
+    [
+      job,
+      { ...job, id: 22, name: "Layout", conclusion: "cancelled", steps: null },
+    ],
+    async () => log,
+    run,
+    async () => {
+      throw new Error("forbidden");
+    },
+  );
+  assert.match(result, /dashboard overflows/);
+  assert.match(result, /Layout · cancelled/);
+  assert.doesNotMatch(result, /forbidden|runner capacity|time limit/i);
+});
+
+test("every top-level workflow reports failed and cancelled jobs with read-only checks access", () => {
   for (const [file, dependencies] of Object.entries({
     "pr-check": "check, windows-setup-script",
     "desktop-ci": "prepare, desktop, publish",
@@ -94,10 +212,10 @@ test("every top-level workflow calls the shared failure reporter only after a fa
     const reporter = source.split("\n  failure-summary:\n")[1];
     assert.ok(reporter, file);
     assert.ok(reporter.includes("needs: [" + dependencies + "]"), file);
-    assert.ok(
-      reporter.includes("always() && contains(needs.*.result, 'failure')"),
-      file,
-    );
+    assert.ok(reporter.includes("always()"), file);
+    assert.ok(reporter.includes("contains(needs.*.result, 'failure')"), file);
+    assert.ok(reporter.includes("contains(needs.*.result, 'cancelled')"), file);
+    assert.ok(reporter.includes("checks: read"), file);
     assert.ok(
       reporter.includes("uses: ./.github/workflows/failure-summary.yml"),
       file,

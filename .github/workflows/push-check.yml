@@ -64,6 +64,7 @@ jobs:
     if: needs.scope.outputs.reader == 'true'
     permissions:
       actions: read
+      checks: read
       contents: read
     uses: ./.github/workflows/k1-windows-reader.yml
 
@@ -72,6 +73,7 @@ jobs:
     if: needs.scope.outputs.installer == 'true'
     permissions:
       actions: read
+      checks: read
       contents: read
     uses: ./.github/workflows/installer-preview.yml
 
@@ -88,8 +90,9 @@ jobs:
 
   failure-summary:
     needs: [scope, check, reader, installer, windows-setup-script]
-    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     permissions:
       actions: read
+      checks: read
       contents: read
     uses: ./.github/workflows/failure-summary.yml
