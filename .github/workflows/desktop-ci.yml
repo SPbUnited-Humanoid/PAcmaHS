@@ -84,7 +84,7 @@ jobs:
             installer: "*.deb"
             artifact: PAcmaHS-ubuntu-x64-deb
           - platform: macOS arm64
-            runner: macos-15
+            runner: macos-26
             target: aarch64-apple-darwin
             bundle: dmg
             updater: darwin-aarch64-app

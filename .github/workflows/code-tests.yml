@@ -20,11 +20,11 @@ jobs:
   check:
     name: Code · ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.runner == 'macos-15' && 35 || 25 }}
+    timeout-minutes: ${{ matrix.runner == 'macos-26' && 35 || 25 }}
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, windows-2022, macos-15]
+        runner: [ubuntu-24.04, windows-2022, macos-26]
     env:
       PACMAHS_CI_SCOPES: ${{ inputs.scopes }}
     steps:
