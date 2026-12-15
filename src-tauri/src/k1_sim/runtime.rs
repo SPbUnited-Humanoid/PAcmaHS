@@ -21,17 +21,19 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 const ASSETS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sim_assets.rs"));
-const IMAGE: &str = "pacmahs-k1:desktop-control-v5";
+const IMAGE: &str = "pacmahs-k1:desktop-control-v8";
 const TICK: Duration = Duration::from_millis(40);
 const DOCKER_ERROR: &str =
     "Не удалось связаться с локальным Docker. Запусти Docker в режиме Linux-контейнеров.";
 const EXITED: &str = "Симулятор остановился. Проверь Docker и доступность 127.0.0.1:8765.";
-const MAX_LINE: u64 = 16 * 1024;
+// The scene can contain every MuJoCo body pose for all six players.
+const MAX_LINE: u64 = 256 * 1024;
 const MAX_CONSECUTIVE_TIMEOUTS: usize = 3;
 const MAX_LATE_REPLIES: usize = 32;
 const REPLY_TIMEOUT: &str = "Симулятор не ответил вовремя.";
 
 pub(super) struct Session {
+    pub id: Uuid,
     pub state: Arc<Mutex<Status>>,
     pub cancel: Arc<AtomicBool>,
     pub calls: Receiver<Call>,
@@ -43,7 +45,10 @@ impl Session {
         self.cancel.load(Ordering::Acquire)
     }
 
-    fn publish(&self, status: Status) {
+    fn publish(&self, mut status: Status) {
+        if status.phase == Phase::Running {
+            status.session_id = Some(self.id.to_string());
+        }
         let mut state = lock(&self.state);
         if !self.cancelled() {
             *state = status;
@@ -447,7 +452,7 @@ pub(super) fn run(session: Session, prepare: bool, config: MatchConfig) -> Resul
             "127.0.0.1:8765 уже занят. Останови внешний симулятор или подключись к нему только для чтения.",
         ));
     }
-    let name = format!("pacmahs-sim-{}", Uuid::new_v4());
+    let name = format!("pacmahs-sim-{}", session.id);
     let cid_file = dir.path().join("session.cid");
     let mut command = runtime.command(&runtime.node);
     command

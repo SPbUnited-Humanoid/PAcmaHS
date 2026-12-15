@@ -55,6 +55,7 @@ type Status = {
   message?: string | null;
   needsBuild?: boolean;
   buildProgress?: BuildProgress | null;
+  sessionId?: string | null;
 };
 
 type Session = {
@@ -313,6 +314,7 @@ export function bindSimulator(session: Session) {
   let reader: Promise<void> | undefined;
   let detach: Promise<void> | undefined;
   let field: SimFieldHandle | undefined;
+  let sceneSession: string | null = null;
   let needsBuild = false;
   let fresh = false;
   let expectedPlayer: SimulatorPlayer | undefined;
@@ -329,17 +331,21 @@ export function bindSimulator(session: Session) {
       field.setPaused(!visible);
     } else if (visible) {
       const current = generation;
-      field = mountSimField(panel, (request) => {
-        if (
-          phase !== "running" ||
-          current !== generation ||
-          !fresh ||
-          ((!panel.isConnected || dashboard.hidden) &&
-            request.type === "snapshot")
-        )
-          return Promise.reject(new Error("Стенд отключён."));
-        return invoke<WorldSnapshot>("k1_sim_request", { request }).then(
-          (world) => {
+      field = mountSimField(
+        panel,
+        (request) => {
+          if (
+            phase !== "running" ||
+            current !== generation ||
+            !fresh ||
+            ((!panel.isConnected || dashboard.hidden) &&
+              request.type === "snapshot")
+          )
+            return Promise.reject(new Error("Стенд отключён."));
+          return invoke<WorldSnapshot>("k1_sim_request", {
+            request,
+            ...(sceneSession ? { sessionId: sceneSession } : {}),
+          }).then((world) => {
             const source = world.telemetrySource;
             if (
               current === generation &&
@@ -350,10 +356,21 @@ export function bindSimulator(session: Session) {
               session.refreshTelemetry();
             }
             return world;
-          },
-        );
-      });
+          });
+        },
+        async () => {
+          if (
+            phase !== "running" ||
+            current !== generation ||
+            !fresh ||
+            !sceneSession
+          )
+            throw new Error("Стенд отключён.");
+          await invoke("k1_open_simulator_3d", { sessionId: sceneSession });
+        },
+      );
     }
+    field?.setSceneAvailable(visible && !!sceneSession);
   }
 
   function telemetry(verified: boolean) {
@@ -368,6 +385,7 @@ export function bindSimulator(session: Session) {
 
   function setPhase(next: typeof phase) {
     phase = next;
+    if (next !== "running") sceneSession = null;
     if (next === "idle" || next === "starting") expectedPlayer = undefined;
     if (next === "idle") delete document.body.dataset.simSession;
     else document.body.dataset.simSession = next;
@@ -478,6 +496,8 @@ export function bindSimulator(session: Session) {
             : state.message || "Запускаем симулятор…",
         );
       } else if (state.phase === "running") {
+        sceneSession = state.sessionId ?? null;
+        refreshField();
         if (phase === "starting") {
           if (downloadDialog.open) {
             setOverall(100);

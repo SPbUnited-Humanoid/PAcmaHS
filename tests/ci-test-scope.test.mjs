@@ -26,6 +26,12 @@ test("isolated UI, simulator, DualSense, robot and package changes have bounded 
   for (const [file, expected] of [
     ["src/workspace.css", ["ui"]],
     ["src/sim-field.ts", ["sim"]],
+    ["src/sim3d/window.ts", ["sim"]],
+    ["src/sim3d/Three-LICENSE.txt", ["installer"]],
+    ["simulator-3d.html", ["sim"]],
+    ["src/sim-3d-renderer.ts", ["sim"]],
+    ["public/sim-3d/k1.glb", ["sim"]],
+    ["tests/k1-sim-3d.browser.mjs", ["sim"]],
     ["sim/k1/world.hpp", ["sim"]],
     ["src-tauri/src/k1_sim/runtime.rs", ["sim"]],
     ["src-tauri/src/k1_bootstrap.rs", ["k1"]],
@@ -61,6 +67,7 @@ test("shared or unknown changes are conservative and docs-only changes run no su
   );
   for (const file of [
     "package-lock.json",
+    "scripts/verify-frontend.mjs",
     "src-tauri/src/main.rs",
     "Makefile",
     "tests/browser-fixture.mjs",

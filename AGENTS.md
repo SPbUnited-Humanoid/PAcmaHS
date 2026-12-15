@@ -2,7 +2,7 @@
 
 ## Точки входа
 
-- [index.html](index.html) загружает [src/main.ts](src/main.ts), точку входа интерфейса. Настройки Vite находятся в [vite.config.ts](vite.config.ts).
+- [index.html](index.html) загружает [src/main.ts](src/main.ts), точку входа основного окна. [simulator-3d.html](simulator-3d.html) запускает отдельное окно матча через [src/sim3d/main.ts](src/sim3d/main.ts), без главной оболочки. Обе страницы собираются по [vite.config.ts](vite.config.ts).
 - Нативное приложение стартует из [src-tauri/src/main.rs](src-tauri/src/main.rs). Окно и команды запуска фронтенда заданы в [src-tauri/tauri.conf.json](src-tauri/tauri.conf.json).
 
 ## Команды разработки

@@ -2,12 +2,13 @@
 //! simulator profile; world edits travel only over this child's private stdin.
 mod build_progress;
 mod runtime;
+pub mod scene;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, RwLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
     },
@@ -32,6 +33,7 @@ enum Phase {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     phase: Phase,
+    session_id: Option<String>,
     message: Option<String>,
     needs_build: bool,
     build_progress: Option<build_progress::Progress>,
@@ -41,6 +43,7 @@ impl Status {
     fn new(phase: Phase, message: impl Into<Option<String>>) -> Self {
         Self {
             phase,
+            session_id: None,
             message: message.into(),
             needs_build: false,
             build_progress: None,
@@ -112,6 +115,25 @@ pub enum Request {
         #[serde(rename = "speedPercent")]
         speed_percent: u16,
     },
+    Scene3dSnapshot {},
+    SetPaused {
+        paused: bool,
+    },
+    SetSpeed {
+        speed: f64,
+    },
+    Step {},
+    ResetMatch {},
+    RotateRobot {
+        id: String,
+        yaw: f64,
+    },
+    ApplyForce {
+        id: String,
+        fx: f64,
+        fy: f64,
+        fz: f64,
+    },
     AddRobot {
         team: Team,
         mode: RobotMode,
@@ -149,13 +171,30 @@ impl Request {
             )
         };
         match self {
-            Self::Snapshot {} | Self::AddRobot { .. } => true,
             Self::SetTiming {
                 camera_fps,
                 speed_percent,
             } => {
                 matches!(camera_fps, 5 | 10 | 15 | 20 | 25 | 30)
                     && matches!(speed_percent, 25 | 50 | 100 | 150 | 200)
+            }
+            Self::Snapshot {}
+            | Self::Scene3dSnapshot {}
+            | Self::SetPaused { .. }
+            | Self::Step {}
+            | Self::ResetMatch {}
+            | Self::AddRobot { .. } => true,
+            Self::SetSpeed { speed } => [0.25, 0.5, 1., 1.5, 2.].contains(speed),
+            Self::RotateRobot { id, yaw } => robot(id) && yaw.abs() <= std::f64::consts::PI,
+            Self::ApplyForce { id, fx, fy, fz } => {
+                let max = if id == "ball" {
+                    10.
+                } else if robot(id) {
+                    100.
+                } else {
+                    return false;
+                };
+                fx.hypot(*fy).hypot(*fz) <= max
             }
             Self::MoveRobot { id, x, y } => robot(id) && x.abs() <= 6.7 && y.abs() <= 4.2,
             Self::MoveBall { x, y } => x.abs() <= 6.85 && y.abs() <= 4.4,
@@ -167,11 +206,71 @@ impl Request {
     }
 }
 
+/// The two views share the same wire format. A 3D edit always carries the
+/// observed match epoch and, for robot edits, an incarnation for that ID.
+/// Only the simulator can check these atomically with the actual mutation.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldRequest {
+    #[serde(flatten)]
+    action: Request,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    match_epoch: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_generation: Option<u64>,
+}
+
+impl FieldRequest {
+    fn valid(&self, label: &str) -> bool {
+        const JS_MAX_INTEGER: u64 = (1 << 53) - 1;
+        if !self.action.valid() {
+            return false;
+        }
+        let unguarded = self.match_epoch.is_none() && self.expected_generation.is_none();
+        let robot_edit = match &self.action {
+            Request::Snapshot {} | Request::Scene3dSnapshot {} => return unguarded,
+            Request::SetPaused { .. }
+            | Request::SetSpeed { .. }
+            | Request::SetTiming { .. }
+            | Request::Step {}
+            | Request::ResetMatch {}
+            | Request::AddRobot { .. }
+            | Request::MoveBall { .. }
+            | Request::ApplyPreset { .. } => false,
+            Request::ApplyForce { id, .. } => id != "ball",
+            Request::RotateRobot { .. }
+            | Request::MoveRobot { .. }
+            | Request::ResetRobot { .. }
+            | Request::SetRobotMode { .. }
+            | Request::RemoveRobot { .. } => true,
+        };
+        // The original 2D field sends unversioned commands.
+        if label == "main" && unguarded {
+            return true;
+        }
+        matches!(self.match_epoch, Some(0..=JS_MAX_INTEGER))
+            && match self.expected_generation {
+                Some(1..=JS_MAX_INTEGER) => robot_edit,
+                None => !robot_edit,
+                _ => false,
+            }
+    }
+
+    #[cfg(test)]
+    fn unguarded(action: Request) -> Self {
+        Self {
+            action,
+            match_epoch: None,
+            expected_generation: None,
+        }
+    }
+}
+
 const OFFLINE: &str = "Симулятор не запущен.";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 
 struct Call {
-    request: Request,
+    request: FieldRequest,
     expires: Instant,
     reply: oneshot::Sender<Result<Value, String>>,
 }
@@ -184,7 +283,9 @@ struct Worker {
 
 #[derive(Default)]
 pub struct Simulator {
-    worker: Mutex<Option<Worker>>,
+    // Both views may enqueue without blocking each other. Only launching
+    // or stopping a worker needs exclusive access; never await under a guard.
+    worker: RwLock<Option<Worker>>,
     state: Arc<Mutex<Status>>,
     // The launcher can die before Docker answers. A JoinHandle is not proof
     // that the container is gone and is not the lifetime of this ownership.
@@ -219,7 +320,7 @@ impl Simulator {
         &self,
         run: impl FnOnce(runtime::Session) -> Result<(), Status> + Send + 'static,
     ) -> Status {
-        let mut slot = lock(&self.worker);
+        let mut slot = self.worker.write().unwrap_or_else(|e| e.into_inner());
         if self.closed.load(Ordering::Acquire) || self.active() {
             return self.status();
         }
@@ -233,6 +334,7 @@ impl Simulator {
         let (calls, receiver) = mpsc::sync_channel(4);
         let state = self.state.clone();
         let session = runtime::Session {
+            id: uuid::Uuid::new_v4(),
             state: state.clone(),
             cancel: cancel.clone(),
             calls: receiver,
@@ -260,7 +362,7 @@ impl Simulator {
     }
 
     pub fn stop(&self) -> Status {
-        let mut slot = lock(&self.worker);
+        let mut slot = self.worker.write().unwrap_or_else(|e| e.into_inner());
         if let Some(task) = slot.take() {
             task.cancel.store(true, Ordering::Release);
             let active = {
@@ -299,28 +401,55 @@ impl Simulator {
         self.stop();
     }
 
+    #[cfg(test)]
     async fn request(&self, request: Request) -> Result<Value, String> {
-        if !request.valid() {
+        self.request_from("main", None, FieldRequest::unguarded(request))
+            .await
+    }
+
+    fn enqueue(
+        &self,
+        label: &str,
+        session_id: Option<&str>,
+        request: FieldRequest,
+    ) -> Result<oneshot::Receiver<Result<Value, String>>, String> {
+        if !request.valid(label) {
             return Err("Недопустимая команда поля.".into());
         }
         let (reply, result) = oneshot::channel();
-        {
-            let slot = self.worker.try_lock().map_err(|_| OFFLINE)?;
-            if self.status().phase != Phase::Running {
-                return Err(OFFLINE.into());
-            }
-            slot.as_ref()
-                .ok_or(OFFLINE)?
-                .calls
-                .try_send(Call {
-                    request,
-                    expires: Instant::now() + REQUEST_TIMEOUT,
-                    reply,
-                })
-                .map_err(|_| "Симулятор занят, повтори команду.")?;
+        // Check the binding under the same lock used to choose the sender:
+        // a stop/restart cannot route a stale edit to a replacement worker.
+        let slot = self
+            .worker
+            .try_read()
+            .map_err(|_| "Симулятор занят, повтори команду.")?;
+        let status = self.status();
+        scene::check_request(label, session_id, &status)?;
+        if status.phase != Phase::Running {
+            return Err(OFFLINE.into());
         }
-        tokio::time::timeout(REQUEST_TIMEOUT, result)
-            .await
+        slot.as_ref()
+            .ok_or(OFFLINE)?
+            .calls
+            .try_send(Call {
+                request,
+                expires: Instant::now() + REQUEST_TIMEOUT,
+                reply,
+            })
+            .map_err(|_| "Симулятор занят, повтори команду.")?;
+        Ok(result)
+    }
+
+    async fn request_from(
+        &self,
+        label: &str,
+        session_id: Option<&str>,
+        request: FieldRequest,
+    ) -> Result<Value, String> {
+        let result = self.enqueue(label, session_id, request)?;
+        let response = tokio::time::timeout(REQUEST_TIMEOUT, result).await;
+        scene::check_request(label, session_id, &self.status())?;
+        response
             .map_err(|_| "Симулятор не ответил вовремя.")?
             .map_err(|_| OFFLINE)?
     }
@@ -356,12 +485,26 @@ pub fn k1_sim_status(sim: State<'_, Simulator>) -> Status {
 #[tauri::command]
 pub async fn k1_sim_stop(app: tauri::AppHandle) -> Result<Status, String> {
     use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || app.state::<Simulator>().stop())
-        .await
-        .map_err(|_| "Не удалось дождаться остановки симулятора.".into())
+    tauri::async_runtime::spawn_blocking(move || {
+        let sim = app.state::<Simulator>();
+        let id = sim.status().session_id;
+        let status = sim.stop();
+        if let Some(id) = id {
+            scene::close_match(&app, &id);
+        }
+        status
+    })
+    .await
+    .map_err(|_| "Не удалось дождаться остановки симулятора.".into())
 }
 
 #[tauri::command]
-pub async fn k1_sim_request(sim: State<'_, Simulator>, request: Request) -> Result<Value, String> {
-    sim.request(request).await
+pub async fn k1_sim_request(
+    window: tauri::WebviewWindow,
+    sim: State<'_, Simulator>,
+    session_id: Option<String>,
+    request: FieldRequest,
+) -> Result<Value, String> {
+    sim.request_from(window.label(), session_id.as_deref(), request)
+        .await
 }

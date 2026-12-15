@@ -3,12 +3,10 @@
 #include <algorithm>
 #include <chrono>
 #include <stdexcept>
-#include <thread>
 
 class SimTiming {
     using Clock = std::chrono::steady_clock;
-    Clock::time_point deadline_ = Clock::now();
-    Clock::time_point window_ = deadline_;
+    Clock::time_point window_ = Clock::now();
     int phase_ = 0, ticks_ = 0, frames_ = 0;
     int camera_fps_ = 5, speed_ = 100;
     double fps_ = 0, factor_ = 0;
@@ -22,7 +20,11 @@ public:
         if (fps != camera_fps_) phase_ = 0;
         camera_fps_ = fps;
         speed_ = speed;
-        deadline_ = window_ = now;
+        reset_measurement(now);
+    }
+
+    void reset_measurement(Clock::time_point now = Clock::now()) {
+        window_ = now;
         ticks_ = frames_ = 0;
         measured_ = limited_ = false;
     }
@@ -36,11 +38,10 @@ public:
         return true;
     }
 
-    void pace(bool paced) {
-        if (!paced) return;
-        const auto period = std::chrono::nanoseconds(2'000'000'000LL / speed_);
-        deadline_ = std::max(deadline_ + period, Clock::now());
-        std::this_thread::sleep_until(deadline_);
+    Clock::time_point next_deadline(Clock::time_point previous, bool paused) const {
+        const auto period = paused ? std::chrono::milliseconds(200)
+                                   : std::chrono::nanoseconds(2'000'000'000LL / speed_);
+        return std::max(previous + period, Clock::now());
     }
 
     void sample(bool camera, bool frame, Clock::time_point now = Clock::now()) {

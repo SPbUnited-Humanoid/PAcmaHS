@@ -26,7 +26,8 @@
     "resources": {
       "../src/motors/assets/Booster-LICENSE.txt": "third-party/Booster-LICENSE.txt",
       "../src/motors/assets/NUSim-LICENSE.txt": "third-party/NUSim-LICENSE.txt",
-      "../src/behavior-map/RoboCup-Demo-LICENSE.txt": "third-party/RoboCup-Demo-LICENSE.txt"
+      "../src/behavior-map/RoboCup-Demo-LICENSE.txt": "third-party/RoboCup-Demo-LICENSE.txt",
+      "../src/sim3d/Three-LICENSE.txt": "third-party/Three-LICENSE.txt"
     }
   }
 }

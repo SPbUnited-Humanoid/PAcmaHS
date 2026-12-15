@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <fcntl.h>
 #include <iostream>
 #include <memory>
 #include <mutex>
 #include <numbers>
+#include <poll.h>
 #include <stdexcept>
 #include <string>
 #include <unistd.h>
@@ -19,17 +21,17 @@
 #include "camera.hpp"
 #include "module/Simulation/src/SimCore.hpp"
 #include "odometry.hpp"
+#include "timing.hpp"
 #include "walk.hpp"
 
 // One MuJoCo world, one clock and one desktop camera/telemetry feed. World
 // observations and worker commands stay on the private managed process pipe.
-#include "timing.hpp"
-
 class World {
     using Core = k1sim::SimCore;
     using Json = nlohmann::json;
     using XY = std::array<double, 2>;
     using Batch = k1sim::message::RobotStatesUpdate;
+    using Clock = std::chrono::steady_clock;
     static constexpr int team_size = 3, max_count = team_size * 2;
     static constexpr uint64_t max_delay = 15; // 300 ms of simulated time at 50 Hz
     struct Formation {
@@ -60,7 +62,50 @@ class World {
     std::unique_ptr<ContactOdometry> odometry_;
     std::unique_ptr<HeadCamera> head_;
     SimTiming timing_;
+    std::string paused_jpeg_;
+    Clock::time_point camera_renewal_{};
     const Formation* formation_ = &formations[0];
+    bool paused_ = false;
+    uint64_t managed_tick_ = 0, match_epoch_ = 0, match_start_ = 0, pacing_epoch_ = 0;
+
+    // At most one operator drag on this managed world. Both clocks are
+    // bounded so stalled input, slow playback and fast playback are safe.
+    struct Push {
+        int body = -1;
+        int steps_left = 0;
+        Clock::time_point expires{};
+    } push_;
+
+    void release(int body = -1) {
+        if (push_.body < 0 || (body >= 0 && body != push_.body)) return;
+        std::lock_guard lock(core_->mutex());
+        std::fill_n(core_->data()->xfrc_applied + 6 * push_.body, 6, 0.);
+        push_ = {};
+    }
+
+    int ball_body() const {
+        const auto* model = core_->model();
+        return model->jnt_bodyid[mj_name2id(model, mjOBJ_JOINT, "ball_free")];
+    }
+
+    void apply_force(const Json& request) {
+        const bool ball = request.contains("id") && request["id"] == "ball";
+        const int body = ball ? ball_body() : core_->model_map(robot_id(request)).root_body_id;
+        for (auto key : {"fx", "fy", "fz"})
+            if (!request.contains(key) || !request[key].is_number())
+                throw std::invalid_argument("Expected numeric force in newtons");
+        const std::array<double, 3> force{request["fx"].get<double>(), request["fy"].get<double>(),
+                                          request["fz"].get<double>()};
+        const double magnitude = std::hypot(force[0], force[1], force[2]);
+        if (!(magnitude <= (ball ? 10. : 100.)))
+            throw std::invalid_argument("Force exceeds simulation limit");
+        if (magnitude == 0) return release(body); // release is idempotent, including on pause
+        if (paused_) throw std::invalid_argument("Resume the simulation before applying force");
+        release();
+        std::lock_guard lock(core_->mutex());
+        std::copy(force.begin(), force.end(), core_->data()->xfrc_applied + 6 * body);
+        push_ = {body, 100, Clock::now() + std::chrono::milliseconds(250)};
+    }
 
     static const char* team(int id) { return id <= team_size ? "blue" : "red"; }
     static double heading(int id) { return id <= team_size ? 0 : std::numbers::pi_v<double>; }
@@ -117,6 +162,7 @@ class World {
     }
 
     void set_slot(int id, bool present, bool working) {
+        release(core_->model_map(id).root_body_id);
         auto& slot = slots_[id];
         slot.present = present;
         slot.working = present && working;
@@ -129,6 +175,7 @@ class World {
     // NUSim clears velocities, actuator commands, forces and solver caches for
     // this body only. A drag retains the complete pose, including any fall.
     void place_robot(int id, XY pos, double yaw, const k1sim::message::SimStateUpdate* pose = nullptr) {
+        release(core_->model_map(id).root_body_id);
         core_->reset_robot(id);
         invalidate(slots_[id]);
         std::lock_guard lock(core_->mutex());
@@ -151,6 +198,7 @@ class World {
     }
 
     void place_ball(XY pos) {
+        release(ball_body());
         core_->relocate_ball(pos[0], pos[1]);
         std::lock_guard lock(core_->mutex());
         const auto* model = core_->model();
@@ -205,6 +253,37 @@ class World {
         place_ball(preset.ball);
     }
 
+    void reset_match() {
+        // Keep the transport clock and controller tick numbers monotonic.
+        // Rewinding mjData would break source timestamps and stale guards.
+        // Reset each body, the ball and the walking policy in the same model.
+        release();
+        apply(formations[0]);
+        for (int id = 1; id <= max_count; ++id)
+            if (!slots_[id].present) place_robot(id, parking(id), 0);
+        match_start_ = core_->step_count();
+        ++match_epoch_;
+        ++source_epoch_;
+        ++pacing_epoch_;
+    }
+
+    void rotate_robot(const Json& request) {
+        const int id = robot_id(request);
+        if (!request.contains("yaw") || !request["yaw"].is_number() ||
+            !(std::abs(request["yaw"].get<double>()) <= std::numbers::pi_v<double>))
+            throw std::invalid_argument("Expected yaw between -pi and pi");
+        auto pose = core_->capture_states().robots[id - 1];
+        auto& base = pose.base;
+        if (BoosterWalk::fallen(base.z, base.quat.data()))
+            throw std::invalid_argument("Stand the robot upright before rotating");
+        // Rotate about the field's vertical axis, preserving tilt and joints.
+        const double half = (request["yaw"].get<double>() - yaw_of(base.quat)) / 2;
+        const double rotation[4]{std::cos(half), 0, 0, std::sin(half)};
+        const auto original = base.quat;
+        mju_mulQuat(base.quat.data(), rotation, original.data());
+        place_robot(id, {base.x, base.y}, 0, &pose);
+    }
+
     void configure(const Json& format, const Json& working) {
         if ((format != "solo" && format != "duel" && format != "teams") ||
             (working != "one" && working != "team" && working != "all"))
@@ -222,6 +301,7 @@ class World {
         if (head_) head_->select(core_->model(), "");
         update_source();
         apply(formations[0]);
+        match_start_ = core_->step_count();
     }
 
     Json observations(const Batch& state) const {
@@ -239,8 +319,44 @@ class World {
         return {{"robots", std::move(robots)}, {"ball", {{"x", state.ball_centre[0]}, {"y", state.ball_centre[1]}}}};
     }
 
-    Json snapshot() {
-        auto result = observations(core_->capture_states());
+    // MuJoCo body poses are already in field coordinates. Strip only the
+    // NUSim slot prefix so every player can share one immutable K1 mesh.
+    void attach_poses(Json& result) {
+        std::lock_guard lock(core_->mutex());
+        const auto* model = core_->model();
+        const auto* data = core_->data();
+        const auto pose = [&](Json& target, int body) {
+            const auto* p = data->xpos + 3 * body;
+            const auto* q = data->xquat + 4 * body;
+            target["position"] = {p[0], p[1], p[2]};
+            target["quaternion"] = {q[0], q[1], q[2], q[3]};
+        };
+        pose(result["ball"], ball_body());
+        for (auto& robot : result["robots"]) {
+            const int id = robot_id(robot);
+            const int root = core_->model_map(id).root_body_id;
+            const auto prefix = k1sim::robot_prefix(id - 1);
+            pose(robot, root);
+            auto& links = robot["links"];
+            for (int body = 1; body < model->nbody; ++body) {
+                if (model->body_rootid[body] != root) continue;
+                const char* raw = mj_id2name(model, mjOBJ_BODY, body);
+                if (!raw) continue;
+                const std::string key(raw);
+                if (key.starts_with(prefix)) pose(links[key.substr(prefix.size())], body);
+            }
+        }
+    }
+
+    Json snapshot(bool scene = false) {
+        const auto batch = core_->capture_states();
+        auto result = observations(batch);
+        result["simTime"] = batch.robots.front().sim_time;
+        result["matchTime"] = (batch.robots.front().step_count - match_start_) * .001;
+        result["matchEpoch"] = match_epoch_;
+        result["speed"] = timing_.speed() / 100.;
+        result["paused"] = paused_;
+        if (scene) attach_poses(result);
         result["telemetrySource"] = telemetry_source();
         result["field"] = {{"length", 14}, {"width", 9}};
         result["timing"] = {
@@ -266,6 +382,28 @@ class World {
         const int id = request.contains("id") ? find(request["id"]) : 0;
         if (!id) throw std::invalid_argument("Unknown simulated robot");
         return id;
+    }
+
+    // Both windows can edit one world. Check the version on the physics
+    // thread, not just at the caller: a slot may have been reused in transit.
+    // Older unversioned 2D edits still use the same strict command shapes.
+    void check_edit(Json& request) const {
+        if (!request.contains("matchEpoch") && !request.contains("expectedGeneration")) return;
+        if (!request.contains("matchEpoch") || !request["matchEpoch"].is_number_integer() ||
+            request["matchEpoch"] != match_epoch_)
+            throw std::invalid_argument("Simulation match changed; refresh the scene");
+        request.erase("matchEpoch");
+        const auto& type = request["type"];
+        if (type == "moveRobot" || type == "resetRobot" || type == "removeRobot" ||
+            type == "setRobotMode" || type == "rotateRobot" ||
+            (type == "applyForce" && request.contains("id") && request["id"] != "ball")) {
+            const int id = request.contains("id") ? find(request["id"]) : 0;
+            if (!id || !request.contains("expectedGeneration") ||
+                !request["expectedGeneration"].is_number_integer() ||
+                request["expectedGeneration"] != slots_[id].generation)
+                throw std::invalid_argument("Simulated robot changed; refresh the scene");
+            request.erase("expectedGeneration");
+        }
     }
 
     static bool working_mode(const Json& request) {
@@ -309,10 +447,26 @@ public:
 
     Core& core() { return *core_; }
     ContactOdometry& odometry() { return *odometry_; }
-    HeadCamera* head() { return head_.get(); }
     int source() const { return source_; }
+    bool paused() const { return paused_; }
+    uint64_t managed_tick() const { return managed_tick_; }
+    uint64_t pacing_epoch() const { return pacing_epoch_; }
     Json telemetry_source() const {
         return {{"id", name(source_)}, {"epoch", source_epoch_}};
+    }
+
+    // Called with the physics lock held. The preview has its own wall-time
+    // expiry: renew a still image without rendering the same scene on EGL.
+    void attach_camera(Json& sample) {
+        if (!head_) return;
+        if (!paused_) {
+            if (timing_.frame_due()) sample["jpeg"] = head_->capture(core_->model(), core_->data());
+            return;
+        }
+        if (!paused_jpeg_.empty() && Clock::now() < camera_renewal_) return;
+        if (paused_jpeg_.empty()) paused_jpeg_ = head_->capture(core_->model(), core_->data());
+        sample["jpeg"] = paused_jpeg_;
+        camera_renewal_ = Clock::now() + std::chrono::seconds(1);
     }
 
     static double yaw_of(const auto& quat) {
@@ -371,12 +525,53 @@ public:
         }
     }
 
-    Json execute(const Json& request) {
+    // The automatic clock and a manual step share exactly one policy tick
+    // (20 × 1 ms); real-time speed never changes numerical integration.
+    void advance_tick() {
+        advance_agents(++managed_tick_);
+        for (int i = 0; i < 20; ++i) {
+            if (push_.body >= 0 && Clock::now() >= push_.expires) release();
+            core_->step_once();
+            if (push_.body >= 0 && --push_.steps_left == 0) release();
+        }
+    }
+
+    Json execute(Json request) {
         if (!request.is_object() || !request.contains("type") || !request["type"].is_string())
             throw std::invalid_argument("Expected a simulation command");
         const auto& type = request["type"];
         if (type == "snapshot" && request.size() == 1) return snapshot();
-        if (type == "configureMatch" && request.size() == 3 && request.contains("format") &&
+        if (type == "scene3dSnapshot" && request.size() == 1) return snapshot(true);
+        check_edit(request);
+        if (type == "setPaused" && request.size() == 2 && request.contains("paused") &&
+            request["paused"].is_boolean()) {
+            const bool next = request["paused"].get<bool>();
+            if (paused_ != next) {
+                release();
+                paused_ = next;
+                timing_.reset_measurement();
+                ++pacing_epoch_;
+            }
+        } else if (type == "step" && request.size() == 1) {
+            if (!paused_) throw std::invalid_argument("Pause the simulation before stepping");
+            advance_tick();
+        } else if (type == "resetMatch" && request.size() == 1) {
+            reset_match();
+        } else if (type == "setSpeed" && request.size() == 2 && request.contains("speed") &&
+                   request["speed"].is_number()) {
+            const double speed = request["speed"].get<double>();
+            if (speed != .25 && speed != .5 && speed != 1 && speed != 1.5 && speed != 2)
+                throw std::invalid_argument("Unsupported simulation speed");
+            const int percent = static_cast<int>(speed * 100);
+            if (timing_.speed() != percent) {
+                timing_.set(timing_.camera_fps(), percent);
+                ++pacing_epoch_;
+            }
+        } else if (type == "applyForce" && request.size() == 5) {
+            apply_force(request);
+        } else if (type == "rotateRobot" && request.size() == 3) {
+            rotate_robot(request);
+        } else if (type == "configureMatch" && request.size() == 3 && request.contains("format") &&
             request.contains("working")) {
             configure(request["format"], request["working"]);
         } else if (type == "setTiming" && request.size() == 3 &&
@@ -384,7 +579,10 @@ public:
                    request["cameraFps"] >= 5 && request["cameraFps"] <= 30 &&
                    request.contains("speedPercent") && request["speedPercent"].is_number_integer() &&
                    request["speedPercent"] >= 25 && request["speedPercent"] <= 200) {
-            timing_.set(request["cameraFps"].get<int>(), request["speedPercent"].get<int>());
+            const int percent = request["speedPercent"].get<int>();
+            const bool reschedule = percent != timing_.speed();
+            timing_.set(request["cameraFps"].get<int>(), percent);
+            if (reschedule) ++pacing_epoch_;
         } else if (type == "addRobot" && request.size() == 3 && request.contains("team")) {
             if (request["team"] != "blue" && request["team"] != "red")
                 throw std::invalid_argument("Unknown K1 team");
@@ -412,6 +610,10 @@ public:
         } else {
             throw std::invalid_argument("Invalid simulation command or arguments");
         }
+        if (paused_ && type != "setSpeed" && type != "setTiming" && type != "applyForce") {
+            paused_jpeg_.clear();
+            ++pacing_epoch_; // expose paused edits immediately, at the same model time
+        }
         return snapshot();
     }
 };
@@ -419,8 +621,11 @@ public:
 // Private JSONL on the Docker process pipe. Limit both bytes and work per
 // physics tick; partial requests never pause rendering. EOF ends this session.
 class WorldInput {
+    using Clock = std::chrono::steady_clock;
     std::string pending_;
     bool discard_ = false;
+    char bytes_[4096];
+    std::size_t next_ = 0, end_ = 0;
 
     void reply(World& world, uint64_t tick) {
         using Json = nlohmann::json;
@@ -443,6 +648,33 @@ class WorldInput {
         std::cout << response.dump() << std::endl;
     }
 
+    bool read_batch(World& world, uint64_t tick) {
+        if (next_ == end_) {
+            const auto length = read(STDIN_FILENO, bytes_, sizeof(bytes_));
+            if (length < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return true;
+            if (length < 0) throw std::runtime_error("Error reading the simulation control pipe");
+            if (length == 0) return false;
+            next_ = 0;
+            end_ = static_cast<std::size_t>(length);
+        }
+        while (next_ < end_) {
+            const char ch = bytes_[next_++];
+            if (ch == '\n') {
+                if (!discard_) reply(world, tick + 1);
+                pending_.clear();
+                discard_ = false;
+                // Emit each manual step exactly once even if two requests
+                // arrived together. Keep the unread tail for the next frame.
+                if (world.managed_tick() != tick) break;
+            } else if (pending_.size() == 1024) {
+                discard_ = true;
+            } else if (!discard_) {
+                pending_.push_back(ch);
+            }
+        }
+        return true;
+    }
+
 public:
     WorldInput() {
         const int flags = fcntl(STDIN_FILENO, F_GETFL);
@@ -450,23 +682,22 @@ public:
             throw std::runtime_error("Could not initialise the simulation control pipe");
     }
 
-    bool poll(World& world, uint64_t tick) {
-        char bytes[4096];
-        const auto length = read(STDIN_FILENO, bytes, sizeof(bytes));
-        if (length < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return true;
-        if (length < 0) throw std::runtime_error("Error reading the simulation control pipe");
-        if (length == 0) return false;
-        for (int i = 0; i < length; ++i) {
-            if (bytes[i] == '\n') {
-                if (!discard_) reply(world, tick);
-                pending_.clear();
-                discard_ = false;
-            } else if (pending_.size() == 1024) {
-                discard_ = true;
-            } else if (!discard_) {
-                pending_.push_back(bytes[i]);
-            }
+    // Wait on the same private input pipe even at low speed or while paused.
+    // A snapshot can be served immediately without advancing the simulation.
+    bool wait_frame(World& world, Clock::time_point& deadline) {
+        const auto tick = world.managed_tick();
+        const auto pacing = world.pacing_epoch();
+        for (;;) {
+            if (!read_batch(world, tick)) return false;
+            const auto now = Clock::now();
+            if (world.pacing_epoch() != pacing || world.managed_tick() != tick) deadline = now;
+            if (now >= deadline) break;
+            pollfd input{STDIN_FILENO, POLLIN, 0};
+            const auto wait = std::chrono::ceil<std::chrono::milliseconds>(deadline - now);
+            if (poll(&input, 1, static_cast<int>(wait.count())) < 0 && errno != EINTR)
+                throw std::runtime_error("Error waiting for the simulation control pipe");
         }
+        if (!world.paused()) world.advance_tick();
         return true;
     }
 };
