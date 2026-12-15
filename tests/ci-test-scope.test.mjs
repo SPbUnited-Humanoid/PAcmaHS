@@ -204,6 +204,36 @@ test("PR test workflows have no path filter and push calls their reusable jobs",
   assert.match(workflow("code-tests"), /default: '\["all"\]'/);
 });
 
+test("the Linux WebKit image matches the lockfile and Mac layout shares the code runner", () => {
+  const source = readFileSync(
+    new URL("../.github/workflows/code-tests.yml", import.meta.url),
+    "utf8",
+  );
+  const lock = JSON.parse(
+    readFileSync(new URL("../package-lock.json", import.meta.url)),
+  );
+  const version = lock.packages["node_modules/playwright"].version;
+  assert.ok(
+    source.includes(`mcr.microsoft.com/playwright:v${version}-noble@sha256:`),
+  );
+  assert.doesNotMatch(source, /playwright install --with-deps/);
+  const [code, linux, windows] = source.split(
+    /\n  layout-(?:linux|windows):\n/,
+  );
+  assert.match(code, /macos-15/);
+  assert.match(code, /inputs\.browser && runner\.os == 'macOS'/);
+  assert.match(code, /PACMAHS_BROWSER: webkit/);
+  assert.match(linux, /runs-on: ubuntu-24\.04/);
+  assert.match(linux, /PACMAHS_BROWSER: webkit/);
+  assert.doesNotMatch(linux, /playwright install|apt-get/);
+  assert.match(windows, /runs-on: windows-2022/);
+  assert.match(windows, /PACMAHS_BROWSER: chromium/);
+  for (const job of [code, linux, windows]) {
+    assert.match(job, /if: inputs\.browser/);
+    assert.match(job, /node scripts\/ci-test-scope\.mjs browser/);
+  }
+});
+
 test("CI does not download the simulator, and the local entry points are unchanged", () => {
   const workflows = new URL("../.github/workflows/", import.meta.url);
   const localMakefile = readFileSync(
