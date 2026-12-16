@@ -2,6 +2,7 @@
 
 mod app_update;
 mod dualsense;
+mod k1_audio;
 mod k1_bootstrap;
 mod k1_credentials;
 mod k1_sim;
@@ -309,6 +310,64 @@ async fn k1_connect_pinned(
     }
 }
 
+#[tauri::command]
+async fn k1_audio(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    core: State<'_, K1Core>,
+    robot_id: String,
+    action: k1_audio::Action,
+    ssh: Option<k1_credentials::SshRequest>,
+) -> Result<k1_audio::AudioState, k1_audio::AudioError> {
+    use k1_audio::AudioError;
+    use k1_credentials::{Credentials, SshRequest};
+    static AUDIO_OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let disconnected = || AudioError::connection("Подключи физического Booster K1.");
+    if window.label() != "main" {
+        return Err(disconnected());
+    }
+    let _operation = AUDIO_OPERATION
+        .try_lock()
+        .map_err(|_| AudioError::request("Дождись завершения команды звука."))?;
+    let pin = core
+        .connected_studio_bridge(&robot_id)
+        .ok_or_else(disconnected)?;
+    let (ip, _) = pin;
+    let key = format!("{robot_id}@{ip}");
+    let (credentials, save) = match ssh.unwrap_or(SshRequest::Saved) {
+        SshRequest::Saved => (k1_credentials::load(key.clone()).await?, false),
+        SshRequest::Password { username, password } => {
+            (Credentials::new(username, password)?, true)
+        }
+    };
+    let known_hosts = app
+        .path()
+        .home_dir()
+        .map_err(|_| AudioError::connection("Не удалось найти known_hosts."))?
+        .join(".ssh")
+        .join("known_hosts");
+    if core.connected_studio_bridge(&robot_id) != Some(pin) {
+        return Err(disconnected());
+    }
+    // A lengthy upload or install is tied to this physical connection only.
+    // Disconnecting aborts the channel; we never retry a write automatically.
+    let result = tokio::select! {
+        result = k1_audio::run(ip, known_hosts, &credentials, action) => result,
+        _ = async {
+            while core.selected_bridge(&robot_id) == Some(pin) {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        } => return Err(disconnected()),
+    };
+    if core.connected_studio_bridge(&robot_id) != Some(pin) {
+        return Err(disconnected());
+    }
+    if save && (result.is_ok() || matches!(&result, Err(AudioError::NotInstalled { .. }))) {
+        let _ = k1_credentials::save(key, credentials).await;
+    }
+    result
+}
+
 #[tauri::command(async)]
 fn k1_disconnect(core: State<'_, K1Core>) -> K1Snapshot {
     core.disconnect()
@@ -383,6 +442,7 @@ fn main() {
             k1_rename_profile,
             k1_remove_profile,
             k1_read_serial,
+            k1_audio,
             export_layout_backup,
             layout_menu::sync_layout_menu,
             dualsense_snapshot,

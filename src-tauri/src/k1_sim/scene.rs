@@ -198,6 +198,7 @@ mod tests {
             "k1_sim_stop",
             "k1_connect",
             "k1_connect_pinned",
+            "k1_audio",
             "k1_get_snapshot",
             "dualsense_snapshot",
             "sync_layout_menu",

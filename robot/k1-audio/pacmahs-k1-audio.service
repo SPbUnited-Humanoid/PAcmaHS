@@ -1,0 +1,10 @@
+[Unit]
+Description=PAcmaHS K1 audio library
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/share/pacmahs-k1-audio/service.py
+Environment=SDL_AUDIODRIVER=pulseaudio
+UMask=0077
+NoNewPrivileges=true
+TimeoutStopSec=15
