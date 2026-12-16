@@ -19,7 +19,7 @@ const browserSections = ["ui", ...rustSections];
 export function testScope(name) {
   if (/^(k1-sim|sim[-3]|world\.)/.test(name)) return "sim";
   if (/^(dualsense|k1-joystick)/.test(name)) return "dualsense";
-  if (/^k1-(bootstrap|profile|live-preview)/.test(name)) return "k1";
+  if (/^k1-(audio|bootstrap|profile|live-preview)/.test(name)) return "k1";
   if (/^(app-update|release-|update-release)/.test(name)) return "release";
   if (/^(installer-|webview-doctor)/.test(name)) return "installer";
   if (
@@ -54,7 +54,9 @@ export function changedScopes(paths) {
     )
       scopes = ["dualsense"];
     else if (
-      /^src-tauri\/src\/k1_(?:bootstrap|credentials|start_bridges)/.test(path)
+      /^(?:robot\/k1-audio\/|src\/ui\/audio-panel\.|src-tauri\/src\/k1_(?:audio|bootstrap|credentials|start_bridges))/.test(
+        path,
+      )
     )
       scopes = ["k1"];
     else if (
