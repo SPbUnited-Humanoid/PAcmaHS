@@ -149,7 +149,7 @@ pub fn sync_layout_menu(
     transient: bool,
 ) -> Result<(), String> {
     if entries.len() > 80
-        || panels.len() > 9
+        || panels.len() > 10
         || entries.iter().any(|e| {
             e.label.len() > 360
                 || e.choice.len() > 380
@@ -168,6 +168,7 @@ pub fn sync_layout_menu(
                         | "head"
                         | "battery"
                         | "temperatures"
+                        | "audio"
                         | "behavior"
                         | "simulator"
                 )

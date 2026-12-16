@@ -8,6 +8,7 @@ export const panels = {
   head: { title: "Голова", min: [204, 176] },
   battery: { title: "Заряд батареи", min: [278, 156] },
   temperatures: { title: "Температура приводов", min: [290, 156] },
+  audio: { title: "Звуки", min: [290, 204] },
 } as const;
 
 export type Panel = keyof typeof panels;

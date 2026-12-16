@@ -5,6 +5,8 @@ const strokes = {
   behavior: "M8 2h4v4H8z M2 14h5v4H2z M13 14h5v4h-5z M10 6v4 M4.5 14v-4h11v4",
   appearance:
     "M3 6h3m4 0h7M3 14h7m4 0h3 M10 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M14 14a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+  audio:
+    '<path d="M3 9v6h4l5 4V5L7 9H3z"/><path d="M15 9a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/>',
   simulator:
     "M2 4h16v12H2z M10 4v12 M2 8h2v4H2 M18 8h-2v4h2 M13 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   demo: "M5 3l12 7-12 7z",
