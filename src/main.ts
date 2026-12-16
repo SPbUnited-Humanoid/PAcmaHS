@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
   mountAudioPanel,
   type AudioAction,
+  type AudioProgress,
   type AudioState,
 } from "./ui/audio-panel";
 import { initializeAppearance } from "./ui/appearance";
@@ -1820,7 +1822,8 @@ function currentAudioRobot() {
 type AudioRobot = NonNullable<ReturnType<typeof currentAudioRobot>>;
 let audioView: ReturnType<typeof mountAudioPanel> | undefined;
 let audioCredentials:
-  { dialog: HTMLDialogElement; target: AudioRobot } | undefined;
+  | { dialog: HTMLDialogElement; target: AudioRobot; operationId?: string }
+  | undefined;
 
 function sameAudioRobot(target: AudioRobot): boolean {
   const next = currentAudioRobot();
@@ -1836,13 +1839,14 @@ function syncAudioPanel() {
   );
 }
 
-async function invokeAudio(action: AudioAction) {
+async function invokeAudio(action: AudioAction, operationId?: string) {
   const target = currentAudioRobot();
   if (!target)
     throw { kind: "connection", message: "Подключи физического Booster K1." };
   const state = await invoke<AudioState>("k1_audio", {
     robotId: target.id,
     action,
+    ...(operationId ? { operationId } : {}),
   });
   if (!sameAudioRobot(target))
     throw { kind: "connection", message: "Подключение K1 изменилось." };
@@ -1852,10 +1856,13 @@ async function invokeAudio(action: AudioAction) {
 function requestAudioCredentials(
   action: AudioAction,
   cause: unknown,
+  operationId?: string,
 ): Promise<AudioState> {
   const target = currentAudioRobot();
   if (
-    (action.type !== "install" && action.type !== "connect") ||
+    (action.type !== "install" &&
+      action.type !== "connect" &&
+      action.type !== "update") ||
     !target ||
     document.querySelector("dialog[open]")
   )
@@ -1864,13 +1871,19 @@ function requestAudioCredentials(
   return new Promise((resolve, reject) => {
     const dialog = document.createElement("dialog");
     dialog.setAttribute("aria-label", "SSH для модуля звуков");
-    const install = action.type === "install";
-    const submitLabel = install ? "Установить" : "Подключиться";
+    const install = action.type === "install" || action.type === "update";
+    const submitLabel =
+      action.type === "update"
+        ? "Обновить"
+        : install
+          ? "Установить"
+          : "Подключиться";
     dialog.innerHTML = `<form>
       <h2>SSH для модуля звуков</h2><p data-target></p>
       <label>Имя пользователя <input name="username" autocomplete="username" required maxlength="32"></label>
       <label>Пароль <input type="password" name="password" autocomplete="current-password" maxlength="256" required></label>
       <p role="alert"></p>
+      <p data-audio-ssh-progress role="status" hidden></p>
       <div><button type="button" data-cancel>Отмена</button><button type="submit" class="primary">${submitLabel}</button></div>
     </form>`;
     const form = dialog.querySelector("form")!;
@@ -1883,7 +1896,7 @@ function requestAudioCredentials(
     user.value = credentials.username || "booster";
     error.textContent = credentials.message ?? "";
     let accepted = false;
-    audioCredentials = { dialog, target };
+    audioCredentials = { dialog, target, operationId };
     dialog.addEventListener(
       "close",
       () => {
@@ -1914,7 +1927,17 @@ function requestAudioCredentials(
           true;
       submit.textContent = install ? "Устанавливаю…" : "Подключаюсь…";
       error.textContent = "";
-      void invoke<AudioState>("k1_audio", { robotId: target.id, action, ssh })
+      const progress = dialog.querySelector<HTMLElement>(
+        "[data-audio-ssh-progress]",
+      )!;
+      progress.hidden = !operationId;
+      progress.textContent = operationId ? "Подготовка…" : "";
+      void invoke<AudioState>("k1_audio", {
+        robotId: target.id,
+        action,
+        ssh,
+        ...(operationId ? { operationId } : {}),
+      })
         .then((state) => {
           if (!dialog.open || !sameAudioRobot(target)) return;
           accepted = true;
@@ -1928,7 +1951,8 @@ function requestAudioCredentials(
             typeof failure === "object" &&
             failure &&
             "kind" in failure &&
-            failure.kind === "not_installed"
+            (failure.kind === "not_installed" ||
+              failure.kind === "version_mismatch")
           ) {
             accepted = true;
             reject(failure);
@@ -1939,6 +1963,7 @@ function requestAudioCredentials(
             typeof failure === "object" && failure && "message" in failure
               ? String(failure.message)
               : "Не удалось подключиться к аудиомодулю.";
+          progress.hidden = true;
           password.focus();
         })
         .finally(() => {
@@ -1957,7 +1982,10 @@ function requestAudioCredentials(
   });
 }
 
+let audioProgressUnlisten: (() => void) | undefined;
 function disposeAudioPanel() {
+  audioProgressUnlisten?.();
+  audioProgressUnlisten = undefined;
   audioCredentials?.dialog.close();
   audioView?.dispose();
   audioView = undefined;
@@ -1982,6 +2010,46 @@ function renderPanel(id: Panel): HTMLElement {
         requestCredentials: requestAudioCredentials,
       },
     );
+    const mounted = audioView;
+    void listen<AudioProgress & { robotId: string }>(
+      "k1-audio-progress",
+      ({ payload }) => {
+        if (
+          audioView === mounted &&
+          currentAudioRobot()?.id === payload.robotId
+        )
+          mounted.setProgress(payload);
+        const prompt = audioCredentials;
+        if (
+          prompt?.dialog.open &&
+          prompt.operationId === payload.operationId &&
+          prompt.target.id === payload.robotId &&
+          sameAudioRobot(prompt.target)
+        ) {
+          const label = prompt.dialog.querySelector<HTMLElement>(
+            "[data-audio-ssh-progress]",
+          );
+          if (label) {
+            label.hidden = false;
+            const stage =
+              payload.stage === "finishing"
+                ? "Проверка и сохранение…"
+                : payload.stage === "uploading"
+                  ? "Передача…"
+                  : "Подготовка…";
+            label.textContent =
+              payload.total > 0
+                ? `${stage} ${payload.received.toLocaleString("ru-RU")} / ${payload.total.toLocaleString("ru-RU")} байт`
+                : stage;
+          }
+        }
+      },
+    )
+      .then((unlisten) => {
+        if (audioView !== mounted) unlisten();
+        else audioProgressUnlisten = unlisten;
+      })
+      .catch(() => undefined);
     syncAudioPanel();
   }
   if (id === "camera") renderLiveCamera(card, snapshot, simCamera.view);

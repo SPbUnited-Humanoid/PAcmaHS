@@ -4,6 +4,27 @@ import { join } from "node:path";
 import { createServer } from "vite";
 
 function fakeK1() {
+  localStorage.setItem(
+    "pacmahs.appearance",
+    JSON.stringify({ version: 1, themeId: "modern", accentId: null }),
+  );
+  let version = new URLSearchParams(location.search).has("v1") ? 1 : 0;
+  let volume = 25,
+    startedAt = 0;
+  const progressListeners = new Set();
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  async function emitProgress(robotId, operationId, total) {
+    if (!operationId) return;
+    for (const [stage, received] of [
+      ["starting", 0],
+      ["uploading", Math.floor(total / 2)],
+      ["finishing", total],
+    ]) {
+      for (const listener of progressListeners)
+        listener({ payload: { robotId, operationId, stage, received, total } });
+      await pause(450);
+    }
+  }
   const profile = { id: "audio-preview", label: "Тестовый K1 · без робота" };
   const tracks = new Map([
     ["beep", { id: "beep", name: "Тестовый сигнал", durationMs: 1200 }],
@@ -17,7 +38,6 @@ function fakeK1() {
     ],
   ]);
   let connected = false,
-    installed = false,
     playing = null,
     player = null;
   let audioContext = null,
@@ -38,8 +58,19 @@ function fakeK1() {
           head: { feedback: missing },
         }
       : { connection: { status: "disconnected" } };
-  const state = () => ({
-    tracks: [...tracks.values()].map(({ url, ...track }) => track),
+  const state = (list = true) => ({
+    version,
+    volume,
+    playback: playing
+      ? {
+          id: playing,
+          positionMs: Math.round(performance.now() - startedAt),
+          durationMs: tracks.get(playing).durationMs,
+        }
+      : null,
+    ...(list
+      ? { tracks: [...tracks.values()].map(({ url, ...track }) => track) }
+      : {}),
     playingId: playing,
   });
   const stop = () => {
@@ -69,16 +100,24 @@ function fakeK1() {
   }
   window.addEventListener("load", () => openFakeProfile(), { once: true });
   window.isTauri = true;
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener(event, id) {
+      if (event === "k1-audio-progress")
+        progressListeners.delete(callbacks[id]);
+    },
+  };
   window.__TAURI_INTERNALS__ = {
     transformCallback: (f) => callbacks.push(f) - 1,
     invoke: async (method, args) => {
       if (method === "plugin:event|listen") {
+        if (args.event === "k1-audio-progress")
+          progressListeners.add(callbacks[args.handler]);
         if (args.event === "workspace-layout-action") {
           requestAnimationFrame(() =>
             callbacks[args.handler]?.({ payload: "add:audio" }),
           );
         }
-        return 7;
+        return args.handler;
       }
       if (method === "k1_list_profiles")
         return { readerAvailable: true, profiles: [profile] };
@@ -96,10 +135,19 @@ function fakeK1() {
       if (args.robotId !== profile.id || !connected)
         throw { kind: "connection", message: "Тестовый K1 отключён" };
       const { action } = args;
-      if (action.type === "connect" && !installed)
+      if (action.type === "install" || action.type === "update") {
+        await emitProgress(args.robotId, args.operationId, 21824);
+        version = 2;
+      }
+      if (!version && action.type === "connect")
         throw { kind: "not_installed", message: "Модуль не установлен" };
-      if (action.type === "install") installed = true;
-      if (!installed) throw { kind: "connection", message: "Нет связи" };
+      if (!version) throw { kind: "connection", message: "Нет связи" };
+      if (version === 1)
+        throw { kind: "version_mismatch", message: "Нужно обновить модуль" };
+      if (action.type === "volume") {
+        volume = action.volume;
+        if (player) player.volume = volume / 100;
+      }
       if (action.type === "stop") stop();
       if (action.type === "delete") {
         if (playing === action.id) stop();
@@ -119,6 +167,7 @@ function fakeK1() {
         const content = Uint8Array.from(atob(action.data), (char) =>
           char.charCodeAt(0),
         );
+        await emitProgress(args.robotId, args.operationId, content.length);
         const url = URL.createObjectURL(new Blob([content], { type: mime }));
         const probe = new Audio();
         probe.preload = "metadata";
@@ -160,10 +209,11 @@ function fakeK1() {
         if (!track) throw { kind: "request", message: "Композиция не найдена" };
         stop();
         playing = track.id;
+        startedAt = performance.now();
         try {
           if (track.url) {
             player = new Audio(track.url);
-            player.volume = 0.25;
+            player.volume = volume / 100;
             await player.play();
             player.addEventListener("ended", stop, { once: true });
           } else {
@@ -172,7 +222,7 @@ function fakeK1() {
             const tone = audioContext.createOscillator(),
               gain = audioContext.createGain();
             tone.frequency.value = track.id === "beep" ? 440 : 330;
-            gain.gain.value = 0.07;
+            gain.gain.value = (0.15 * volume) / 100;
             tone.connect(gain).connect(audioContext.destination);
             tone.start();
             timer = setTimeout(stop, track.durationMs);
@@ -185,7 +235,7 @@ function fakeK1() {
           };
         }
       }
-      return state();
+      return state(action.type !== "status");
     },
   };
 }
@@ -194,7 +244,10 @@ const cacheDir = await mkdtemp(join(tmpdir(), "pacmahs-audio-preview-"));
 const server = await createServer({
   configFile: false,
   cacheDir,
-  server: { host: "127.0.0.1", port: 0 },
+  server: {
+    host: "127.0.0.1",
+    port: Number(process.env.PACMAHS_AUDIO_PREVIEW_PORT || 0),
+  },
   plugins: [
     {
       name: "fake-k1-preview",

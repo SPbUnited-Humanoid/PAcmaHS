@@ -19,6 +19,9 @@ async function setup(t, width = 1280) {
     const missing = { status: "unavailable", reason: "no_sample" };
     let robot,
       playingId = null;
+    let volume = 42,
+      seeks = 0,
+      progressCallback;
     const library = Object.fromEntries(
       profiles.map(({ id }) => [
         id,
@@ -46,10 +49,13 @@ async function setup(t, width = 1280) {
           }
         : { connection: { status: "disconnected" } };
     const callbacks = [];
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     window.__TAURI_INTERNALS__ = {
       transformCallback: (f) => callbacks.push(f) - 1,
       invoke: async (method, args) => {
         if (method === "plugin:event|listen") {
+          if (args.event === "k1-audio-progress")
+            progressCallback = callbacks[args.handler];
           if (args.event === "workspace-layout-action")
             window.onLayout = callbacks[args.handler];
           return 7;
@@ -88,8 +94,30 @@ async function setup(t, width = 1280) {
           throw { kind: "not_installed", message: "Модуль не установлен" };
         }
         const items = library[robotId];
-        if (action.type === "install") window.audioMode = "normal";
-        if (action.type === "play") playingId = action.id;
+        if (window.audioMode === "v1" && action.type !== "update")
+          throw { kind: "version_mismatch", message: "Нужно обновить модуль" };
+        if (
+          ["install", "update", "upload"].includes(action.type) &&
+          args.operationId
+        ) {
+          progressCallback?.({
+            payload: {
+              robotId,
+              operationId: args.operationId,
+              stage: "uploading",
+              received: 512,
+              total: 1024,
+            },
+          });
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+        if (action.type === "install" || action.type === "update")
+          window.audioMode = "normal";
+        if (action.type === "volume") volume = action.volume;
+        if (action.type === "play") {
+          playingId = action.id;
+          seeks = 0;
+        }
         if (action.type === "stop") playingId = null;
         if (action.type === "delete")
           items.splice(
@@ -98,7 +126,15 @@ async function setup(t, width = 1280) {
           );
         if (action.type === "upload")
           items.push({ id: "a2", name: action.name, durationMs: 500 });
-        const result = structuredClone({ tracks: items, playingId });
+        const result = structuredClone({
+          version: 2,
+          volume,
+          playingId,
+          ...(action.type === "status" ? {} : { tracks: items }),
+          playback: playingId
+            ? { id: playingId, durationMs: 65000, positionMs: seeks++ * 2000 }
+            : null,
+        });
         if (window.audioMode === "defer" && action.type === "list") {
           window.audioMode = "normal";
           return new Promise((resolve) => {
@@ -141,7 +177,7 @@ test("audio library follows a physical profile and handles play, stop, upload an
   await page.waitForFunction(() =>
     window.audioCalls.some((x) => x.action.type === "play"),
   );
-  await panel.getByRole("button", { name: "Стоп" }).click();
+  await panel.getByRole("button", { name: "Остановить звук" }).click();
   await page.waitForFunction(() =>
     window.audioCalls.some((x) => x.action.type === "stop"),
   );
@@ -150,6 +186,10 @@ test("audio library follows a physical profile and handles play, stop, upload an
     mimeType: "audio/wav",
     buffer: Buffer.from([1, 2, 3]),
   });
+  await panel
+    .locator("[data-audio-progress-label]")
+    .filter({ hasText: /512 \/ 1\s?024 байт/ })
+    .waitFor();
   const uploaded = panel.getByText(/example/).first();
   await uploaded.waitFor();
   const upload = (await actions(page)).find((x) => x.type === "upload");
@@ -263,5 +303,92 @@ test("audio connect asks for SSH only on demand and retries the same robot", asy
   assert.equal(
     (await actions(page)).some((x) => x.type === "install"),
     false,
+  );
+});
+
+test("player controls do not move between single- and triple-digit volume", async (t) => {
+  const { page, panel } = await setup(t, 900);
+  await connect(page, "field-one");
+  await panel.getByText(/^field-one длинная/).waitFor();
+  const volume = panel.locator("[data-audio-volume]");
+  const sizes = () =>
+    panel.locator("[data-audio-footer]").evaluate((footer) =>
+      [
+        "[data-audio-position]",
+        "[data-audio-stop]",
+        "[data-audio-volume]",
+        "[data-audio-volume-value]",
+      ].map((selector) => {
+        const { x, y, width } = footer
+          .querySelector(selector)
+          .getBoundingClientRect();
+        return [x, y, width];
+      }),
+    );
+  await volume.fill("9");
+  assert.equal(
+    await panel.locator("[data-audio-volume-value]").textContent(),
+    "9%",
+  );
+  const initial = await sizes();
+  for (const value of ["10", "99", "100", "0"]) {
+    await volume.fill(value);
+    assert.equal(
+      await panel.locator("[data-audio-volume-value]").textContent(),
+      value + "%",
+    );
+    assert.deepEqual(
+      await sizes(),
+      initial,
+      "Volume percentage must not move any player controls",
+    );
+  }
+  assert.equal(await panel.locator(".k1-audio-tile svg path").count(), 3);
+});
+
+test("v1 audio shows update progress, status time advances and volume stays scoped to selected K1", async (t) => {
+  const { page, panel } = await setup(t);
+  await page.evaluate(() => {
+    window.audioMode = "v1";
+  });
+  await connect(page, "field-one");
+  await panel.locator("[data-audio-update]").click();
+  await panel.locator("[data-audio-progress]").waitFor();
+  await panel
+    .locator("[data-audio-progress-label]")
+    .filter({ hasText: /512 \/ 1\s?024 байт/ })
+    .waitFor();
+  await panel.getByText(/^field-one длинная/).waitFor();
+  assert.equal(
+    (await actions(page)).filter((x) => x.type === "update").length,
+    1,
+  );
+  assert.equal(
+    (await actions(page)).some((x) => x.type === "install"),
+    false,
+  );
+  await panel
+    .getByRole("button", { name: /Играть:/ })
+    .first()
+    .click();
+  await panel.locator("[data-audio-elapsed]").waitFor();
+  await page.waitForFunction(() => {
+    const t = document.querySelector("[data-audio-elapsed]")?.textContent;
+    return t && t !== "0:00";
+  });
+  const volume = panel.locator("[data-audio-volume]");
+  await volume.fill("68");
+  await volume.dispatchEvent("change");
+  await page.waitForFunction(() =>
+    window.audioCalls.some(
+      (x) =>
+        x.robotId === "field-one" &&
+        x.action.type === "volume" &&
+        x.action.volume === 68,
+    ),
+  );
+  await panel.getByRole("button", { name: "Остановить звук" }).click();
+  await page.waitForFunction(() =>
+    window.audioCalls.some((x) => x.action.type === "stop"),
   );
 });

@@ -1,13 +1,24 @@
 import "./audio-panel.css";
 
 export type AudioAction =
-  | { type: "list" | "stop" | "install" | "connect" }
+  | { type: "list" | "status" | "stop" | "install" | "connect" | "update" }
   | { type: "upload"; name: string; data: string }
-  | { type: "play" | "delete"; id: string };
+  | { type: "play" | "delete"; id: string }
+  | { type: "volume"; volume: number };
 
 export type AudioState = {
-  tracks: { id: string; name: string; durationMs: number }[];
+  version?: number;
+  tracks?: { id: string; name: string; durationMs: number }[];
+  volume?: number;
+  playback?: { id: string; positionMs: number; durationMs: number } | null;
   playingId: string | null;
+};
+
+export type AudioProgress = {
+  operationId: string;
+  stage: "starting" | "uploading" | "finishing";
+  received: number;
+  total: number;
 };
 
 const MAX_BYTES = 12 * 1024 * 1024;
@@ -33,10 +44,11 @@ const toBase64 = (file: File) =>
 export function mountAudioPanel(
   host: HTMLElement,
   callbacks: {
-    invoke(action: AudioAction): Promise<AudioState>;
+    invoke(action: AudioAction, operationId?: string): Promise<AudioState>;
     requestCredentials?(
       action: AudioAction,
       error: unknown,
+      operationId?: string,
     ): Promise<AudioState>;
   },
 ) {
@@ -46,21 +58,32 @@ export function mountAudioPanel(
     <div class="k1-audio-content" data-audio-content>
     <div class="k1-audio-toolbar" data-audio-toolbar>
       <span data-audio-status role="status"></span>
-      <button type="button" data-audio-refresh aria-label="Обновить список" title="Обновить список"><span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5M4.6 9a8 8 0 0 1 13-3L20 9M4 15l2.4 3a8 8 0 0 0 13-3"/></svg></span></button>
+      <button type="button" data-audio-refresh aria-label="Обновить список" title="Обновить список"><span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 11a7 7 0 0 0-12-5L4 9m0-5v5h5m-4 4a7 7 0 0 0 12 5l3-3m0 5v-5h-5"/></svg></span></button>
       <button type="button" data-audio-add>Добавить</button>
-      <button type="button" data-audio-stop>Стоп</button>
       <input type="file" data-audio-file accept=".mp3,.wav,.ogg,.flac" hidden>
     </div>
     <p data-audio-error role="alert" hidden></p>
     <div class="k1-audio-list" data-audio-list role="list" aria-label="Библиотека звуков"></div>
     <p data-audio-empty hidden>В библиотеке пока нет звуков.</p>
+    <footer class="k1-audio-footer" data-audio-footer>
+      <div class="k1-audio-tile" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 13v-3"/><path d="M8 13V7"/><path d="M13 13V3"/></svg></div>
+      <div class="k1-audio-track">
+        <span data-audio-now-title>Ничего не играет</span>
+        <div class="k1-audio-times"><span data-audio-elapsed>0:00</span><span aria-hidden="true">/</span><span data-audio-total>0:00</span></div>
+      </div>
+      <progress data-audio-position aria-label="Положение воспроизведения" max="1" value="0"></progress>
+      <button type="button" data-audio-stop aria-label="Остановить звук" title="Остановить звук">■</button>
+      <label class="k1-audio-volume"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h3l4-3v10l-4-3H3z M13 8a3 3 0 0 1 0 4 M15 5.5a6 6 0 0 1 0 9"/></svg><input type="range" min="0" max="100" step="1" value="50" data-audio-volume aria-label="Громкость музыки"><output data-audio-volume-value>50%</output></label>
+    </footer>
     </div>
     <div class="k1-audio-overlay" data-audio-overlay>
       <div class="k1-audio-offline-card" data-audio-card>
         <button type="button" data-audio-connect>Подключиться</button>
         <div data-audio-missing hidden><p>Модуль не установлен</p><button type="button" data-audio-install>Установить</button></div>
+        <div data-audio-mismatch hidden><p>Модуль несовместимой версии</p><button type="button" data-audio-update>Обновить</button></div>
       </div>
     </div>
+    <div class="k1-audio-transfer" data-audio-transfer hidden><span data-audio-progress-label role="status"></span><progress data-audio-progress aria-label="Прогресс передачи"></progress></div>
     <dialog data-audio-confirm aria-label="Подтверждение удаления звука">
       <form method="dialog">
         <p data-audio-delete-label></p>
@@ -74,6 +97,8 @@ export function mountAudioPanel(
   const add = el<HTMLButtonElement>("add");
   const stop = el<HTMLButtonElement>("stop");
   const connect = el<HTMLButtonElement>("connect");
+  const update = el<HTMLButtonElement>("update");
+  const volume = el<HTMLInputElement>("volume");
   const install = el<HTMLButtonElement>("install");
   const file = el<HTMLInputElement>("file");
   const list = el("list");
@@ -84,6 +109,13 @@ export function mountAudioPanel(
     reachable = false;
   let identity: string | undefined;
   let generation = 0;
+  let mismatch = false;
+  let operationId: string | undefined;
+  let transfer: AudioProgress | undefined;
+  let pollFlight: Promise<void> | undefined;
+  let queuedVolume: number | undefined;
+  let volumeTimer: number | undefined;
+  let renderedTracks = "";
   let notInstalled = false;
   let pending: AudioAction["type"] | undefined;
   let state: AudioState | undefined;
@@ -116,24 +148,79 @@ export function mountAudioPanel(
     refresh.disabled = !reachable || !!pending;
     add.disabled = !reachable || !!pending;
     stop.disabled = !reachable || !state?.playingId || !!pending;
-    connect.hidden = reachable;
+    connect.hidden = reachable || mismatch;
+    el("mismatch").hidden = !connected || !mismatch;
+    update.disabled = !connected || !!pending;
     connect.disabled = !connected || !!pending || notInstalled;
     el("missing").hidden = !connected || !notInstalled;
     install.disabled = !connected || !!pending;
     el("status").textContent =
       pending === "install"
         ? "Установка…"
-        : (pending === "connect" || pending === "list") && !reachable
-          ? "Подключение…"
-          : !reachable
-            ? "Нет связи"
-            : state?.playingId
-              ? "Воспроизведение"
-              : "Библиотека";
-    el("empty").hidden = !reachable || !!state?.tracks.length;
+        : pending === "update"
+          ? "Обновление…"
+          : pending === "upload"
+            ? "Загрузка…"
+            : (pending === "connect" || pending === "list") && !reachable
+              ? "Подключение…"
+              : !reachable
+                ? "Нет связи"
+                : state?.playingId
+                  ? "Воспроизведение"
+                  : "Библиотека";
+    el("empty").hidden = !reachable || !!state?.tracks?.length;
+    const playback = state?.playback;
+    const track = state?.tracks?.find(
+      (row) => row.id === (playback?.id ?? state?.playingId),
+    );
+    const title = el("now-title");
+    title.textContent = track?.name ?? "Ничего не играет";
+    title.title = track?.name ?? "";
+    el("elapsed").textContent = duration(playback?.positionMs ?? 0);
+    el("total").textContent = duration(
+      playback?.durationMs ?? track?.durationMs ?? 0,
+    );
+    const position = el<HTMLProgressElement>("position");
+    position.max = Math.max(1, playback?.durationMs ?? track?.durationMs ?? 0);
+    position.value = playback?.positionMs ?? 0;
+    volume.disabled = !reachable || (!!pending && pending !== "volume");
+    const displayVolume = queuedVolume ?? Number(state?.volume ?? 50);
+    volume.value = String(displayVolume);
+    el("volume-value").textContent = `${displayVolume}%`;
+    const transferBox = el("transfer");
+    const transferParent = reachable ? content : card;
+    if (transferBox.parentElement !== transferParent) {
+      if (reachable) el("footer").before(transferBox);
+      else card.append(transferBox);
+    }
+    transferBox.hidden = !operationId;
+    const gauge = el<HTMLProgressElement>("progress");
+    const stage = transfer?.stage;
+    const label =
+      stage === "finishing"
+        ? "Проверка и сохранение…"
+        : stage === "uploading"
+          ? "Передача…"
+          : "Подготовка…";
+    el("progress-label").textContent =
+      transfer && transfer.total > 0
+        ? `${label} ${transfer.received.toLocaleString("ru-RU")} / ${transfer.total.toLocaleString("ru-RU")} байт`
+        : label;
+    if (transfer && transfer.total > 0) {
+      gauge.max = transfer.total;
+      gauge.value = Math.min(transfer.received, transfer.total);
+    } else gauge.removeAttribute("value");
+    const tracks = reachable ? (state?.tracks ?? []) : [];
+    const key = JSON.stringify([
+      tracks,
+      state?.playingId,
+      pending ? true : false,
+    ]);
+    if (renderedTracks === key) return;
+    renderedTracks = key;
     const scroll = list.scrollTop;
     list.replaceChildren(
-      ...(state?.tracks ?? []).map((track) => {
+      ...tracks.map((track) => {
         const row = document.createElement("div");
         row.className = "k1-audio-row";
         row.setAttribute("role", "listitem");
@@ -189,28 +276,36 @@ export function mountAudioPanel(
   }
 
   async function perform(action: AudioAction, sourceGeneration = generation) {
+    if (pollFlight) await pollFlight;
     if (!connected || pending || disposed || sourceGeneration !== generation)
       return;
     pending = action.type;
+    if (["install", "update", "upload"].includes(action.type)) {
+      operationId = crypto.randomUUID();
+      transfer = undefined;
+    }
     report();
     render();
     const current = () => !disposed && sourceGeneration === generation;
     try {
       let next: AudioState;
       try {
-        next = await callbacks.invoke(action);
+        next = await callbacks.invoke(action, operationId);
       } catch (error) {
         if (
           !current() ||
-          (action.type !== "install" && action.type !== "connect") ||
+          ["install", "connect", "update"].every(
+            (type) => type !== action.type,
+          ) ||
           (error as { kind?: string } | null)?.kind !== "credentials" ||
           !callbacks.requestCredentials
         )
           throw error;
-        next = await callbacks.requestCredentials(action, error);
+        next = await callbacks.requestCredentials(action, error, operationId);
       }
       if (!current()) return;
-      state = next;
+      state = { ...next, tracks: next.tracks ?? state?.tracks };
+      mismatch = false;
       notInstalled = false;
       reachable = true;
     } catch (error) {
@@ -229,7 +324,15 @@ export function mountAudioPanel(
         reachable = false;
         state = undefined;
       }
-      if (action.type === "connect" && details?.kind === "not_installed") {
+      if (details?.kind === "version_mismatch") {
+        mismatch = true;
+        notInstalled = false;
+        reachable = false;
+        state = undefined;
+      } else if (
+        action.type === "connect" &&
+        details?.kind === "not_installed"
+      ) {
         notInstalled = true;
         reachable = false;
         state = undefined;
@@ -244,7 +347,12 @@ export function mountAudioPanel(
     } finally {
       if (current()) {
         pending = undefined;
+        operationId = undefined;
+        transfer = undefined;
+        if (action.type === "volume" && queuedVolume === action.volume)
+          queuedVolume = undefined;
         render();
+        if (queuedVolume !== undefined) scheduleVolume();
       }
     }
   }
@@ -253,6 +361,25 @@ export function mountAudioPanel(
   stop.addEventListener("click", () => void perform({ type: "stop" }));
   connect.addEventListener("click", () => void perform({ type: "connect" }));
   install.addEventListener("click", () => void perform({ type: "install" }));
+  update.addEventListener("click", () => void perform({ type: "update" }));
+  function scheduleVolume() {
+    window.clearTimeout(volumeTimer);
+    const selected = generation;
+    volumeTimer = window.setTimeout(() => {
+      if (
+        selected === generation &&
+        queuedVolume !== undefined &&
+        !pending &&
+        reachable
+      )
+        void perform({ type: "volume", volume: queuedVolume }, selected);
+    }, 140);
+  }
+  volume.addEventListener("input", () => {
+    queuedVolume = Number(volume.value);
+    el("volume-value").textContent = `${queuedVolume}%`;
+    scheduleVolume();
+  });
   add.addEventListener("click", () => file.click());
   file.addEventListener("change", async () => {
     const audio = file.files?.[0];
@@ -280,17 +407,71 @@ export function mountAudioPanel(
       void perform({ type: "delete", id: picked.id }, picked.generation);
   });
   const poll = window.setInterval(() => {
-    if (!document.hidden && connected && reachable && !pending && !dialog.open)
-      void perform({ type: "list" });
-  }, 10_000);
+    if (
+      document.hidden ||
+      !root.isConnected ||
+      !connected ||
+      !reachable ||
+      pending ||
+      pollFlight
+    )
+      return;
+    const selected = generation;
+    const current = () => !disposed && selected === generation;
+    const request = callbacks
+      .invoke({ type: "status" })
+      .then((next) => {
+        if (!current()) return;
+        state = { ...state, ...next, tracks: next.tracks ?? state?.tracks };
+        render();
+      })
+      .catch((failure: unknown) => {
+        if (!current()) return;
+        const kind = (failure as { kind?: string } | null)?.kind;
+        if (kind === "version_mismatch") mismatch = true;
+        if (
+          kind === "version_mismatch" ||
+          kind === "connection" ||
+          kind === "transport" ||
+          kind === "credentials"
+        ) {
+          reachable = false;
+          state = undefined;
+          render();
+        }
+      })
+      .finally(() => {
+        if (pollFlight === request) pollFlight = undefined;
+      });
+    pollFlight = request;
+  }, 1000);
   render();
   return {
+    setProgress(next: AudioProgress) {
+      if (
+        disposed ||
+        !operationId ||
+        next.operationId !== operationId ||
+        !Number.isSafeInteger(next.received) ||
+        !Number.isSafeInteger(next.total) ||
+        next.received < (transfer?.received ?? 0) ||
+        next.received > next.total
+      )
+        return;
+      transfer = next;
+      render();
+    },
     setConnected(value: boolean, nextIdentity?: string) {
       if (disposed || (connected === value && identity === nextIdentity))
         return;
       generation++;
       connected = value;
       notInstalled = false;
+      mismatch = false;
+      operationId = undefined;
+      transfer = undefined;
+      queuedVolume = undefined;
+      window.clearTimeout(volumeTimer);
       identity = nextIdentity;
       reachable = false;
       pending = undefined;
@@ -304,6 +485,7 @@ export function mountAudioPanel(
     dispose() {
       disposed = true;
       window.clearInterval(poll);
+      window.clearTimeout(volumeTimer);
       generation++;
       if (dialog.open) dialog.close("cancel");
       root.remove();
