@@ -47,6 +47,9 @@ pub(super) fn check_request(
     session_id: Option<&str>,
     status: &Status,
 ) -> Result<(), &'static str> {
+    if status.read_only {
+        return Err("Поле и 3D доступны в облегчённой модели.");
+    }
     // Older main-window field calls do not carry a generation. Every 3D
     // request must present the generation embedded in the native webview.
     if label == "main" && session_id.is_none() {

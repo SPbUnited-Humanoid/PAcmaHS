@@ -205,6 +205,24 @@ export function bindSimulator(session: Session) {
   panel.setAttribute("aria-label", "Управление симулятором K1");
   const dialog =
     document.querySelector<HTMLDialogElement>("#simulator-dialog")!;
+  let model: "light" | "snapshot" = "light";
+  const lightModel = button("sim-model-light");
+  const snapshotModel = button("sim-model-snapshot");
+  const lightMatch = document.getElementById("sim-light-match")!;
+  const modelNote = document.getElementById("sim-model-note")!;
+  for (const [choice, control] of [
+    ["light", lightModel],
+    ["snapshot", snapshotModel],
+  ] as const) {
+    control.addEventListener("click", () => {
+      model = choice;
+      const snapshot = model === "snapshot";
+      lightModel.setAttribute("aria-pressed", String(!snapshot));
+      snapshotModel.setAttribute("aria-pressed", String(snapshot));
+      lightMatch.hidden = snapshot;
+      modelNote.hidden = !snapshot;
+    });
+  }
   const downloadDialog = document.querySelector<HTMLDialogElement>(
     "#simulator-download-dialog",
   )!;
@@ -321,7 +339,7 @@ export function bindSimulator(session: Session) {
   const dashboard = document.getElementById("dashboard")!;
 
   function refreshField() {
-    const active = phase === "running" && fresh;
+    const active = phase === "running" && fresh && model === "light";
     const visible = active && panel.isConnected && !dashboard.hidden;
     // Hiding the panel pauses polling but drains any already-accepted edit.
     if (!active) {
@@ -379,7 +397,10 @@ export function bindSimulator(session: Session) {
     if (verified) clearTimeout(firstSample);
     session.palette(verified);
 
-    session.workspace(verified, phase === "running" && verified);
+    session.workspace(
+      verified,
+      phase === "running" && verified && model === "light",
+    );
     refreshField();
   }
 
@@ -560,7 +581,11 @@ export function bindSimulator(session: Session) {
       prepare ? "Готовим образ симулятора…" : "Запускаем симулятор…",
     );
     starting = invoke<Status>("k1_sim_start", {
-      matchConfig: selectedMatch(),
+      matchConfig:
+        model === "snapshot"
+          ? { format: "solo", working: "one" }
+          : selectedMatch(),
+      ...(model === "snapshot" ? { controllerModel: model } : {}),
       ...(prepare ? { prepare } : {}),
     });
     void observe(++generation, starting);

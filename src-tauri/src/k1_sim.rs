@@ -36,6 +36,8 @@ pub struct Status {
     session_id: Option<String>,
     message: Option<String>,
     needs_build: bool,
+    #[serde(skip)]
+    read_only: bool,
     build_progress: Option<build_progress::Progress>,
 }
 
@@ -46,6 +48,7 @@ impl Status {
             session_id: None,
             message: message.into(),
             needs_build: false,
+            read_only: false,
             build_progress: None,
         }
     }
@@ -53,6 +56,14 @@ impl Status {
     fn error(error: impl Into<String>) -> Self {
         Self::new(Phase::Error, Some(error.into()))
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ControllerModel {
+    #[default]
+    Light,
+    Snapshot,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -313,7 +324,7 @@ impl Simulator {
         if !config.valid() {
             return Status::error("Такой состав не подходит для выбранного формата матча.");
         }
-        self.launch(move |session| runtime::run(session, prepare, config))
+        self.launch(move |session| runtime::run(session, prepare, config, false))
     }
 
     fn launch(
@@ -339,6 +350,7 @@ impl Simulator {
             cancel: cancel.clone(),
             calls: receiver,
             cleanup: self.cleanup.clone(),
+            read_only: false,
         };
         match thread::Builder::new()
             .name("k1-simulator".into())
@@ -467,12 +479,21 @@ pub fn k1_sim_start(
     updates: State<'_, crate::app_update::Updates>,
     prepare: Option<bool>,
     match_config: Option<MatchConfig>,
+    controller_model: Option<ControllerModel>,
 ) -> Status {
     let gate = updates.installing.lock();
     if let Ok(installing) = gate
         && !*installing
     {
-        return sim.start(prepare.unwrap_or(false), match_config.unwrap_or_default());
+        let prepare = prepare.unwrap_or(false);
+        let config = match_config.unwrap_or_default();
+        if controller_model == Some(ControllerModel::Snapshot) {
+            if config != MatchConfig::default() {
+                return Status::error("Модель с кодом K1 пока поддерживает только одного робота.");
+            }
+            return sim.launch(move |session| runtime::run(session, prepare, config, true));
+        }
+        return sim.start(prepare, config);
     }
     Status::error("Дождись завершения обновления приложения.")
 }
