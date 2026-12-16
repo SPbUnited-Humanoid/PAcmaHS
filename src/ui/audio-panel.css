@@ -108,3 +108,58 @@
     transform: translateX(var(--audio-title-shift, 0px));
   }
 }
+
+.k1-audio {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+}
+.k1-audio-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 8px;
+  padding: 8px;
+}
+.k1-audio-content[inert] {
+  filter: blur(1.7px);
+  opacity: 0.48;
+  pointer-events: none;
+  user-select: none;
+}
+.k1-audio-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  padding: 8px;
+  overflow: auto;
+  background: color-mix(in srgb, var(--input) 46%, transparent);
+}
+.k1-audio-offline-card {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  width: min(100%, 290px);
+  margin: auto;
+  text-align: center;
+}
+.k1-audio[data-offline="true"] .k1-audio-offline-card [role="status"] {
+  color: var(--fg);
+  font-weight: 600;
+}
+.k1-audio-offline-card [data-audio-missing] {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+}
+.k1-audio-offline-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.k1-audio-content[inert] .k1-audio-toolbar::before {
+  content: "Библиотека";
+  margin-inline-end: auto;
+}

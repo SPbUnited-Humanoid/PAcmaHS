@@ -180,6 +180,11 @@ test("narrow audio panel installs only on click and ignores stale profile data",
   });
   await connect(page, "field-one");
   await panel.getByText("Нет связи", { exact: true }).waitFor();
+  await panel.locator("[data-audio-overlay]").waitFor();
+  assert.equal(
+    await panel.locator("[data-audio-content]").getAttribute("inert"),
+    "",
+  );
   assert.equal(
     (await actions(page)).filter((x) => x.type === "install").length,
     0,
@@ -189,6 +194,11 @@ test("narrow audio panel installs only on click and ignores stale profile data",
   await panel.getByText("Модуль не установлен", { exact: true }).waitFor();
   await panel.getByRole("button", { name: "Установить" }).click();
   await panel.getByText(/^field-one длинная/).waitFor();
+  await panel.locator("[data-audio-overlay]").waitFor({ state: "hidden" });
+  assert.equal(
+    await panel.locator("[data-audio-content]").getAttribute("inert"),
+    null,
+  );
   await page.evaluate(() => {
     window.audioMode = "defer";
   });

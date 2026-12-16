@@ -43,18 +43,24 @@ export function mountAudioPanel(
   const root = document.createElement("section");
   root.className = "k1-audio";
   root.innerHTML = `
-    <div class="k1-audio-toolbar">
+    <div class="k1-audio-content" data-audio-content>
+    <div class="k1-audio-toolbar" data-audio-toolbar>
       <span data-audio-status role="status"></span>
       <button type="button" data-audio-refresh aria-label="Обновить список" title="Обновить список"><span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5M4.6 9a8 8 0 0 1 13-3L20 9M4 15l2.4 3a8 8 0 0 0 13-3"/></svg></span></button>
       <button type="button" data-audio-add>Добавить</button>
       <button type="button" data-audio-stop>Стоп</button>
-      <button type="button" data-audio-connect hidden>Подключиться</button>
       <input type="file" data-audio-file accept=".mp3,.wav,.ogg,.flac" hidden>
     </div>
     <p data-audio-error role="alert" hidden></p>
-    <div data-audio-missing hidden><p>Модуль не установлен</p><button type="button" data-audio-install>Установить</button></div>
     <div class="k1-audio-list" data-audio-list role="list" aria-label="Библиотека звуков"></div>
     <p data-audio-empty hidden>В библиотеке пока нет звуков.</p>
+    </div>
+    <div class="k1-audio-overlay" data-audio-overlay>
+      <div class="k1-audio-offline-card" data-audio-card>
+        <button type="button" data-audio-connect>Подключиться</button>
+        <div data-audio-missing hidden><p>Модуль не установлен</p><button type="button" data-audio-install>Установить</button></div>
+      </div>
+    </div>
     <dialog data-audio-confirm aria-label="Подтверждение удаления звука">
       <form method="dialog">
         <p data-audio-delete-label></p>
@@ -90,9 +96,24 @@ export function mountAudioPanel(
 
   function render() {
     root.dataset.offline = String(!reachable);
+    const content = el("content"),
+      overlay = el("overlay"),
+      card = el("card");
+    content.inert = !reachable;
+    overlay.hidden = reachable;
+    const toolbar = el("toolbar"),
+      status = el("status"),
+      error = el("error");
+    const statusParent = reachable ? toolbar : card;
+    if (status.parentElement !== statusParent) statusParent.prepend(status);
+    const errorParent = reachable ? content : card;
+    if (error.parentElement !== errorParent) {
+      if (reachable) toolbar.after(error);
+      else card.append(error);
+    }
     root.setAttribute("aria-busy", String(!!pending));
     refresh.classList.toggle("spinning", pending === "list");
-    refresh.disabled = !connected || !!pending;
+    refresh.disabled = !reachable || !!pending;
     add.disabled = !reachable || !!pending;
     stop.disabled = !reachable || !state?.playingId || !!pending;
     connect.hidden = reachable;

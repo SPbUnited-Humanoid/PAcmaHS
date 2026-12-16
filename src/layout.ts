@@ -14,6 +14,7 @@ export const panels = {
 export type Panel = keyof typeof panels;
 
 export const hiddenInSimulator: readonly Panel[] = [
+  "audio",
   "battery",
   "temperatures",
   "motors",
