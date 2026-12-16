@@ -13,6 +13,9 @@ const MAX_RESPONSE: u64 = 512 * 1024;
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
     List,
+    Status,
+    Volume { volume: u8 },
+    Update,
     Upload { name: String, data: String },
     Play { id: String },
     Delete { id: String },
@@ -32,8 +35,28 @@ pub struct AudioTrack {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioState {
-    tracks: Vec<AudioTrack>,
+    version: u8,
+    volume: u8,
+    playback: Option<Playback>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tracks: Option<Vec<AudioTrack>>,
     playing_id: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Playback {
+    id: String,
+    position_ms: u64,
+    duration_ms: u64,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferProgress {
+    pub stage: &'static str,
+    pub received: usize,
+    pub total: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -52,12 +75,20 @@ pub enum AudioError {
     Install {
         message: String,
     },
+    VersionMismatch {
+        message: &'static str,
+    },
     NotInstalled {
         message: &'static str,
     },
 }
 
 impl AudioError {
+    fn version_mismatch() -> Self {
+        Self::VersionMismatch {
+            message: "Версия аудиомодуля отличается. Обнови модуль на роботе.",
+        }
+    }
     pub fn connection(message: impl Into<String>) -> Self {
         Self::Connection {
             message: message.into(),
@@ -104,6 +135,9 @@ fn valid_id(id: &str) -> bool {
 
 fn validate(action: &Action) -> Result<(), AudioError> {
     match action {
+        Action::Volume { volume } if *volume > 100 => {
+            return Err(AudioError::request("Громкость должна быть от 0 до 100."));
+        }
         Action::Upload { name, data } => {
             if !valid_name(name) {
                 return Err(AudioError::request("Некорректное имя аудиофайла."));
@@ -146,19 +180,33 @@ fn decode(bytes: &[u8]) -> Result<AudioState, AudioError> {
             .unwrap_or_else(|| "Аудиомодуль отклонил команду.".to_owned());
         return Err(AudioError::request(message));
     }
+    if serde_json::from_slice::<serde_json::Value>(bytes).map_err(|_| bad())?["version"].as_u64()
+        != Some(2)
+    {
+        return Err(AudioError::version_mismatch());
+    }
     let state = reply.state.ok_or_else(bad)?;
+    let tracks = state.tracks.as_deref().unwrap_or(&[]);
     let mut ids = std::collections::HashSet::new();
-    if state.tracks.len() > 256
-        || state.tracks.iter().any(|t| {
+    if tracks.len() > 256
+        || tracks.iter().any(|t| {
             !valid_name(&t.name)
                 || !valid_id(&t.id)
                 || !(1..=3_600_000).contains(&t.duration_ms)
                 || !ids.insert(&t.id)
         })
+        || state.volume > 100
         || state
             .playing_id
             .as_ref()
-            .is_some_and(|id| !ids.contains(id))
+            .is_some_and(|id| !valid_id(id) || state.tracks.is_some() && !ids.contains(id))
+        || state.playback.as_ref().is_some_and(|p| {
+            !valid_id(&p.id)
+                || p.position_ms > p.duration_ms
+                || !(1..=3_600_000).contains(&p.duration_ms)
+                || state.playing_id.as_deref() != Some(p.id.as_str())
+        })
+        || state.playing_id.is_some() != state.playback.is_some()
     {
         return Err(bad());
     }
@@ -175,13 +223,13 @@ async fn request<H: russh::client::Handler>(
         .channel_open_direct_tcpip("127.0.0.1", 6767, "127.0.0.1", 0)
         .await
         .map_err(|_| AudioError::connection("Нет связи с аудиомодулем K1 на порту 6767."))?;
-    exchange(channel.into_stream(), action).await
+    decode(&exchange_raw(channel.into_stream(), action).await?)
 }
 
-async fn exchange(
+async fn exchange_raw(
     mut stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
-    action: &Action,
-) -> Result<AudioState, AudioError> {
+    action: &impl Serialize,
+) -> Result<Vec<u8>, AudioError> {
     let mut wire = serde_json::to_vec(action)
         .map_err(|_| AudioError::request("Не удалось подготовить команду."))?;
     wire.push(b'\n');
@@ -197,83 +245,206 @@ async fn exchange(
     if result.len() as u64 > MAX_RESPONSE || result.last() != Some(&b'\n') {
         return Err(gone());
     }
-    decode(&result)
+    Ok(result)
 }
 
-fn start_command(install: bool) -> String {
-    let install = u8::from(install);
-    let payload = STANDARD.encode(include_bytes!("../../robot/k1-audio/service.py"));
-    let unit = STANDARD.encode(include_bytes!(
-        "../../robot/k1-audio/pacmahs-k1-audio.service"
-    ));
-    format!(
-        r#"/usr/bin/python3 - '{}' '{}' '{}' <<'PACMAHS_AUDIO_INSTALL'
-import base64, os, pathlib, stat, subprocess, sys, tempfile
+const SERVICE_FILE: &[u8] = include_bytes!("../../robot/k1-audio/service.py");
+const UNIT_FILE: &[u8] = include_bytes!("../../robot/k1-audio/pacmahs-k1-audio.service");
+
+fn start_command(mode: u8) -> String {
+    let source = r#"import hashlib, json, os, pathlib, socket, stat, subprocess, sys, tempfile, time
 home = pathlib.Path.home()
 unit_name = "pacmahs-k1-audio.service"
-def install_parent(path, install):
+OLD = (
+    "d6f0c52360322b07c507288be0e51aa605c7fa880cfe817e580729f1410dcac0",
+    "d27c5b68ede418925731c1224f11bf4d434be5a0640d433e5cfd5f2e4275bd18",
+)
+def install_parent(path, create):
     current = home
     for part in path.relative_to(home).parts:
         current = current / part
-        if install:
+        if create:
             current.mkdir(mode=0o700, exist_ok=True)
         elif not current.exists() and not current.is_symlink():
             sys.exit(23)
         meta = current.lstat()
         if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o022:
             raise OSError("Untrusted directory")
-def put(path, data, install):
-    if path.exists() or path.is_symlink():
-        meta = path.lstat()
-        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o022 or meta.st_size != len(data) or path.read_bytes() != data:
-            raise OSError("Unrecognized existing audio installation")
-        return
-    if not install:
-        sys.exit(23)
-    with tempfile.NamedTemporaryFile(dir=path.parent) as temp:
-        temp.write(data)
-        temp.flush()
-        os.fsync(temp.fileno())
-        os.link(temp.name, path)
-def system(*args):
-    return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, timeout=14, check=True, text=True)
+def read_verified(path, new, old):
+    if not path.exists() and not path.is_symlink():
+        return None
+    meta = path.lstat()
+    if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o022 or meta.st_size > 256 * 1024:
+        raise OSError("Untrusted installed file")
+    data = path.read_bytes()
+    if data != new and hashlib.sha256(data).hexdigest() != old:
+        raise OSError("Unrecognized existing audio installation")
+    return data
+def write_atomic(path, data, replacing):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        stage = pathlib.Path(temp.name)
+        try:
+            temp.write(data)
+            temp.flush()
+            os.fsync(temp.fileno())
+            if replacing:
+                os.replace(stage, path)
+            else:
+                os.link(stage, path)
+        finally:
+            stage.unlink(missing_ok=True)
+def system(*args, check=True):
+    return subprocess.run(("/usr/bin/systemctl", "--user", *args), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=9,
+                          check=check, text=True)
+def validate_unit(path, allow_missing):
+    properties = system("show", unit_name, "-p", "FragmentPath", "-p", "DropInPaths", check=False).stdout
+    values = dict(line.split("=", 1) for line in properties.splitlines() if "=" in line)
+    if values.get("DropInPaths") or not (values.get("FragmentPath") == str(path)
+         or allow_missing and not values.get("FragmentPath")):
+        raise OSError("Unrecognized service configuration")
+def require_listener():
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1",6767), timeout=.4) as conn:
+                conn.sendall(b'{"type":"list"}\n')
+                answer = bytearray()
+                while not answer.endswith(b"\n") and len(answer) <= 524288:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("Audio protocol deadline")
+                    conn.settimeout(min(.4, remaining))
+                    chunk = conn.recv(8192)
+                    if not chunk:
+                        break
+                    answer.extend(chunk)
+                if len(answer) > 524288 or not answer.endswith(b"\n"):
+                    raise ValueError("Invalid answer size")
+                status = json.loads(answer)
+                if isinstance(status, dict) and status.get("ok") is True and status.get("version") == 2:
+                    return
+        except (OSError, ValueError):
+            pass
+        time.sleep(.2)
+    raise OSError("Installed service did not open the v2 protocol")
 try:
     target = home / ".local/share/pacmahs-k1-audio"
     units = home / ".config/systemd/user"
-    install = sys.argv[3] == "1"
-    install_parent(target, install)
-    install_parent(units, install)
-    put(target / "service.py", base64.b64decode(sys.argv[1], validate=True), install)
-    put(units / unit_name, base64.b64decode(sys.argv[2], validate=True), install)
-    system("/usr/bin/systemctl", "--user", "daemon-reload")
-    properties = system("/usr/bin/systemctl", "--user", "show", unit_name,
-                        "-p", "FragmentPath", "-p", "DropInPaths").stdout
-    values = dict(line.split("=", 1) for line in properties.splitlines() if "=" in line)
-    if values != {{"FragmentPath": str(units / unit_name), "DropInPaths": ""}}:
-        raise OSError("Unrecognized service configuration")
-    system("/usr/bin/systemctl", "--user", "start", unit_name)
-    system("/usr/bin/systemctl", "--user", "is-active", "--quiet", unit_name)
+    paths = (target / "service.py", units / unit_name)
+    mode = int(sys.argv[1])
+    lengths = tuple(map(int, sys.argv[2:4]))
+    if len(lengths) != 2 or not all(0 < n <= 256 * 1024 for n in lengths):
+        sys.exit(22)
+    content = []
+    received = 0
+    for length in lengths:
+        file = bytearray()
+        while len(file) < length:
+            chunk = sys.stdin.buffer.read(min(8192, length - len(file)))
+            if not chunk:
+                sys.exit(22)
+            file.extend(chunk)
+            received += len(chunk)
+            print("RECEIVED=" + str(received), flush=True)
+        content.append(bytes(file))
+    for path in (target, units):
+        install_parent(path, mode == 1)
+    original = tuple(read_verified(path, new, old) for path, new, old in zip(paths, content, OLD))
+    if mode != 1 and None in original:
+        sys.exit(23)
+    if mode != 2 and any(old is not None and old != new for old, new in zip(original, content)):
+        sys.exit(24)
+    if mode not in (0, 1, 2):
+        sys.exit(22)
+    validate_unit(paths[1], True)
+    active = system("is-active", "--quiet", unit_name, check=False).returncode == 0
+    if mode == 2 and active:
+        system("stop", unit_name)
+    written = []
+    try:
+        for path, old, new in zip(paths, original, content):
+            if old != new:
+                write_atomic(path, new, old is not None)
+                written.append((path, old))
+        system("daemon-reload")
+        validate_unit(paths[1], False)
+        system("start", unit_name)
+        system("is-active", "--quiet", unit_name)
+        if mode in (1, 2):
+            require_listener()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        if mode in (1, 2) and (written or not active):
+            try:
+                system("stop", unit_name, check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        for path, old in reversed(written):
+            try:
+                if old is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    write_atomic(path, old, True)
+            except OSError:
+                pass  # Attempt to restore both files independently.
+        if written or mode == 2:
+            try:
+                system("daemon-reload", check=False)
+                if active:
+                    system("start", unit_name, check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        raise
 except (OSError, ValueError, subprocess.SubprocessError):
     sys.exit(22)
-PACMAHS_AUDIO_INSTALL"#,
-        payload, unit, install
+"#;
+    let quoted = source.replace('\'', "'\\''");
+    format!(
+        "/usr/bin/python3 -c '{quoted}' {mode} {} {}",
+        SERVICE_FILE.len(),
+        UNIT_FILE.len()
     )
 }
 
-async fn start_service(session: &Session, install: bool) -> Result<(), AudioError> {
+async fn start_service(
+    session: &Session,
+    mode: u8,
+    progress: &impl Fn(TransferProgress),
+) -> Result<(), AudioError> {
     let mut channel = session
         .channel_open_session()
         .await
         .map_err(|_| AudioError::install("Не удалось открыть канал установки."))?;
     channel
-        .exec(true, start_command(install))
+        .exec(true, start_command(mode))
         .await
         .map_err(|_| AudioError::install("SSH не принял установку аудиомодуля."))?;
+    let total = SERVICE_FILE.len() + UNIT_FILE.len();
+    if mode != 0 {
+        progress(TransferProgress {
+            stage: "starting",
+            received: 0,
+            total,
+        });
+    }
+    for file in [SERVICE_FILE, UNIT_FILE] {
+        channel
+            .data(file)
+            .await
+            .map_err(|_| AudioError::install("Не удалось передать файлы аудиомодуля."))?;
+    }
+    channel
+        .eof()
+        .await
+        .map_err(|_| AudioError::install("Не удалось завершить отправку файлов."))?;
     let mut output = Vec::new();
+    let mut confirmed = 0;
     let mut success = false;
     while let Some(event) = channel.wait().await {
         match event {
+            ChannelMsg::ExitStatus { exit_status: 24 } => {
+                return Err(AudioError::version_mismatch());
+            }
             ChannelMsg::ExitStatus { exit_status: 23 } => {
                 return Err(AudioError::NotInstalled {
                     message: "Модуль не установлен",
@@ -284,13 +455,36 @@ async fn start_service(session: &Session, install: bool) -> Result<(), AudioErro
                 break;
             }
             ChannelMsg::Data { data } if output.len() + data.len() <= 4096 => {
-                output.extend_from_slice(&data)
+                output.extend_from_slice(&data);
+                while let Some(stop) = output.iter().position(|byte| *byte == b'\n') {
+                    let line = std::str::from_utf8(&output[..stop]).unwrap_or("");
+                    let received = line
+                        .strip_prefix("RECEIVED=")
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .filter(|value| *value > confirmed && *value <= total)
+                        .ok_or_else(|| {
+                            AudioError::install("Некорректное подтверждение от установщика K1.")
+                        })?;
+                    confirmed = received;
+                    output.drain(..=stop);
+                    if mode != 0 {
+                        progress(TransferProgress {
+                            stage: if confirmed == total {
+                                "finishing"
+                            } else {
+                                "uploading"
+                            },
+                            received: confirmed,
+                            total,
+                        });
+                    }
+                }
             }
             ChannelMsg::Failure | ChannelMsg::Data { .. } | ChannelMsg::ExitSignal { .. } => break,
             _ => {}
         }
     }
-    if !success {
+    if !success || confirmed != total {
         return Err(AudioError::install(
             "K1 не подтвердил установку или запуск аудиосервиса. Проверь systemd пользователя и текущую установку.",
         ));
@@ -298,19 +492,110 @@ async fn start_service(session: &Session, install: bool) -> Result<(), AudioErro
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadAck {
+    upload_id: String,
+    received: usize,
+    total: usize,
+}
+
+async fn upload_query(session: &Session, action: serde_json::Value) -> Result<Vec<u8>, AudioError> {
+    let channel = session
+        .channel_open_direct_tcpip("127.0.0.1", 6767, "127.0.0.1", 0)
+        .await
+        .map_err(|_| AudioError::connection("Нет связи с аудиомодулем K1 на порту 6767."))?;
+    exchange_raw(channel.into_stream(), &action).await
+}
+
+fn verify_ack(
+    bytes: &[u8],
+    id: Option<&str>,
+    received: usize,
+    total: usize,
+) -> Result<UploadAck, AudioError> {
+    decode(bytes)?;
+    let ack: UploadAck = serde_json::from_slice(bytes)
+        .map_err(|_| AudioError::connection("K1 не подтвердил принятые байты."))?;
+    if !valid_id(&ack.upload_id)
+        || id.is_some_and(|id| id != ack.upload_id)
+        || ack.received != received
+        || ack.total != total
+    {
+        return Err(AudioError::connection(
+            "K1 вернул неверную позицию передачи аудиофайла.",
+        ));
+    }
+    Ok(ack)
+}
+
+async fn upload(
+    session: &Session,
+    name: String,
+    data: String,
+    progress: &impl Fn(TransferProgress),
+) -> Result<AudioState, AudioError> {
+    use serde_json::json;
+    let bytes = STANDARD
+        .decode(data)
+        .map_err(|_| AudioError::request("Некорректный аудиофайл."))?;
+    if bytes.is_empty() || bytes.len() > MAX_AUDIO {
+        return Err(AudioError::request("Файл больше 12 МиБ."));
+    }
+    let total = bytes.len();
+    progress(TransferProgress {
+        stage: "starting",
+        received: 0,
+        total,
+    });
+    // Do not send write requests to a legacy service: check protocol via list first.
+    request(session, &Action::List).await?;
+    let reply = upload_query(
+        session,
+        json!({"type":"uploadBegin","name":name,"size":total}),
+    )
+    .await?;
+    let ack = verify_ack(&reply, None, 0, total)?;
+    let id = ack.upload_id;
+    let result = async {
+        let mut received = 0;
+        for chunk in bytes.chunks(256 * 1024) {
+            let frame = json!({"type":"uploadChunk","uploadId":id,"offset":received,"data":STANDARD.encode(chunk)});
+            let reply = upload_query(session, frame).await?;
+            received += chunk.len();
+            verify_ack(&reply, Some(&id), received, total)?;
+            progress(TransferProgress { stage: "uploading", received, total });
+        }
+        progress(TransferProgress { stage: "finishing", received, total });
+        let reply = upload_query(session, json!({"type":"uploadFinish","uploadId":id})).await?;
+        verify_ack(&reply, Some(&id), received, total)?;
+        decode(&reply)
+    }.await;
+    if result.is_err() {
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            upload_query(session, json!({"type":"uploadAbort","uploadId":id})),
+        )
+        .await;
+    }
+    result
+}
+
 pub async fn run(
     address: Ipv4Addr,
     known_hosts: PathBuf,
     credentials: &Credentials,
     action: Action,
+    progress: impl Fn(TransferProgress),
 ) -> Result<AudioState, AudioError> {
     validate(&action)?;
     let installing = matches!(action, Action::Install);
-    let starting = installing || matches!(action, Action::Connect);
+    let updating = matches!(action, Action::Update);
+    let starting = installing || updating || matches!(action, Action::Connect);
     let secs = if starting {
         67
     } else if matches!(action, Action::Upload { .. }) {
-        30
+        90
     } else {
         9
     };
@@ -333,7 +618,18 @@ pub async fn run(
             }
         })?;
         if starting {
-            start_service(&session, installing).await?;
+            start_service(
+                &session,
+                if installing {
+                    1
+                } else if updating {
+                    2
+                } else {
+                    0
+                },
+                &progress,
+            )
+            .await?;
             // systemctl considers a simple service active just before it binds.
             for attempt in 0..6 {
                 match request(&session, &Action::List).await {
@@ -346,7 +642,10 @@ pub async fn run(
             }
             unreachable!();
         }
-        request(&session, &action).await
+        match action {
+            Action::Upload { name, data } => upload(&session, name, data, &progress).await,
+            _ => request(&session, &action).await,
+        }
     })
     .await
     .map_err(|_| AudioError::connection("Аудиомодуль K1 не ответил вовремя."))?
@@ -407,7 +706,7 @@ mod tests {
                     assert_eq!(req, "{\"type\":\"list\"}\n");
                     socket
                         .get_mut()
-                        .write_all(b"{\"ok\":true,\"tracks\":[],\"playingId\":null}\n")
+                        .write_all(b"{\"ok\":true,\"version\":2,\"volume\":75,\"playback\":null,\"tracks\":[],\"playingId\":null}\n")
                         .await
                         .unwrap();
                 });
@@ -463,6 +762,7 @@ mod tests {
                     .await
                     .unwrap()
                     .tracks
+                    .unwrap()
                     .is_empty()
             );
             assert!(matches!(
@@ -484,17 +784,17 @@ mod tests {
             socket.read_line(&mut req).await.unwrap();
             assert_eq!(req, "{\"type\":\"list\"}\n");
             let socket = socket.get_mut();
-            socket.write_all(br#"{"ok":true,"tracks":["#).await.unwrap();
+            socket.write_all(br#"{"ok":true,"version":2,"volume":75,"playback":{"id":"a","positionMs":40,"durationMs":500},"tracks":["#).await.unwrap();
             socket
                 .write_all(br#"{"id":"a","name":"sound.wav","durationMs":500}],"playingId":"a"}"#)
                 .await
                 .unwrap();
             socket.write_all(b"\n").await.unwrap();
         };
-        let (result, _) = tokio::join!(exchange(client, &Action::List), remote);
-        let state = result.unwrap();
+        let (result, _) = tokio::join!(exchange_raw(client, &Action::List), remote);
+        let state = decode(&result.unwrap()).unwrap();
         assert_eq!(state.playing_id.as_deref(), Some("a"));
-        assert_eq!(state.tracks[0].duration_ms, 500);
+        assert_eq!(state.tracks.unwrap()[0].duration_ms, 500);
     }
 
     #[test]
@@ -521,9 +821,24 @@ mod tests {
         );
     }
     #[test]
+    fn distinguishes_legacy_and_confirms_exact_progress() {
+        let v1 = br#"{"ok":true,"tracks":[],"playingId":null}"#;
+        assert!(matches!(
+            decode(v1),
+            Err(AudioError::VersionMismatch { .. })
+        ));
+        let v2 = br#"{"ok":true,"version":2,"volume":50,"playback":null,"playingId":null,"uploadId":"job","received":512,"total":1024}"#;
+        assert!(verify_ack(v2, Some("job"), 512, 1024).is_ok());
+        assert!(verify_ack(v2, Some("job"), 513, 1024).is_err());
+        assert!(verify_ack(v2, Some("foreign"), 512, 1024).is_err());
+        let status = br#"{"ok":true,"version":2,"volume":48,"playback":{"id":"a","positionMs":40,"durationMs":500},"playingId":"a"}"#;
+        assert!(decode(status).unwrap().tracks.is_none());
+    }
+
+    #[test]
     fn parses_status_without_accepting_dangling_players() {
-        assert!(decode(br#"{"ok":true,"tracks":[],"playingId":null}"#).is_ok());
-        assert!(decode(br#"{"ok":true,"tracks":[],"playingId":"missing"}"#).is_err());
+        assert!(decode(br#"{"ok":true,"version":2,"volume":75,"playback":null,"tracks":[],"playingId":null}"#).is_ok());
+        assert!(decode(br#"{"ok":true,"version":2,"volume":75,"playback":null,"tracks":[],"playingId":"missing"}"#).is_err());
         assert!(matches!(
             decode(br#"{"ok":false,"error":"Library full"}"#),
             Err(AudioError::Request { .. })

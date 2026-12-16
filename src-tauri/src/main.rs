@@ -318,9 +318,11 @@ async fn k1_audio(
     robot_id: String,
     action: k1_audio::Action,
     ssh: Option<k1_credentials::SshRequest>,
+    operation_id: Option<String>,
 ) -> Result<k1_audio::AudioState, k1_audio::AudioError> {
     use k1_audio::AudioError;
     use k1_credentials::{Credentials, SshRequest};
+    use tauri::Emitter;
     static AUDIO_OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let disconnected = || AudioError::connection("Подключи физического Booster K1.");
     if window.label() != "main" {
@@ -351,8 +353,28 @@ async fn k1_audio(
     }
     // A lengthy upload or install is tied to this physical connection only.
     // Disconnecting aborts the channel; we never retry a write automatically.
+    if operation_id.as_ref().is_some_and(|id| {
+        id.is_empty()
+            || id.len() > 64
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    }) {
+        return Err(AudioError::request("Некорректный идентификатор передачи."));
+    }
+    let progress = |event: k1_audio::TransferProgress| {
+        if let Some(operation_id) = &operation_id {
+            let _ = window.emit(
+                "k1-audio-progress",
+                serde_json::json!({
+                    "robotId": robot_id, "operationId": operation_id,
+                    "stage": event.stage, "received": event.received, "total": event.total,
+                }),
+            );
+        }
+    };
     let result = tokio::select! {
-        result = k1_audio::run(ip, known_hosts, &credentials, action) => result,
+        result = k1_audio::run(ip, known_hosts, &credentials, action, progress) => result,
         _ = async {
             while core.selected_bridge(&robot_id) == Some(pin) {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -362,7 +384,13 @@ async fn k1_audio(
     if core.connected_studio_bridge(&robot_id) != Some(pin) {
         return Err(disconnected());
     }
-    if save && (result.is_ok() || matches!(&result, Err(AudioError::NotInstalled { .. }))) {
+    if save
+        && (result.is_ok()
+            || matches!(
+                &result,
+                Err(AudioError::NotInstalled { .. } | AudioError::VersionMismatch { .. })
+            ))
+    {
         let _ = k1_credentials::save(key, credentials).await;
     }
     result
