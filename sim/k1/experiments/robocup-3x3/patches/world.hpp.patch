@@ -1,0 +1,53 @@
+--- a/sim/k1/world.hpp
++++ b/sim/k1/world.hpp
+@@ -60,6 +60,8 @@
+     uint64_t source_epoch_ = 1;
+     std::unique_ptr<Core> core_;
+     std::unique_ptr<ContactOdometry> odometry_;
++    std::array<std::unique_ptr<ContactOdometry>, max_count + 1> demo_odometry_{};
++    std::array<uint64_t, max_count + 1> demo_odom_generation_{};
+     std::unique_ptr<HeadCamera> head_;
+     SimTiming timing_;
+     std::string paused_jpeg_;
+@@ -448,6 +450,41 @@
+     Core& core() { return *core_; }
+     ContactOdometry& odometry() { return *odometry_; }
+     int source() const { return source_; }
++    Json demo_sensors(const Batch& state, uint64_t tick) {
++        auto robots = Json::array();
++        std::unique_lock lock(core_->mutex());
++        for (int id = 1; id <= max_count; ++id) {
++            const auto& slot = slots_[id];
++            if (!slot.working) continue;
++            const auto& sensor = state.robots[id - 1];
++            if (!sensor.head.valid) continue;
++            const auto prefix = k1sim::robot_prefix(id - 1);
++            if (!demo_odometry_[id] || demo_odom_generation_[id] != slot.generation) {
++                const auto& map = core_->model_map(id);
++                demo_odometry_[id] = std::make_unique<ContactOdometry>(
++                    core_->model(), map.qpos_adr, map.dof_adr, prefix);
++                demo_odom_generation_[id] = slot.generation;
++            }
++            const auto& imu = sensor.imu;
++            Json sample = {
++                {"ns", sensor.step_count * 1000000ULL},
++                {"rpy", imu.rpy}, {"gyro", imu.gyro}, {"acc", imu.acc},
++                {"head_pos", sensor.head.position}, {"head_quat", sensor.head.quat},
++                {"odom", demo_odometry_[id]->update(sensor.sim_time, imu, sensor.joints, core_->data())}
++            };
++            for (const auto& joint : sensor.joints) {
++                sample["q"].push_back(joint.q);
++                sample["dq"].push_back(joint.dq);
++            }
++            if (tick % 10 == 0) {
++                head_->select(core_->model(), prefix);
++                sample["jpeg"] = head_->capture(core_->model(), core_->data());
++            }
++            robots.push_back({{"id", name(id)}, {"generation", slot.generation}, {"sample", std::move(sample)}});
++        }
++        if (tick % 10 == 0) head_->select(core_->model(), k1sim::robot_prefix(source_ - 1));
++        return {{"kind", "demo-sensors"}, {"tick", tick}, {"robots", std::move(robots)}};
++    }
+     bool paused() const { return paused_; }
+     uint64_t managed_tick() const { return managed_tick_; }
+     uint64_t pacing_epoch() const { return pacing_epoch_; }
