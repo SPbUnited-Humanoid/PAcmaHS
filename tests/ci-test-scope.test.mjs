@@ -36,6 +36,13 @@ test("isolated UI, simulator, DualSense, robot and package changes have bounded 
     ["sim/k1/world.hpp", ["sim"]],
     ["src-tauri/src/k1_sim/runtime.rs", ["sim"]],
     ["src-tauri/src/k1_bootstrap.rs", ["k1"]],
+    ["src-tauri/src/k1_audio.rs", ["k1"]],
+    ["src/ui/audio-panel.ts", ["k1"]],
+    ["src/ui/audio-panel.css", ["k1"]],
+    ["robot/k1-audio/service.py", ["k1"]],
+    ["robot/k1-audio/test_service.py", ["k1"]],
+    ["robot/k1-audio/pacmahs-k1-audio.service", ["k1"]],
+    ["tests/k1-audio.browser.mjs", ["k1"]],
     ["src-tauri/src/k1/telemetry.rs", ["k1", "sim"]],
     ["src-tauri/src/dualsense/macos.rs", ["dualsense"]],
     ["src/dualsense-input.ts", ["dualsense"]],
@@ -94,6 +101,7 @@ test("the full plan and simulator pushes cover offline simulation without live p
     "k1-simulator.browser.mjs",
     "k1-sim-3d.browser.mjs",
     "k1-sim-controllers.test.mjs",
+    "k1-audio.browser.mjs",
     "k1-bootstrap.browser.mjs",
     "ci-failure-summary.test.mjs",
     "k1-layout.test.mjs",
@@ -107,10 +115,11 @@ test("the full plan and simulator pushes cover offline simulation without live p
     "k1-simulator.browser.mjs",
   ]);
   assert.deepEqual(scopedFiles(tests, "browser", ["k1"]), [
+    "k1-audio.browser.mjs",
     "k1-bootstrap.browser.mjs",
   ]);
   assert.deepEqual(scopedFiles(tests, "unit", ["ui"]), ["k1-layout.test.mjs"]);
-  assert.equal(scopedFiles(tests, "browser", ["all"]).length, 5);
+  assert.equal(scopedFiles(tests, "browser", ["all"]).length, 6);
   assert.equal(scopedFiles(tests, "unit", ["all"]).length, 3);
   const files = readdirSync(new URL(".", import.meta.url));
   for (const scopes of [["all"], ["sim"]]) {
@@ -221,6 +230,14 @@ test("the Linux WebKit image matches the lockfile and Mac layout shares the code
     /\n  layout-(?:linux|windows):\n/,
   );
   assert.match(code, /macos-15/);
+  assert.match(code, /matrix\.runner == 'macos-15' && 35 \|\| 25/);
+  for (const name of ["installer-preview.yml", "desktop-ci.yml"]) {
+    const workflow = readFileSync(
+      new URL(`../.github/workflows/${name}`, import.meta.url),
+      "utf8",
+    );
+    assert.match(workflow, /platform: macOS arm64\s+runner: macos-15/);
+  }
   assert.match(code, /inputs\.browser && runner\.os == 'macOS'/);
   assert.match(code, /PACMAHS_BROWSER: webkit/);
   assert.match(linux, /runs-on: ubuntu-24\.04/);

@@ -98,7 +98,7 @@ export function panelContent(
   snapshot: K1Snapshot | null,
 ): string {
   if (id === "k1control") return k1ControlMarkup();
-  if (id === "simulator") return "";
+  if (id === "simulator" || id === "audio") return "";
   if (id === "behavior") return behaviorMapPanel(demo);
   if (id === "motors") return '<div class="mi"></div>';
   if (id === "joints") {
