@@ -229,14 +229,14 @@ test("the Linux WebKit image matches the lockfile and Mac layout shares the code
   const [code, linux, windows] = source.split(
     /\n  layout-(?:linux|windows):\n/,
   );
-  assert.match(code, /macos-26/);
-  assert.match(code, /matrix\.runner == 'macos-26' && 35 \|\| 25/);
+  assert.match(code, /macos-15/);
+  assert.match(code, /matrix\.runner == 'macos-15' && 35 \|\| 25/);
   for (const name of ["installer-preview.yml", "desktop-ci.yml"]) {
     const workflow = readFileSync(
       new URL(`../.github/workflows/${name}`, import.meta.url),
       "utf8",
     );
-    assert.match(workflow, /platform: macOS arm64\s+runner: macos-26/);
+    assert.match(workflow, /platform: macOS arm64\s+runner: macos-15/);
   }
   assert.match(code, /inputs\.browser && runner\.os == 'macOS'/);
   assert.match(code, /PACMAHS_BROWSER: webkit/);
