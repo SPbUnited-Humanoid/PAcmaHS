@@ -26,8 +26,6 @@ export type K1Snapshot = {
   };
   profile?: { id: string; label: string };
   stockPreviewAtMs?: number;
-  canSetRobotMode?: boolean;
-  canRunRobotActions?: boolean;
   simulatorPlayer?: SimulatorPlayer;
   simulatorCameraSession?: number;
   credentialWarning?: string;
@@ -131,13 +129,3 @@ export type K1AgentInventory = {
 
 export const readK1Agents = (robotId: string): Promise<K1AgentInventory> =>
   invoke("k1_read_agents", { robotId });
-
-export type K1RobotMode = "DAMP" | "PREP" | "WALK" | "SOCCER" | "CUSTOM";
-
-export const setK1Mode = (robotId: string, mode: K1RobotMode): Promise<void> =>
-  invoke("k1_set_mode", { robotId, mode });
-
-export const runK1Action = (
-  robotId: string,
-  action: "stand" | "lie",
-): Promise<void> => invoke("k1_robot_action", { robotId, action });

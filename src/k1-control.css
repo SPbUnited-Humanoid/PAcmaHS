@@ -81,6 +81,22 @@
   min-height: 1.4em;
 }
 
+.k1-control-result[data-blocked] {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--sidebar);
+  color: var(--warning);
+}
+
+.k1-control button[aria-disabled="true"] {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+
 [data-panel="k1control"] .panel-content {
   container: k1-controls / inline-size;
 }
@@ -98,7 +114,6 @@
       "summary agent"
       "modes modes"
       "actions actions"
-      "confirmation confirmation"
       "result result";
   }
   .k1-control-summary {
@@ -112,9 +127,6 @@
   }
   .k1-control-actions {
     grid-area: actions;
-  }
-  [data-k1-confirm] {
-    grid-area: confirmation;
   }
   .k1-control-result {
     grid-area: result;

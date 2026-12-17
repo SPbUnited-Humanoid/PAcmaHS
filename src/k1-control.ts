@@ -2,8 +2,6 @@ import "./k1-control.css";
 import {
   availableK1Profiles,
   readK1Agents,
-  setK1Mode,
-  runK1Action,
   type K1Snapshot,
   type K1AgentInventory,
 } from "./k1-client";
@@ -36,7 +34,7 @@ export function k1ControlMarkup(): string {
     <div class="k1-control-summary">
       <strong data-k1-control-source>Нет подключения</strong>
       <span data-k1-control-current>Режим: нет данных</span>
-      <p data-k1-control-help></p>
+      <p id="k1-control-help" data-k1-control-help></p>
     </div>
     <section class="k1-control-group k1-control-agent" aria-labelledby="k1-agent-title">
       <h3 id="k1-agent-title">Агент</h3>
@@ -53,22 +51,15 @@ export function k1ControlMarkup(): string {
     <section class="k1-control-group k1-control-modes" aria-labelledby="k1-mode-title">
       <h3 id="k1-mode-title">Режим</h3>
       <div class="k1-mode-grid">
-        ${modes.map(([id, label]) => `<button type="button" data-k1-mode="${id}" aria-pressed="false"><strong>${label}</strong><small>${id}</small></button>`).join("")}
+        ${modes.map(([id, label]) => `<button type="button" data-k1-mode="${id}" aria-pressed="false" aria-describedby="k1-control-help"><strong>${label}</strong><small>${id}</small></button>`).join("")}
       </div>
     </section>
     <section class="k1-control-group k1-control-actions" aria-labelledby="k1-actions-title">
       <h3 id="k1-actions-title">Действия</h3>
       <div class="k1-control-buttons">
-        ${actions.map(([id, label]) => `<button type="button" data-k1-action="${id}">${label}</button>`).join("")}
+        ${actions.map(([id, label]) => `<button type="button" data-k1-action="${id}" aria-describedby="k1-control-help">${label}</button>`).join("")}
       </div>
     </section>
-      <div data-k1-confirm hidden>
-        <p data-k1-confirm-label></p>
-        <div class="k1-control-buttons">
-          <button type="button" data-k1-confirm-send>Подтвердить</button>
-          <button type="button" data-k1-confirm-cancel>Отмена</button>
-        </div>
-      </div>
     <p class="k1-control-result" role="status" data-k1-control-result></p>
   </div>`;
 }
@@ -97,67 +88,24 @@ export function bindK1Control(
   const refresh = root.querySelector<HTMLButtonElement>(
     "[data-k1-agent-refresh]",
   )!;
-  const confirmation = root.querySelector<HTMLElement>("[data-k1-confirm]")!;
-  const confirmLabel = root.querySelector<HTMLElement>(
-    "[data-k1-confirm-label]",
-  )!;
-  const confirmSend = root.querySelector<HTMLButtonElement>(
-    "[data-k1-confirm-send]",
-  )!;
-  let selected: K1Snapshot["profile"];
-  let requestedMode: Mode | undefined;
-  let requestedAction: "stand" | "lie" | undefined;
-  let canRunActions = false;
-  let pending = false;
-  let epoch = 0;
   let request = 0;
-  function cancel() {
-    requestedMode = undefined;
-    requestedAction = undefined;
-    confirmation.hidden = true;
-  }
-  root
-    .querySelector("[data-k1-confirm-cancel]")
-    ?.addEventListener("click", cancel);
-  root.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") cancel();
-  });
-  confirmSend.addEventListener("click", async () => {
-    const target = selected;
-    const next = requestedMode;
-    const action = requestedAction;
-    if (
-      !target ||
-      (!next && !action) ||
-      (action && !canRunActions) ||
-      pending ||
-      !root.isConnected
-    )
-      return;
-    const run = epoch;
-    cancel();
-    pending = true;
-    show();
-    const label = action ? (action === "stand" ? "Встать" : "Лечь") : next!;
-    result.textContent = `Отправляю: ${label}…`;
-    try {
-      if (action) await runK1Action(target.id, action);
-      else await setK1Mode(target.id, next!);
-      if (root.isConnected && run === epoch)
-        result.textContent = action
-          ? `K1 принял действие «${label}».`
-          : `K1 принял команду ${next}. Фактический режим не считывается.`;
-    } catch (error) {
-      if (root.isConnected && run === epoch)
-        result.textContent =
-          typeof error === "string"
-            ? error
-            : "Ответ K1 не получен. Проверь фактический режим перед повтором.";
-    } finally {
-      pending = false;
-      show();
-    }
-  });
+  let connectedRobotId: string | undefined;
+  let lastConnection: string | undefined;
+  const report = (message: string, blocked = false) => {
+    if (result.textContent !== message) result.textContent = message;
+    result.toggleAttribute("data-blocked", blocked);
+  };
+  const reportPhysicalBlock = (action?: string) =>
+    report(
+      action === "lie"
+        ? "Команда «Лечь» отключена. Ничего не отправлено."
+        : root.dataset.source === "simulator"
+          ? "Эта панель не управляет матчем. Используй панель «Поле»."
+          : root.dataset.source === "read-only"
+            ? "K1 доступен только на чтение. Команда не отправлена."
+            : "Нет связи с выбранным K1. Команда не отправлена.",
+      true,
+    );
   let inventory: K1AgentInventory | undefined;
   let mode: Mode = "DAMP";
   let activeAgent = "default";
@@ -179,7 +127,7 @@ export function bindK1Control(
         : "Текущий: нет данных";
     apply.disabled = !demo || agent.value === activeAgent;
     for (const button of modeButtons) {
-      button.disabled = !demo && (!selected || pending);
+      button.setAttribute("aria-disabled", String(!demo));
       button.setAttribute(
         "aria-pressed",
         String(demo && button.dataset.k1Mode === mode),
@@ -187,54 +135,50 @@ export function bindK1Control(
     }
     for (const button of actionButtons) {
       const action = actions.find(([id]) => id === button.dataset.k1Action);
-      button.disabled = demo
-        ? !action?.[2].some((allowed) => allowed === mode)
-        : !canRunActions ||
-          pending ||
-          (action?.[0] !== "stand" && action?.[0] !== "lie");
+      button.setAttribute(
+        "aria-disabled",
+        String(!demo || !action?.[2].some((allowed) => allowed === mode)),
+      );
     }
   }
   function update(snapshot?: K1Snapshot | null) {
-    const connected = snapshot?.connection.status === "connected";
-    const next =
-      connected && snapshot.canSetRobotMode ? snapshot.profile : undefined;
+    const connection = snapshot?.connection.status ?? "offline";
+    const robotId = snapshot?.profile?.id;
     const state = demo
       ? "demo"
-      : next
-        ? "live"
-        : connected
+      : snapshot?.connection.source === "simulator"
+        ? "simulator"
+        : connection === "connected" && robotId
           ? "read-only"
           : "offline";
-    const nextActions = !!next && snapshot?.canRunRobotActions === true;
     if (
       lastSource === state &&
-      selected?.id === next?.id &&
-      canRunActions === nextActions
+      connectedRobotId === robotId &&
+      lastConnection === connection
     )
       return;
-    canRunActions = nextActions;
-    if (lastSource) result.textContent = "";
+    if (lastSource) report("");
     lastSource = state;
-    selected = next;
-    ++epoch;
-    cancel();
+    connectedRobotId = robotId;
+    lastConnection = connection;
     root.dataset.source = state;
-    source.textContent = demo
-      ? "Демо · команды локальные"
-      : next
-        ? next.label
-        : connected
-          ? "K1 · только чтение"
-          : "Нет подключения";
-    help.textContent = demo
-      ? "Режимы и действия меняются только здесь. Робот не получает команды."
-      : next
-        ? nextActions
-          ? "Доступны режимы, «Встать» и «Лечь». Поворот головы включается в отдельной панели."
-          : "Для действий подключись через подготовку мостов по SSH."
-        : connected
-          ? "Команды доступны только при подключении через штатный профиль K1."
-          : "Подключись к K1 для смены режима.";
+    source.textContent =
+      state === "demo"
+        ? "Демо · команды локальные"
+        : state === "simulator"
+          ? "Симулятор"
+          : state === "read-only"
+            ? "K1 · только чтение"
+            : "Нет подключения";
+    help.textContent =
+      state === "demo"
+        ? "Действия меняют только демо."
+        : state === "simulator"
+          ? "Управление матчем находится в панели «Поле»."
+          : state === "read-only"
+            ? "Можно прочитать список агентов. Режимы и движение отключены."
+            : "Режимы и движение отключены.";
+
     show();
   }
 
@@ -260,7 +204,7 @@ export function bindK1Control(
     profile.addEventListener("change", () => {
       ++request;
       clear();
-      result.textContent = "";
+      report("");
       refresh.disabled = !profile.value;
     });
     refresh.addEventListener("click", async () => {
@@ -269,7 +213,7 @@ export function bindK1Control(
       const run = ++request;
       refresh.disabled = true;
       clear();
-      result.textContent = "Читаю список агентов…";
+      report("Читаю список агентов…");
       try {
         const next = await readK1Agents(id);
         if (run !== request || !root.isConnected) return;
@@ -285,13 +229,15 @@ export function bindK1Control(
           agent.value = next.activeAgentId;
         }
         agent.disabled = next.agents.length === 0;
-        result.textContent = next.agents.length
-          ? `Прочитано: ${next.agents.length}. Выбор на роботе не меняется.`
-          : "Список агентов пуст.";
+        report(
+          next.agents.length
+            ? `Прочитано: ${next.agents.length}. Выбор на роботе не меняется.`
+            : "Список агентов пуст.",
+        );
         show();
       } catch {
         if (run === request && root.isConnected)
-          result.textContent = "Не удалось прочитать список агентов.";
+          report("Не удалось прочитать список агентов.", true);
       } finally {
         if (run === request) refresh.disabled = !profile.value;
       }
@@ -302,48 +248,30 @@ export function bindK1Control(
     const selection = demoAgents.find(([id]) => id === agent.value);
     if (!demo || !selection) return;
     activeAgent = selection[0];
-    result.textContent = `Демо: выбран ${selection[1]}.`;
+    report(`Демо: выбран ${selection[1]}.`);
     show();
   });
   for (const button of modeButtons)
     button.addEventListener("click", () => {
       const next = modes.find(([id]) => id === button.dataset.k1Mode);
-      if (!next) return;
-      if (!demo) {
-        if (!selected || pending) return;
-        requestedAction = undefined;
-        requestedMode = next[0];
-        confirmLabel.textContent = `${selected.label}: ${next[1]} (${next[0]})? Робот может начать движение или потерять опору.`;
-        confirmation.hidden = false;
-        confirmSend.scrollIntoView({ block: "nearest" });
-        return;
-      }
+      if (!demo) return reportPhysicalBlock();
+      if (!next) return report("Неизвестный режим. Ввод отклонён.", true);
       mode = next[0];
-      result.textContent = `Демо: ${next[1]} (${mode}).`;
+      report(`Демо: ${next[1]} (${mode}).`);
       show();
     });
   for (const button of actionButtons)
     button.addEventListener("click", () => {
       const action = actions.find(([id]) => id === button.dataset.k1Action);
-      if (!demo) {
-        if (
-          !selected ||
-          !canRunActions ||
-          pending ||
-          (action?.[0] !== "stand" && action?.[0] !== "lie")
-        )
-          return;
-        requestedMode = undefined;
-        requestedAction = action[0];
-        confirmLabel.textContent = `${selected.label}: ${action[1]}? Убедись, что рядом нет людей.`;
-        confirmation.hidden = false;
-        confirmSend.scrollIntoView({ block: "nearest" });
-        return;
+      if (!demo) return reportPhysicalBlock(action?.[0]);
+      if (!action) return report("Неизвестное действие. Ввод отклонён.", true);
+      if (!action[2].some((allowed) => allowed === mode)) {
+        const label = modes.find(([id]) => id === mode)?.[1] ?? mode;
+        return report(`«${action[1]}» недоступно в режиме «${label}».`, true);
       }
-      if (!action?.[2].some((allowed) => allowed === mode)) return;
       if (action[0] === "stand") mode = "PREP";
       if (action[0] === "lie") mode = "DAMP";
-      result.textContent = `Демо: ${action[1]}.`;
+      report(`Демо: ${action[1]}.`);
       show();
     });
   update();

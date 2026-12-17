@@ -35,6 +35,11 @@ test("optional K1 controls work in demo and fit a narrow docked panel", async ()
       await within(page, '[data-k1-action="dance"]').isDisabled(),
       true,
     );
+    await within(page, '[data-k1-action="dance"]').dispatchEvent("click");
+    assert.match(
+      await within(page, "[role=status]").innerText(),
+      /Танец.*Стоит/,
+    );
     await within(page, '[data-k1-mode="WALK"]').click();
     await within(page, '[data-k1-action="dance"]').click();
     assert.match(
@@ -78,10 +83,10 @@ for (const [canSetRobotMode, canRunRobotActions] of [
 ])
   test(
     canRunRobotActions
-      ? "live actions require a verified bridge and confirmation"
+      ? "physical actions stay blocked even with legacy capability flags"
       : canSetRobotMode
-        ? "live PREP requires confirmation for the selected robot"
-        : "read-only K1 profile offers no writes to the robot",
+        ? "physical modes stay blocked even with a legacy capability flag"
+        : "read-only K1 profile explains why a command is blocked",
     async () => {
       const page = await fixture.browser.newPage();
       try {
@@ -90,6 +95,8 @@ for (const [canSetRobotMode, canRunRobotActions] of [
             window.isTauri = true;
             window.calls = [];
             const profile = { id: "blue", label: "K1 test" };
+            const other = { id: "red", label: "K1 second" };
+            let selected = profile;
             const missing = { status: "unavailable", reason: "no_sample" };
             const snapshot = {
               connection: { status: "connected", source: "stock_sdk" },
@@ -121,12 +128,24 @@ for (const [canSetRobotMode, canRunRobotActions] of [
                   return 7;
                 }
                 if (method === "k1_list_profiles")
-                  return { readerAvailable: true, profiles: [profile] };
+                  return { readerAvailable: true, profiles: [profile, other] };
+                if (method === "k1_connect_pinned")
+                  selected = args.robotId === other.id ? other : profile;
                 if (
                   method === "k1_connect_pinned" ||
                   method === "k1_get_snapshot"
                 )
-                  return snapshot;
+                  return {
+                    ...snapshot,
+                    profile: selected,
+                    joints: {
+                      ...snapshot.joints,
+                      sample: {
+                        ...snapshot.joints.sample,
+                        receivedAtMs: Date.now(),
+                      },
+                    },
+                  };
                 if (method === "k1_read_agents") {
                   if (args.robotId !== profile.id)
                     throw new Error("Unpinned profile");
@@ -168,17 +187,18 @@ for (const [canSetRobotMode, canRunRobotActions] of [
           (source) =>
             document.querySelector("[data-k1-control]")?.dataset.source ===
             source,
-          canSetRobotMode ? "live" : "read-only",
+          "read-only",
         );
         assert.equal(await within(page, "[data-k1-agent]").isDisabled(), true);
         assert.equal(
           await within(page, '[data-k1-mode="WALK"]').isDisabled(),
-          !canSetRobotMode,
+          true,
         );
         assert.equal(
           await within(page, '[data-k1-action="stand"]').isDisabled(),
-          !canRunRobotActions,
+          true,
         );
+        await within(page, "[data-k1-agent-profile]").selectOption("blue");
         await within(page, "[data-k1-agent-refresh]").click();
         await page.waitForFunction(() =>
           document
@@ -190,45 +210,59 @@ for (const [canSetRobotMode, canRunRobotActions] of [
           "booster",
         );
         assert.equal(await within(page, "[data-k1-apply]").isDisabled(), true);
-        if (canSetRobotMode) {
-          const prep = within(page, '[data-k1-mode="PREP"]');
-          await prep.click();
-          assert.match(
-            await within(page, "[data-k1-confirm-label]").innerText(),
-            /K1 test.*PREP/,
+        await within(page, '[data-k1-mode="PREP"]').press("Enter");
+        assert.match(
+          await within(page, "[role=status]").innerText(),
+          /только на чтение/i,
+        );
+        await within(page, '[data-k1-action="lie"]').dispatchEvent("click");
+        assert.match(
+          await within(page, "[role=status]").innerText(),
+          /«Лечь» отключена/,
+        );
+        assert.equal(await within(page, "[data-k1-confirm]").count(), 0);
+        const joystick = page.locator(
+          '[data-controller="motion"] [data-joystick-pad="xy"]',
+        );
+        await joystick.press("ArrowRight");
+        assert.match(
+          await page.locator("#notice").innerText(),
+          /Команда K1 не отправлена/,
+        );
+        await page.locator("#k1-stop").click();
+        await page.waitForFunction(
+          () =>
+            document.querySelector("[data-k1-control]")?.dataset.source ===
+            "offline",
+        );
+        await within(page, '[data-k1-mode="WALK"]').dispatchEvent("click");
+        assert.match(
+          await within(page, "[role=status]").innerText(),
+          /Нет связи/,
+        );
+        for (const id of ["blue", "red"]) {
+          await openSources(page);
+          await page.locator(`[data-k1-profile-id="${id}"]`).click();
+          await page.locator('#k1-profile-form button[type="submit"]').click();
+          await page.waitForFunction(
+            () =>
+              document.querySelector("[data-k1-control]")?.dataset.source ===
+              "read-only",
           );
-          await within(page, "[data-k1-confirm-cancel]").click();
+          assert.equal(await within(page, "[role=status]").textContent(), "");
+          assert.equal(
+            await within(page, '[data-k1-mode="WALK"]').isDisabled(),
+            true,
+          );
           assert.deepEqual(await page.evaluate(() => window.writes ?? []), []);
-          await prep.click();
-          await within(page, "[data-k1-confirm-send]").click();
-          await page.waitForFunction(() =>
-            document
-              .querySelector("[data-k1-control-result]")
-              ?.textContent?.includes("K1 принял команду PREP"),
+          await page.locator("#k1-stop").click();
+          await page.waitForFunction(
+            () =>
+              document.querySelector("[data-k1-control]")?.dataset.source ===
+              "offline",
           );
-          assert.deepEqual(await page.evaluate(() => window.writes), [
-            { robotId: "blue", mode: "PREP" },
-          ]);
-          assert.equal(await prep.getAttribute("aria-pressed"), "false");
-          if (canRunRobotActions) {
-            const stand = within(page, '[data-k1-action="stand"]');
-            await stand.click();
-            await within(page, "[data-k1-confirm-cancel]").click();
-            assert.equal(await page.evaluate(() => window.writes.length), 1);
-            await stand.click();
-            await within(page, "[data-k1-confirm-send]").click();
-            await page.waitForFunction(() => window.writes.length === 2);
-            assert.deepEqual(await page.evaluate(() => window.writes[1]), {
-              robotId: "blue",
-              action: "stand",
-            });
-            assert.equal(
-              await within(page, '[data-k1-action="dance"]').isDisabled(),
-              true,
-            );
-          }
-          return;
         }
+        assert.deepEqual(await page.evaluate(() => window.writes ?? []), []);
         assert.deepEqual(
           await page.evaluate(() => [
             ...new Set(

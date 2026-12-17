@@ -2073,7 +2073,14 @@ function renderPanel(id: Panel): HTMLElement {
       card,
       bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot),
     );
-  bindJoystick(card);
+  bindJoystick(card, () => {
+    if (
+      !demo &&
+      snapshot?.connection.status === "connected" &&
+      snapshot.profile
+    )
+      notice("Джойстик работает только на экране. Команда K1 не отправлена.");
+  });
   repaintHistory(id, card);
   handle.addEventListener("pointerdown", (event) =>
     beginDockDrag(event, id, card),

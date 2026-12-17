@@ -10,8 +10,17 @@ test("the native K1 IPC exposes agent inventory but no physical commands", () =>
   const handlers = main.match(/tauri::generate_handler!\[([\s\S]*?)\]/)?.[1];
   assert.ok(handlers);
   assert.match(handlers, /\bk1_read_agents\b/);
-  assert.doesNotMatch(
-    handlers,
-    /\b(?:k1_set_mode|k1_robot_action|k1_turn_head|k1_send_velocity)\b/,
+  const motionCommands =
+    /\b(?:k1_set_mode|k1_robot_action|k1_turn_head|k1_send_velocity)\b/;
+  assert.doesNotMatch(handlers, motionCommands);
+  const client = readFileSync(
+    new URL("../src/k1-client.ts", import.meta.url),
+    "utf8",
   );
+  const panel = readFileSync(
+    new URL("../src/k1-control.ts", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(client, motionCommands);
+  assert.doesNotMatch(panel, /\b(?:canSetRobotMode|canRunRobotActions)\b/);
 });

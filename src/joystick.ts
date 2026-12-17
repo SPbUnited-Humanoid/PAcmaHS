@@ -71,7 +71,7 @@ export function finishJoystickGestures(container: HTMLElement): void {
 
 const clamp = (n: number) => Math.min(1, Math.max(-1, n));
 
-export function bindJoystick(panel: HTMLElement): void {
+export function bindJoystick(panel: HTMLElement, onInput?: () => void): void {
   const root = panel.querySelector<HTMLElement>("[data-controller]");
   if (!root) return;
   const kind = root.dataset.controller as Controller;
@@ -83,6 +83,7 @@ export function bindJoystick(panel: HTMLElement): void {
   mode.value = state.mode;
 
   let mirroring = false;
+  let wasGamepadMoving = false;
   const useManual = () => {
     if (!dualSenseMoving(dualSenseInput())) mirroring = false;
   };
@@ -97,6 +98,10 @@ export function bindJoystick(panel: HTMLElement): void {
         : { x: hardware.headX, y: hardware.headY }
       : state.xy;
     const rotation = hardware ? { x: hardware.turn, y: 0 } : state.rotation;
+    const gamepadMoving =
+      !!hardware && Boolean(xy.x || xy.y || (kind === "motion" && rotation.x));
+    if (gamepadMoving && !wasGamepadMoving) onInput?.();
+    wasGamepadMoving = gamepadMoving;
     for (const pad of pads) {
       const point = pad.dataset.joystickPad === "rotation" ? rotation : xy;
       pad.toggleAttribute(
@@ -178,6 +183,7 @@ export function bindJoystick(panel: HTMLElement): void {
     pad.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || activePointer !== null) return;
       activePointer = event.pointerId;
+      onInput?.();
       stopReturn(pad);
       pad.focus({ preventScroll: true });
       pad.setPointerCapture(event.pointerId);
@@ -228,6 +234,7 @@ export function bindJoystick(panel: HTMLElement): void {
       } else {
         const move = moves[event.key];
         if (!move) return;
+        if (!event.repeat) onInput?.();
         stopReturn(pad);
         heldKeys.add(event.key);
         const point = state[channel];
