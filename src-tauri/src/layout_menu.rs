@@ -6,6 +6,19 @@ use tauri::{
 
 const PREFIX: &str = "workspace-layout:";
 const EVENT: &str = "workspace-layout-action";
+const PANEL_IDS: &[&str] = &[
+    "k1control",
+    "simulator",
+    "behavior",
+    "motors",
+    "joints",
+    "camera",
+    "motion",
+    "head",
+    "battery",
+    "temperatures",
+    "audio",
+];
 
 pub struct LayoutMenu {
     layouts: Submenu<Wry>,
@@ -138,6 +151,25 @@ fn display_label(label: &str) -> String {
     }
 }
 
+fn validate_layout_menu(entries: &[Entry], panels: &[PanelEntry]) -> Result<(), &'static str> {
+    if entries.len() > 80
+        || panels.len() > PANEL_IDS.len()
+        || entries.iter().any(|e| {
+            e.label.len() > 360
+                || e.choice.len() > 380
+                || !(e.choice == "select:current"
+                    || e.choice.starts_with("select:p:")
+                    || e.choice.starts_with("select:s:"))
+        })
+        || panels
+            .iter()
+            .any(|p| p.label.len() > 120 || !PANEL_IDS.contains(&p.id.as_str()))
+    {
+        return Err("Invalid workspace layout menu model");
+    }
+    Ok(())
+}
+
 #[tauri::command(async)]
 pub fn sync_layout_menu(
     app: AppHandle,
@@ -148,34 +180,7 @@ pub fn sync_layout_menu(
     demo: bool,
     transient: bool,
 ) -> Result<(), String> {
-    if entries.len() > 80
-        || panels.len() > 10
-        || entries.iter().any(|e| {
-            e.label.len() > 360
-                || e.choice.len() > 380
-                || !(e.choice == "select:current"
-                    || e.choice.starts_with("select:p:")
-                    || e.choice.starts_with("select:s:"))
-        })
-        || panels.iter().any(|p| {
-            p.label.len() > 120
-                || !matches!(
-                    p.id.as_str(),
-                    "motors"
-                        | "joints"
-                        | "camera"
-                        | "motion"
-                        | "head"
-                        | "battery"
-                        | "temperatures"
-                        | "audio"
-                        | "behavior"
-                        | "simulator"
-                )
-        })
-    {
-        return Err("Invalid workspace layout menu model".to_owned());
-    }
+    validate_layout_menu(&entries, &panels)?;
     let build = || -> tauri::Result<()> {
         let ready = Submenu::new(&app, "Готовые", true)?;
         let saved = Submenu::new(
@@ -254,4 +259,47 @@ pub fn sync_layout_menu(
         Ok(())
     };
     build().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_accepts_k1_control_in_the_full_workspace() {
+        let entries = [Entry {
+            choice: "select:p:0".into(),
+            label: "Booster Studio".into(),
+            selected: true,
+        }];
+        let mut panels: Vec<_> = [
+            "k1control",
+            "behavior",
+            "motors",
+            "joints",
+            "camera",
+            "motion",
+            "head",
+            "battery",
+            "temperatures",
+            "audio",
+        ]
+        .into_iter()
+        .map(|id| PanelEntry {
+            id: id.into(),
+            label: id.into(),
+            opened: false,
+            unavailable: false,
+        })
+        .collect();
+        assert_eq!(validate_layout_menu(&entries, &panels), Ok(()));
+
+        panels.push(PanelEntry {
+            id: "simulator".into(),
+            label: "Поле симулятора".into(),
+            opened: true,
+            unavailable: false,
+        });
+        assert_eq!(validate_layout_menu(&entries, &panels), Ok(()));
+    }
 }

@@ -59,6 +59,15 @@ export function joystickMarkup(
 }
 
 const interruptInput = new WeakMap<HTMLElement, () => void>();
+const heldInput = new WeakMap<
+  HTMLElement,
+  () => { xy?: Position; turn?: number }
+>();
+
+export function heldJoystick(panel?: HTMLElement) {
+  if (!panel?.isConnected || panel.closest("[hidden]")) return undefined;
+  return heldInput.get(panel)?.();
+}
 
 // A layout edit can detach a captured element before the browser delivers
 // pointerup/lostpointercapture to it.
@@ -81,6 +90,14 @@ export function bindJoystick(panel: HTMLElement, onInput?: () => void): void {
   const mode = root.querySelector("select")!;
   const pads = [...root.querySelectorAll<HTMLElement>("[data-joystick-pad]")];
   mode.value = state.mode;
+  const held: Partial<Record<Channel, () => boolean>> = {};
+  heldInput.set(panel, () => {
+    if (state.mode !== "spring") return {};
+    return {
+      xy: held.xy?.() ? state.xy : undefined,
+      turn: held.rotation?.() ? state.rotation.x : undefined,
+    };
+  });
 
   let mirroring = false;
   let wasGamepadMoving = false;
@@ -167,11 +184,11 @@ export function bindJoystick(panel: HTMLElement, onInput?: () => void): void {
     const channel = pad.dataset.joystickPad as Channel;
     let activePointer: number | null = null;
     const heldKeys = new Set<string>();
+    held[channel] = () => activePointer !== null || heldKeys.size > 0;
     const updatePointer = (event: PointerEvent) => {
       useManual();
       const box = pad.getBoundingClientRect();
-      // Leave space for the handle at the edges; coordinates are always
-      // normalized and are deliberately never sent to the robot.
+      // Leave space for the handle at the edges and keep axes normalized.
       const unit = (offset: number, extent: number) =>
         clamp((offset - extent / 2) / Math.max(1, extent / 2 - 7));
       state[channel] = {
@@ -234,6 +251,7 @@ export function bindJoystick(panel: HTMLElement, onInput?: () => void): void {
       } else {
         const move = moves[event.key];
         if (!move) return;
+        if (event.repeat && !heldKeys.has(event.key)) return;
         if (!event.repeat) onInput?.();
         stopReturn(pad);
         heldKeys.add(event.key);

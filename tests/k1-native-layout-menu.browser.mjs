@@ -101,6 +101,13 @@ test("native layout menu manages the same workspace and removes duplicate contro
     await native("add:behavior");
     await page.locator('[data-panel="behavior"]').waitFor();
     assert.equal(await page.locator("#dashboard").isVisible(), true);
+    await native("add:k1control");
+    await page.locator('[data-panel="k1control"]').waitFor();
+    await page.waitForFunction(() =>
+      window.layoutMenu.panels.some(
+        ({ id, opened }) => id === "k1control" && opened,
+      ),
+    );
     const motorLayout = await page.evaluate(
       () =>
         window.layoutMenu.entries.find(

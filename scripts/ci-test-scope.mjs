@@ -61,7 +61,7 @@ export function changedScopes(paths) {
     )
       scopes = ["dualsense"];
     else if (
-      /^(?:robot\/k1-audio\/|src\/(?:ui\/audio-panel|k1-control)\.|src-tauri\/src\/k1_(?:audio|bootstrap|credentials|start_bridges|velocity))/.test(
+      /^(?:robot\/k1-audio\/|src\/(?:ui\/audio-panel|k1-(?:control|live-control))\.|src-tauri\/src\/k1_(?:audio|bootstrap|credentials|motion|start_bridges|velocity))/.test(
         path,
       )
     )
@@ -350,6 +350,7 @@ export function rustSuites(scopes) {
     suites.push(
       ["--lib", "k1::"],
       ["--lib", "k1_velocity::"],
+      ["--bin", "pacmahs", "k1_motion::"],
       ["--bin", "pacmahs", "k1_"],
       ["--test", "k1_contract"],
     );

@@ -25,6 +25,7 @@ import { renderLiveCamera } from "./live-camera";
 import { SimulatorCameraFeed, type SimulatorCameraView } from "./sim-camera";
 import { startAppUpdates } from "./app-update";
 import { watchDualSense } from "./dualsense";
+import { createLiveK1Control } from "./k1-live-control";
 import {
   animateDockPanel,
   asDockTransform,
@@ -186,6 +187,24 @@ const k1ControlViews = new WeakMap<
   HTMLElement,
   (snapshot: K1Snapshot | null) => void
 >();
+const liveK1Control = createLiveK1Control({
+  target: () =>
+    !demo &&
+    snapshot?.connection.source === "stock_sdk" &&
+    snapshot.connection.status === "connected" &&
+    snapshot.profile?.canPrepareBridges
+      ? snapshot.profile
+      : undefined,
+  panel: () => panelElements.get("k1control"),
+  joystick: (kind) => panelElements.get(kind),
+  cancelGestures: () => finishJoystickGestures(canvas),
+  render: () => {
+    const panel = panelElements.get("k1control");
+    if (panel) k1ControlViews.get(panel)?.(snapshot);
+  },
+  confirm: confirmChange,
+  credentials: askForMotionSsh,
+});
 const motorsView = new WeakMap<
   HTMLElement,
   (snapshot: K1Snapshot | null) => void
@@ -492,6 +511,7 @@ const sshSubmit = element<HTMLButtonElement>("k1-ssh-submit");
 const sshCancel = element<HTMLButtonElement>("k1-ssh-cancel");
 let sshTarget: string | undefined;
 let sshSwitchEpoch: number | undefined;
+let motionSshResult: ((request?: K1SshRequest) => void) | undefined;
 const robotList = element("k1-robots");
 const newDialog = element<HTMLDialogElement>("k1-new-dialog");
 const newForm = element<HTMLFormElement>("k1-new-form");
@@ -831,12 +851,22 @@ function askForSsh(id: string, username: string, message: string) {
   element("k1-ssh-target").textContent = listedLabels.get(id) ?? id;
   if (!sshDialog.open) sshDialog.showModal();
 }
+function askForMotionSsh(id: string, username: string, message: string) {
+  if (sshDialog.open || demoButton.disabled) return Promise.resolve(undefined);
+  return new Promise<K1SshRequest | undefined>((resolve) => {
+    motionSshResult = resolve;
+    askForSsh(id, username, message);
+  });
+}
 sshDialog.addEventListener("cancel", (event) => {
   if (demoButton.disabled) event.preventDefault();
 });
 sshDialog.addEventListener("close", () => {
   sshTarget = undefined;
   sshPassword.value = "";
+  const resolve = motionSshResult;
+  motionSshResult = undefined;
+  resolve?.();
 });
 sshCancel.addEventListener("click", () => {
   if (!demoButton.disabled) sshDialog.close();
@@ -940,6 +970,7 @@ function applyLive(next: K1Snapshot | null): void {
     };
   }
   snapshot = next;
+  liveK1Control.update();
   const control = panelElements.get("k1control");
   if (control) k1ControlViews.get(control)?.(next);
   syncAudioPanel();
@@ -1382,13 +1413,20 @@ sshConnect.addEventListener(
 sshForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!sshTarget || demoButton.disabled || !sshPassword.value) return;
-  const password = sshPassword.value;
-  sshPassword.value = "";
-  void startK1(sshTarget, {
+  const request: K1SshRequest = {
     kind: "password",
     username: sshUser.value.trim(),
-    password,
-  });
+    password: sshPassword.value,
+  };
+  sshPassword.value = "";
+  if (motionSshResult) {
+    const resolve = motionSshResult;
+    motionSshResult = undefined;
+    sshDialog.close();
+    resolve(request);
+    return;
+  }
+  void startK1(sshTarget, request);
 });
 
 const simulator = bindSimulator({
@@ -1417,6 +1455,7 @@ function switchPage(page: string): void {
   if (page === "behavior-map") bindBehaviorMap(element(page));
   for (const id of ["dashboard", "behavior-map"])
     element(id).hidden = id !== page;
+  liveK1Control.update();
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "[data-page]",
   )) {
@@ -2065,6 +2104,7 @@ function renderPanel(id: Panel): HTMLElement {
       card.querySelector<HTMLElement>("[data-k1-control]")!,
       demo,
       () => simulator.bodyModeSession(),
+      liveK1Control,
     );
     k1ControlViews.set(card, update);
     update(snapshot);
@@ -2075,6 +2115,14 @@ function renderPanel(id: Panel): HTMLElement {
       bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot),
     );
   bindJoystick(card, () => {
+    if (liveK1Control.active()) {
+      const state = liveK1Control.status();
+      if (id === "motion" && !state?.walk)
+        notice("Ходьба недоступна в текущем состоянии K1.");
+      if (id === "head" && !state?.head)
+        notice("Управление головой недоступно в текущем состоянии K1.");
+      return;
+    }
     if (
       !demo &&
       snapshot?.connection.status === "connected" &&
@@ -2204,6 +2252,7 @@ function draw(): void {
   if (!workspace.active) {
     disposeAudioPanel();
     panelElements.clear();
+    liveK1Control.update();
     canvas.style.minWidth = "";
     canvas.style.minHeight = "";
     canvas.textContent =
@@ -2224,6 +2273,7 @@ function draw(): void {
       panelElements.delete(id);
     }
   }
+  liveK1Control.update();
   simulator.refreshField();
   simCamera.refresh();
 }
