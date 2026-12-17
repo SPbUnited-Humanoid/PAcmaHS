@@ -84,6 +84,14 @@ test("K1 input safety has targeted unit, browser, and native checks on push", ()
   );
 });
 
+test("simulator body-mode browser coverage runs in both K1 and simulator scopes", () => {
+  const name = "k1-control-simulator.browser.mjs";
+  assert.deepEqual(changedScopes(["tests/" + name]), ["k1", "sim"]);
+  for (const scopes of [["k1"], ["sim"], ["k1", "sim"], ["all"]])
+    assert.deepEqual(scopedFiles([name], "browser", scopes), [name], scopes);
+  assert.deepEqual(scopedFiles([name], "browser", ["dualsense"]), []);
+});
+
 test("shared or unknown changes are conservative and docs-only changes run no suites", () => {
   assert.deepEqual(
     changedScopes([

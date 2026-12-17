@@ -33,13 +33,19 @@ export function testScope(name) {
   return all; // New or cross-cutting test files are never silently dropped.
 }
 
+function testScopes(name) {
+  // The K1 panel and the managed simulator both feed this browser regression.
+  if (name === "k1-control-simulator.browser.mjs") return ["k1", "sim"];
+  return [testScope(name)];
+}
+
 export function changedScopes(paths) {
   const relevant = new Set();
   for (const path of paths) {
     if (/\.md$/i.test(path)) continue;
     let scopes;
     if (/^tests\/[^/]+\.(test|browser)\.mjs$/.test(path))
-      scopes = [testScope(path.slice("tests/".length))];
+      scopes = testScopes(path.slice("tests/".length));
     else if (/^tests\/browser-fixture\.mjs$/.test(path)) scopes = [all];
     else if (/^src\/.*-LICENSE\.txt$/.test(path)) scopes = ["installer"];
     else if (
@@ -313,13 +319,16 @@ export function scopedFiles(names, kind, scopes) {
   const suffix = kind === "unit" ? ".test.mjs" : ".browser.mjs";
   return names
     .filter((name) => {
-      const section = testScope(name);
+      const sections = testScopes(name);
       return (
         name.endsWith(suffix) &&
         (scopes.includes(all) ||
-          section === all ||
-          scopes.includes(section) ||
-          (section === "ui" && scopes.includes("nativeUi")))
+          sections.some(
+            (section) =>
+              section === all ||
+              scopes.includes(section) ||
+              (section === "ui" && scopes.includes("nativeUi")),
+          ))
       );
     })
     .sort();
