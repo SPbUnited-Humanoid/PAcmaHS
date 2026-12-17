@@ -1,11 +1,14 @@
 import json
 import os
 import queue
+import sys
 import threading
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
-from stock_sdk import Control, Observation, Refusal, serve
+from stock_sdk import Booster, Control, Observation, Refusal, serve
 
 SERIAL = "01032026080001"
 AXES = {
@@ -42,6 +45,32 @@ class FakeRobot:
 
     def action(self, action):
         self.calls.append(("action", action))
+
+
+class StockSdkTest(unittest.TestCase):
+    def test_startup_initializes_stock_fall_state_subscription(self):
+        fall = Mock()
+        sdk = SimpleNamespace(
+            ChannelFactory=Mock(),
+            B1LocoClient=Mock(),
+            B1RobotStatesSubscriber=Mock(),
+            B1LowStateSubscriber=Mock(),
+            B1FallDownStateSubscriber=Mock(side_effect=lambda callback: fall),
+            B1RemoteControllerStateSubscriber=Mock(),
+            kTopicRobotStates="robot_states",
+            kTopicFallDown="fall_down",
+            kTopicRemoteControllerState="remote_controller_state",
+        )
+        client = sdk.B1LocoClient.return_value
+        client.WaitForService.return_value = True
+        client.GetRobotInfo.return_value = SimpleNamespace(serial_number=SERIAL, version="test")
+        with patch.dict(sys.modules, booster_robotics_sdk_python=sdk), patch.object(
+            sys, "path", sys.path.copy()
+        ):
+            robot = Booster()
+
+        sdk.B1FallDownStateSubscriber.assert_called_once_with(robot.on_fall)
+        fall.InitChannel.assert_called_once_with()
 
 
 class MotionTest(unittest.TestCase):

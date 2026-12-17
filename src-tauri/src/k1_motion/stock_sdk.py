@@ -62,7 +62,7 @@ class Booster:
         self.subscribers = [
             sdk.B1RobotStatesSubscriber(self.on_body, sdk.kTopicRobotStates),
             sdk.B1LowStateSubscriber(self.on_pose),
-            sdk.B1FallDownStateSubscriber(self.on_fall, sdk.kTopicFallDown),
+            sdk.B1FallDownStateSubscriber(self.on_fall),
             sdk.B1RemoteControllerStateSubscriber(self.on_remote, sdk.kTopicRemoteControllerState),
         ]
         for subscriber in self.subscribers:
