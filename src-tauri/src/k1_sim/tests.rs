@@ -144,6 +144,54 @@ fn scene_mutations_must_target_the_observed_match_and_player_incarnation() {
 }
 
 #[test]
+fn body_mode_never_uses_legacy_unbound_field_ipc() {
+    for mode in ["DAMP", "PREP", "WALK"] {
+        let data = json!({
+            "type":"setBodyMode","id":"blue-1","mode": mode,
+            "matchEpoch":0,"expectedGeneration":1,"expectedBodyModeRevision":0
+        });
+        let parse = |value: Value| serde_json::from_value::<FieldRequest>(value);
+        let request = parse(data.clone()).unwrap();
+        assert!(request.valid("main"));
+        assert!(!request.valid(&format!("simulator-3d-{}", Uuid::new_v4())));
+        assert_eq!(serde_json::to_value(request).unwrap(), data);
+        for key in ["matchEpoch", "expectedGeneration"] {
+            let mut missing = data.clone();
+            missing.as_object_mut().unwrap().remove(key);
+            assert!(!parse(missing).unwrap().valid("main"));
+        }
+        let mut missing_revision = data.clone();
+        missing_revision
+            .as_object_mut()
+            .unwrap()
+            .remove("expectedBodyModeRevision");
+        assert!(parse(missing_revision).is_err());
+        let mut invalid_revision = data.clone();
+        invalid_revision["expectedBodyModeRevision"] = json!(9007199254740992u64);
+        assert!(!parse(invalid_revision).unwrap().valid("main"));
+        let sim = Simulator::default();
+        assert!(
+            sim.enqueue("main", None, parse(data.clone()).unwrap())
+                .unwrap_err()
+                .contains("сессия")
+        );
+        assert!(
+            sim.enqueue("main", Some("elsewhere"), parse(data).unwrap())
+                .is_err()
+        );
+    }
+    for value in [
+        json!({"type":"setBodyMode","id":"blue-1","mode":"CUSTOM"}),
+        json!({"type":"setBodyMode","id":"blue-1","mode":"active"}),
+        json!({"type":"setBodyMode","id":"blue-1","mode":"PREP","host":"remote"}),
+        json!({"type":"setBodyMode","id":"10.0.0.1","mode":"PREP"}),
+        json!({"type":"setBodyMode","id":"blue-1","mode":"PREP","matchEpoch":0,"expectedGeneration":0}),
+    ] {
+        assert!(!serde_json::from_value::<FieldRequest>(value).is_ok_and(|r| r.valid("main")));
+    }
+}
+
+#[test]
 fn accepts_only_the_six_managed_match_options() {
     for format in ["solo", "duel", "teams"] {
         for working in ["one", "team", "all"] {
@@ -723,6 +771,48 @@ async fn managed_telemetry_and_world() {
         r["generation"].as_u64().unwrap() > 0 && !r["links"].as_object().unwrap().is_empty()
     }));
     let target = &scene["robots"][0];
+    let virtual_body = |mode: &str, revision: u64| {
+        json!({
+            "type":"setBodyMode","id":target["id"],"mode":mode,
+            "matchEpoch":epoch,"expectedGeneration":target["generation"],
+            "expectedBodyModeRevision":revision
+        })
+    };
+    let parse = |input| serde_json::from_value(input).unwrap();
+    let main = |input| sim.request_from("main", Some(&id), parse(input));
+    assert!(
+        sim.request_from("main", None, parse(virtual_body("DAMP", 0)))
+            .await
+            .is_err()
+    );
+    assert!(
+        sim.request_from("main", Some("elsewhere"), parse(virtual_body("DAMP", 0)))
+            .await
+            .is_err()
+    );
+    assert!(send(virtual_body("DAMP", 0)).await.is_err());
+    main(virtual_body("DAMP", 0)).await.unwrap();
+    let observed = main(json!({"type":"snapshot"})).await.unwrap();
+    assert_eq!(observed["robots"][0]["bodyMode"], "DAMP");
+    assert_eq!(observed["robots"][0]["bodyModeRevision"], 1);
+    assert_eq!(observed["simTime"], field["simTime"]);
+    assert!(
+        main(virtual_body("PREP", 0))
+            .await
+            .unwrap_err()
+            .contains("mode changed")
+    );
+    assert!(
+        main(virtual_body("WALK", 1))
+            .await
+            .unwrap_err()
+            .contains("not allowed")
+    );
+    main(virtual_body("PREP", 1)).await.unwrap();
+    assert_eq!(
+        main(json!({"type":"snapshot"})).await.unwrap()["robots"][0]["bodyMode"],
+        "PREP"
+    );
     let stale = json!({
         "type":"removeRobot", "id":target["id"], "matchEpoch":epoch,
         "expectedGeneration":target["generation"].as_u64().unwrap() + 1

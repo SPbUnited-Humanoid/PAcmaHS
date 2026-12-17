@@ -2064,6 +2064,7 @@ function renderPanel(id: Panel): HTMLElement {
     const update = bindK1Control(
       card.querySelector<HTMLElement>("[data-k1-control]")!,
       demo,
+      () => simulator.bodyModeSession(),
     );
     k1ControlViews.set(card, update);
     update(snapshot);

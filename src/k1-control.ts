@@ -5,6 +5,12 @@ import {
   type K1Snapshot,
   type K1AgentInventory,
 } from "./k1-client";
+import {
+  bindSimBodyMode,
+  isSimBodyMode,
+  type SimBodyScope,
+} from "./sim-body-mode";
+import { simulatorPlayerLabel } from "./sim-match";
 
 const modes = [
   ["DAMP", "Расслаблен"],
@@ -34,6 +40,7 @@ export function k1ControlMarkup(): string {
     <div class="k1-control-summary">
       <strong data-k1-control-source>Нет подключения</strong>
       <span data-k1-control-current>Режим: нет данных</span>
+      <span data-k1-control-target hidden></span>
       <p id="k1-control-help" data-k1-control-help></p>
     </div>
     <section class="k1-control-group k1-control-agent" aria-labelledby="k1-agent-title">
@@ -67,11 +74,13 @@ export function k1ControlMarkup(): string {
 export function bindK1Control(
   root: HTMLElement,
   demo: boolean,
+  ownedSimulatorSession: () => string | null,
 ): (snapshot?: K1Snapshot | null) => void {
   const agent = root.querySelector<HTMLSelectElement>("[data-k1-agent]")!;
   const apply = root.querySelector<HTMLButtonElement>("[data-k1-apply]")!;
   const source = root.querySelector<HTMLElement>("[data-k1-control-source]")!;
   const current = root.querySelector<HTMLElement>("[data-k1-control-current]")!;
+  const target = root.querySelector<HTMLElement>("[data-k1-control-target]")!;
   const help = root.querySelector<HTMLElement>("[data-k1-control-help]")!;
   const result = root.querySelector<HTMLElement>("[data-k1-control-result]")!;
   const modeButtons =
@@ -100,12 +109,39 @@ export function bindK1Control(
       action === "lie"
         ? "Команда «Лечь» отключена. Ничего не отправлено."
         : root.dataset.source === "simulator"
-          ? "Эта панель не управляет матчем. Используй панель «Поле»."
+          ? "В симуляторе доступны только виртуальные режимы DAMP, PREP и WALK."
           : root.dataset.source === "read-only"
             ? "K1 доступен только на чтение. Команда не отправлена."
             : "Нет связи с выбранным K1. Команда не отправлена.",
       true,
     );
+  let simulatorSnapshot: K1Snapshot | null | undefined;
+  function simulatorBinding(): SimBodyScope | null {
+    if (
+      demo ||
+      !root.isConnected ||
+      simulatorSnapshot?.connection.source !== "simulator" ||
+      simulatorSnapshot.connection.status !== "connected" ||
+      simulatorSnapshot.profile != null
+    )
+      return null;
+    const player = simulatorSnapshot.simulatorPlayer;
+    const sessionId = ownedSimulatorSession();
+    if (
+      !sessionId ||
+      !player ||
+      !/^(blue|red)-[1-3]$/.test(player.id) ||
+      !Number.isSafeInteger(player.epoch) ||
+      player.epoch < 0
+    )
+      return null;
+    return {
+      sessionId,
+      player,
+      readerSession: simulatorSnapshot.simulatorCameraSession,
+    };
+  }
+  const virtual = bindSimBodyMode(simulatorBinding, show, report);
   let inventory: K1AgentInventory | undefined;
   let mode: Mode = "DAMP";
   let activeAgent = "default";
@@ -116,7 +152,16 @@ export function bindK1Control(
     );
   }
   function show() {
-    current.textContent = demo ? `Режим: ${mode}` : "Режим: нет данных";
+    const simulated = root.dataset.source === "simulator";
+    const confirmed = demo ? mode : simulated ? virtual.mode() : undefined;
+    current.textContent = confirmed
+      ? `Режим: ${confirmed}`
+      : "Режим: нет данных";
+    const player = simulated ? simulatorBinding()?.player : undefined;
+    target.hidden = !player;
+    target.textContent = player
+      ? `Виртуальный K1: ${simulatorPlayerLabel(player.id)}`
+      : "";
     agentCurrent.textContent = demo
       ? "Текущий: " + demoAgents.find(([id]) => id === activeAgent)![1]
       : inventory
@@ -127,11 +172,14 @@ export function bindK1Control(
         : "Текущий: нет данных";
     apply.disabled = !demo || agent.value === activeAgent;
     for (const button of modeButtons) {
-      button.setAttribute("aria-disabled", String(!demo));
+      const next = button.dataset.k1Mode;
       button.setAttribute(
-        "aria-pressed",
-        String(demo && button.dataset.k1Mode === mode),
+        "aria-disabled",
+        String(
+          !demo && !(simulated && isSimBodyMode(next) && virtual.enabled(next)),
+        ),
       );
+      button.setAttribute("aria-pressed", String(next === confirmed));
     }
     for (const button of actionButtons) {
       const action = actions.find(([id]) => id === button.dataset.k1Action);
@@ -142,6 +190,7 @@ export function bindK1Control(
     }
   }
   function update(snapshot?: K1Snapshot | null) {
+    simulatorSnapshot = snapshot;
     const connection = snapshot?.connection.status ?? "offline";
     const robotId = snapshot?.profile?.id;
     const state = demo
@@ -155,8 +204,10 @@ export function bindK1Control(
       lastSource === state &&
       connectedRobotId === robotId &&
       lastConnection === connection
-    )
+    ) {
+      virtual.update();
       return;
+    }
     if (lastSource) report("");
     lastSource = state;
     connectedRobotId = robotId;
@@ -174,11 +225,12 @@ export function bindK1Control(
       state === "demo"
         ? "Действия меняют только демо."
         : state === "simulator"
-          ? "Управление матчем находится в панели «Поле»."
+          ? "Режимы действуют только на виртуальный K1, который сейчас служит источником телеметрии."
           : state === "read-only"
             ? "Можно прочитать список агентов. Режимы и движение отключены."
             : "Режимы и движение отключены.";
 
+    virtual.update();
     show();
   }
 
@@ -254,7 +306,13 @@ export function bindK1Control(
   for (const button of modeButtons)
     button.addEventListener("click", () => {
       const next = modes.find(([id]) => id === button.dataset.k1Mode);
-      if (!demo) return reportPhysicalBlock();
+      if (!demo) {
+        if (root.dataset.source === "simulator" && isSimBodyMode(next?.[0])) {
+          void virtual.change(next[0]);
+          return;
+        }
+        return reportPhysicalBlock();
+      }
       if (!next) return report("Неизвестный режим. Ввод отклонён.", true);
       mode = next[0];
       report(`Демо: ${next[1]} (${mode}).`);
