@@ -63,6 +63,27 @@ test("isolated UI, simulator, DualSense, robot and package changes have bounded 
   );
 });
 
+test("K1 input safety has targeted unit, browser, and native checks on push", () => {
+  for (const file of [
+    "src/k1-control.ts",
+    "src/k1-control.css",
+    "src-tauri/src/k1_velocity.rs",
+    "tests/k1-control.browser.mjs",
+    "tests/k1-control-read-only.test.mjs",
+  ])
+    assert.deepEqual(changedScopes([file]), ["k1"], file);
+  assert.deepEqual(scopedFiles(["k1-control.browser.mjs"], "browser", ["k1"]), [
+    "k1-control.browser.mjs",
+  ]);
+  assert.deepEqual(
+    scopedFiles(["k1-control-read-only.test.mjs"], "unit", ["k1"]),
+    ["k1-control-read-only.test.mjs"],
+  );
+  assert.ok(
+    rustSuites(["k1"]).some((args) => args.join(" ") === "--lib k1_velocity::"),
+  );
+});
+
 test("shared or unknown changes are conservative and docs-only changes run no suites", () => {
   assert.deepEqual(
     changedScopes([

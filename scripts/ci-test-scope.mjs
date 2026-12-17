@@ -19,7 +19,8 @@ const browserSections = ["ui", ...rustSections];
 export function testScope(name) {
   if (/^(k1-sim|sim[-3]|world\.)/.test(name)) return "sim";
   if (/^(dualsense|k1-joystick)/.test(name)) return "dualsense";
-  if (/^k1-(audio|bootstrap|profile|live-preview)/.test(name)) return "k1";
+  if (/^k1-(audio|bootstrap|control|profile|live-preview)/.test(name))
+    return "k1";
   if (/^(app-update|release-|update-release)/.test(name)) return "release";
   if (/^(installer-|webview-doctor)/.test(name)) return "installer";
   if (
@@ -54,7 +55,7 @@ export function changedScopes(paths) {
     )
       scopes = ["dualsense"];
     else if (
-      /^(?:robot\/k1-audio\/|src\/ui\/audio-panel\.|src-tauri\/src\/k1_(?:audio|bootstrap|credentials|start_bridges))/.test(
+      /^(?:robot\/k1-audio\/|src\/(?:ui\/audio-panel|k1-control)\.|src-tauri\/src\/k1_(?:audio|bootstrap|credentials|start_bridges|velocity))/.test(
         path,
       )
     )
@@ -339,6 +340,7 @@ export function rustSuites(scopes) {
   if (scopes.includes("k1")) {
     suites.push(
       ["--lib", "k1::"],
+      ["--lib", "k1_velocity::"],
       ["--bin", "pacmahs", "k1_"],
       ["--test", "k1_contract"],
     );
