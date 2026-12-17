@@ -105,6 +105,7 @@ fn scene_mutations_must_target_the_observed_match_and_player_incarnation() {
         json!({"type":"addRobot","team":"blue","mode":"active"}),
         json!({"type":"moveBall","x":0.0,"y":0.0}),
         json!({"type":"applyPreset","id":"kickoff"}),
+        json!({"type":"applyPreset","id":"blue-attack"}),
         json!({"type":"applyForce","id":"ball","fx":0.0,"fy":0.0,"fz":0.0}),
         json!({"type":"rotateRobot","id":"red-1","yaw":0.0}),
         json!({"type":"applyForce","id":"red-1","fx":1.0,"fy":0.0,"fz":0.0}),

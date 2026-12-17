@@ -209,7 +209,12 @@ impl Request {
             }
             Self::MoveRobot { id, x, y } => robot(id) && x.abs() <= 6.7 && y.abs() <= 4.2,
             Self::MoveBall { x, y } => x.abs() <= 6.85 && y.abs() <= 4.4,
-            Self::ApplyPreset { id } => matches!(id.as_str(), "attack" | "defense" | "kickoff"),
+            Self::ApplyPreset { id } => {
+                matches!(
+                    id.as_str(),
+                    "attack" | "defense" | "kickoff" | "blue-attack"
+                )
+            }
             Self::RemoveRobot { id } | Self::SetRobotMode { id, .. } | Self::ResetRobot { id } => {
                 robot(id)
             }
