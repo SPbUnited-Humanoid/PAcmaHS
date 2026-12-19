@@ -59,6 +59,15 @@ export function joystickMarkup(
 }
 
 const interruptInput = new WeakMap<HTMLElement, () => void>();
+const heldInput = new WeakMap<
+  HTMLElement,
+  () => { xy?: Position; turn?: number }
+>();
+
+export function heldJoystick(panel?: HTMLElement) {
+  if (!panel?.isConnected || panel.closest("[hidden]")) return undefined;
+  return heldInput.get(panel)?.();
+}
 
 // A layout edit can detach a captured element before the browser delivers
 // pointerup/lostpointercapture to it.
@@ -71,7 +80,7 @@ export function finishJoystickGestures(container: HTMLElement): void {
 
 const clamp = (n: number) => Math.min(1, Math.max(-1, n));
 
-export function bindJoystick(panel: HTMLElement): void {
+export function bindJoystick(panel: HTMLElement, onInput?: () => void): void {
   const root = panel.querySelector<HTMLElement>("[data-controller]");
   if (!root) return;
   const kind = root.dataset.controller as Controller;
@@ -81,8 +90,17 @@ export function bindJoystick(panel: HTMLElement): void {
   const mode = root.querySelector("select")!;
   const pads = [...root.querySelectorAll<HTMLElement>("[data-joystick-pad]")];
   mode.value = state.mode;
+  const held: Partial<Record<Channel, () => boolean>> = {};
+  heldInput.set(panel, () => {
+    if (state.mode !== "spring") return {};
+    return {
+      xy: held.xy?.() ? state.xy : undefined,
+      turn: held.rotation?.() ? state.rotation.x : undefined,
+    };
+  });
 
   let mirroring = false;
+  let wasGamepadMoving = false;
   const useManual = () => {
     if (!dualSenseMoving(dualSenseInput())) mirroring = false;
   };
@@ -97,6 +115,10 @@ export function bindJoystick(panel: HTMLElement): void {
         : { x: hardware.headX, y: hardware.headY }
       : state.xy;
     const rotation = hardware ? { x: hardware.turn, y: 0 } : state.rotation;
+    const gamepadMoving =
+      !!hardware && Boolean(xy.x || xy.y || (kind === "motion" && rotation.x));
+    if (gamepadMoving && !wasGamepadMoving) onInput?.();
+    wasGamepadMoving = gamepadMoving;
     for (const pad of pads) {
       const point = pad.dataset.joystickPad === "rotation" ? rotation : xy;
       pad.toggleAttribute(
@@ -162,11 +184,11 @@ export function bindJoystick(panel: HTMLElement): void {
     const channel = pad.dataset.joystickPad as Channel;
     let activePointer: number | null = null;
     const heldKeys = new Set<string>();
+    held[channel] = () => activePointer !== null || heldKeys.size > 0;
     const updatePointer = (event: PointerEvent) => {
       useManual();
       const box = pad.getBoundingClientRect();
-      // Leave space for the handle at the edges; coordinates are always
-      // normalized and are deliberately never sent to the robot.
+      // Leave space for the handle at the edges and keep axes normalized.
       const unit = (offset: number, extent: number) =>
         clamp((offset - extent / 2) / Math.max(1, extent / 2 - 7));
       state[channel] = {
@@ -178,6 +200,7 @@ export function bindJoystick(panel: HTMLElement): void {
     pad.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || activePointer !== null) return;
       activePointer = event.pointerId;
+      onInput?.();
       stopReturn(pad);
       pad.focus({ preventScroll: true });
       pad.setPointerCapture(event.pointerId);
@@ -228,6 +251,8 @@ export function bindJoystick(panel: HTMLElement): void {
       } else {
         const move = moves[event.key];
         if (!move) return;
+        if (event.repeat && !heldKeys.has(event.key)) return;
+        if (!event.repeat) onInput?.();
         stopReturn(pad);
         heldKeys.add(event.key);
         const point = state[channel];

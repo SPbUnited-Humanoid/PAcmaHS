@@ -5,7 +5,18 @@ type Sample = Omit<DualSenseInput, "turn"> & {
   session: number;
   leftTrigger: number;
   rightTrigger: number;
+  leftShoulder?: boolean;
 };
+
+let liveSample:
+  | { axes: DualSenseInput; held: boolean; session: number; readAt: number }
+  | undefined;
+
+export function liveDualSense() {
+  return liveSample && performance.now() - liveSample.readAt < 120
+    ? liveSample
+    : undefined;
+}
 
 export const dualSenseIndicator = `
   <span id="dualsense" role="status" data-connected="false"
@@ -37,6 +48,7 @@ export function watchDualSense(indicator: HTMLElement): void {
   const reset = () => {
     ready = false;
     focusEpoch++;
+    liveSample = undefined;
     publishDualSenseInput(null);
   };
   window.addEventListener("blur", reset);
@@ -44,6 +56,7 @@ export function watchDualSense(indicator: HTMLElement): void {
 
   async function poll(): Promise<void> {
     const epoch = focusEpoch;
+    const readAt = performance.now();
     let sample: Sample | null = null;
     try {
       sample = await invoke<Sample | null>("dualsense_snapshot");
@@ -54,7 +67,7 @@ export function watchDualSense(indicator: HTMLElement): void {
     if (indicator.dataset.connected !== String(connected)) {
       indicator.dataset.connected = String(connected);
       const label = connected
-        ? "DualSense подключён: левый стик — ходьба, правый — голова, L2 и R2 — поворот. Команды роботу отключены."
+        ? "DualSense подключён. Левый стик — ходьба, правый — голова, L2 и R2 — поворот. Для физического K1 удерживай L1 после подключения управления."
         : "DualSense не подключён";
       indicator.setAttribute("aria-label", label);
       indicator.title = label;
@@ -82,9 +95,18 @@ export function watchDualSense(indicator: HTMLElement): void {
         Object.values(values).every((value) => value === 0)
       )
         ready = true;
+      liveSample = ready
+        ? {
+            axes: values,
+            held: sample.leftShoulder === true,
+            session: sample.session,
+            readAt,
+          }
+        : undefined;
       publishDualSenseInput(ready ? values : null);
     } else {
       ready = false;
+      liveSample = undefined;
       publishDualSenseInput(null);
     }
     window.setTimeout(poll, connected ? 24 : 200);

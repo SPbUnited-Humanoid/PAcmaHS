@@ -1,9 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_update;
+#[cfg(unix)]
+mod automation_api;
+mod demo_deploy;
+mod demo_repo;
+mod demo_run;
 mod dualsense;
+mod k1_audio;
 mod k1_bootstrap;
 mod k1_credentials;
+mod k1_motion;
 mod k1_sim;
 
 static K1_CONNECTION_OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -309,6 +316,127 @@ async fn k1_connect_pinned(
     }
 }
 
+#[tauri::command]
+async fn k1_read_agents(
+    app: tauri::AppHandle,
+    robot_id: String,
+) -> Result<pacmahs::k1_agent_mgr::AgentInventory, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static READING: AtomicBool = AtomicBool::new(false);
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            READING.store(false, Ordering::Release);
+        }
+    }
+
+    let path = k1_profile_path(&app)?;
+    let address = || {
+        RobotBindings::load(&path)
+            .ok()
+            .and_then(|bindings| bindings.studio_bridge_ipv4(&robot_id))
+            .ok_or_else(|| "Для чтения агентов нужен локальный профиль K1.".to_string())
+    };
+    let ip = address()?;
+    if READING.swap(true, Ordering::Acquire) {
+        return Err("Список агентов уже считывается.".into());
+    }
+    let _guard = Guard;
+    let inventory = pacmahs::k1_agent_mgr::read_agents(ip)
+        .await
+        .map_err(|error| error.to_string())?;
+    if address()? != ip {
+        return Err("Профиль K1 изменился во время чтения.".into());
+    }
+    Ok(inventory)
+}
+
+#[tauri::command]
+async fn k1_audio(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    core: State<'_, K1Core>,
+    robot_id: String,
+    action: k1_audio::Action,
+    ssh: Option<k1_credentials::SshRequest>,
+    operation_id: Option<String>,
+) -> Result<k1_audio::AudioState, k1_audio::AudioError> {
+    use k1_audio::AudioError;
+    use k1_credentials::{Credentials, SshRequest};
+    use tauri::Emitter;
+    static AUDIO_OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let disconnected = || AudioError::connection("Подключи физического Booster K1.");
+    if window.label() != "main" {
+        return Err(disconnected());
+    }
+    let _operation = AUDIO_OPERATION
+        .try_lock()
+        .map_err(|_| AudioError::request("Дождись завершения команды звука."))?;
+    let pin = core
+        .connected_studio_bridge(&robot_id)
+        .ok_or_else(disconnected)?;
+    let (ip, _) = pin;
+    let key = format!("{robot_id}@{ip}");
+    let (credentials, save) = match ssh.unwrap_or(SshRequest::Saved) {
+        SshRequest::Saved => (k1_credentials::load(key.clone()).await?, false),
+        SshRequest::Password { username, password } => {
+            (Credentials::new(username, password)?, true)
+        }
+    };
+    let known_hosts = app
+        .path()
+        .home_dir()
+        .map_err(|_| AudioError::connection("Не удалось найти known_hosts."))?
+        .join(".ssh")
+        .join("known_hosts");
+    if core.connected_studio_bridge(&robot_id) != Some(pin) {
+        return Err(disconnected());
+    }
+    // A lengthy upload or install is tied to this physical connection only.
+    // Disconnecting aborts the channel; we never retry a write automatically.
+    if operation_id.as_ref().is_some_and(|id| {
+        id.is_empty()
+            || id.len() > 64
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    }) {
+        return Err(AudioError::request("Некорректный идентификатор передачи."));
+    }
+    let progress = |event: k1_audio::TransferProgress| {
+        if let Some(operation_id) = &operation_id {
+            let _ = window.emit(
+                "k1-audio-progress",
+                serde_json::json!({
+                    "robotId": robot_id, "operationId": operation_id,
+                    "stage": event.stage, "received": event.received, "total": event.total,
+                }),
+            );
+        }
+    };
+    let result = tokio::select! {
+        result = k1_audio::run(ip, known_hosts, &credentials, action, progress) => result,
+        _ = async {
+            while core.selected_bridge(&robot_id) == Some(pin) {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        } => return Err(disconnected()),
+    };
+    if core.connected_studio_bridge(&robot_id) != Some(pin) {
+        return Err(disconnected());
+    }
+    if save
+        && (result.is_ok()
+            || matches!(
+                &result,
+                Err(AudioError::NotInstalled { .. } | AudioError::VersionMismatch { .. })
+            ))
+    {
+        let _ = k1_credentials::save(key, credentials).await;
+    }
+    result
+}
+
 #[tauri::command(async)]
 fn k1_disconnect(core: State<'_, K1Core>) -> K1Snapshot {
     core.disconnect()
@@ -342,6 +470,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(app_update::Updates::default())
         .manage(K1Core::default())
+        .manage(k1_motion::Motion::default())
         .manage(k1_sim::Simulator::default())
         .manage(DualSense::default())
         // A reloaded/replaced renderer has lost its source identity and poll timer.
@@ -360,6 +489,8 @@ fn main() {
             }
             layout_menu::install(app)?;
             app.state::<DualSense>().start();
+            #[cfg(unix)]
+            automation_api::setup(app.handle());
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -373,6 +504,13 @@ fn main() {
             k1_sim::k1_sim_status,
             k1_sim::k1_sim_stop,
             k1_sim::k1_sim_request,
+            demo_repo::demo_repo_catalog,
+            demo_repo::demo_repo_history,
+            demo_repo::demo_repo_prepare,
+            demo_repo::demo_repo_open_vscode,
+            demo_run::demo_run_status,
+            demo_run::demo_run_start,
+            demo_run::demo_run_stop,
             k1_get_snapshot,
             k1_next_simulator_camera,
             k1_connect,
@@ -383,6 +521,11 @@ fn main() {
             k1_rename_profile,
             k1_remove_profile,
             k1_read_serial,
+            k1_read_agents,
+            k1_audio,
+            k1_motion::k1_motion_open,
+            k1_motion::k1_motion_exchange,
+            k1_motion::k1_motion_close,
             export_layout_backup,
             layout_menu::sync_layout_menu,
             dualsense_snapshot,
@@ -400,6 +543,8 @@ fn main() {
                 k1_sim::scene::close_views(app);
             }
             if main_closed || matches!(event, RunEvent::Exit) {
+                #[cfg(unix)]
+                automation_api::shutdown(app);
                 app.state::<k1_sim::Simulator>().shutdown();
                 app.state::<K1Core>().disconnect();
             }

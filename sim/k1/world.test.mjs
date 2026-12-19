@@ -52,6 +52,143 @@ function near(point, x, y) {
 }
 
 test(
+  "Only the owned MuJoCo robot accepts guarded body-mode transitions",
+  { timeout: 60000 },
+  async (t) => {
+    const { child, name, lines, closed } = launch(t);
+    assert.equal((await lines.next()).value, "K1-SIM " + name);
+    let id = 0;
+    async function send(request, expectedError) {
+      child.stdin.write(JSON.stringify({ id: ++id, request }) + "\n");
+      const { value } = await lines.next();
+      assert.ok(value, "K1 simulator closed before replying");
+      const result = JSON.parse(value);
+      assert.equal(result.kind, "pacmahs-sim-response");
+      assert.equal(result.id, id);
+      if (expectedError) {
+        assert.match(result.error ?? "", expectedError);
+        assert.equal(result.snapshot, undefined);
+        return;
+      }
+      assert.ok(result.snapshot, result.error);
+      return result.snapshot;
+    }
+    const coords = (robot) => [robot.x, robot.y];
+    const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const initial = await send({ type: "setPaused", paused: true });
+    const read = async () => (await send({ type: "snapshot" })).robots[0];
+    const actor = initial.robots[0];
+    assert.equal(actor.bodyMode, "WALK");
+    assert.equal(actor.bodyModeRevision, 0);
+    let revision = actor.bodyModeRevision;
+    const request = (mode, extra = {}) => ({
+      type: "setBodyMode",
+      id: actor.id,
+      mode,
+      matchEpoch: initial.matchEpoch,
+      expectedGeneration: actor.generation,
+      expectedBodyModeRevision: revision,
+      ...extra,
+    });
+    let currentMode = actor.bodyMode;
+    async function set(mode) {
+      await send(request(mode));
+      // Never use the response to the edit as the source of truth.
+      const current = await read();
+      assert.equal(current.bodyMode, mode);
+      assert.equal(
+        current.bodyModeRevision,
+        revision + Number(mode !== currentMode),
+      );
+      revision = current.bodyModeRevision;
+      currentMode = mode;
+    }
+    await send(
+      {
+        type: "setBodyMode",
+        id: actor.id,
+        mode: "PREP",
+        expectedBodyModeRevision: 0,
+      },
+      /require/,
+    );
+    await send(
+      request("PREP", { matchEpoch: initial.matchEpoch + 1 }),
+      /match changed/,
+    );
+    await send(
+      request("PREP", { expectedGeneration: actor.generation + 1 }),
+      /robot changed/,
+    );
+    await send(request("CUSTOM"), /Unsupported/);
+    await set("WALK");
+    await set("PREP");
+    await send(
+      request("WALK", { expectedBodyModeRevision: 0 }),
+      /mode changed/,
+    );
+    await set("PREP");
+    await set("WALK");
+    await set("DAMP");
+    await set("DAMP");
+    await send(request("WALK"), /not allowed/);
+    assert.equal((await read()).bodyMode, "DAMP");
+    await set("PREP");
+    await set("DAMP");
+    assert.equal((await read()).generation, actor.generation);
+    const added = await send({ type: "addRobot", team: "red", mode: "static" });
+    const staticRobot = added.robots.find((robot) => robot.mode === "static");
+    assert.equal(staticRobot.bodyMode, undefined);
+    await send(
+      request("PREP", {
+        id: staticRobot.id,
+        expectedGeneration: staticRobot.generation,
+      }),
+      /working/,
+    );
+
+    await send({ type: "setPaused", paused: false });
+    async function waitModel(seconds) {
+      const first = await send({ type: "snapshot" });
+      let current = first;
+      for (
+        let tries = 0;
+        current.simTime - first.simTime < seconds && tries < 150;
+        tries++
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        current = await send({ type: "snapshot" });
+      }
+      assert.ok(
+        current.simTime - first.simTime >= seconds,
+        "simulation clock stalled",
+      );
+      return current.robots[0];
+    }
+    const dampFrom = coords(await read());
+    assert.ok(
+      distance(dampFrom, coords(await waitModel(0.7))) < 0.2,
+      "DAMP blocks chase velocity",
+    );
+    await set("PREP");
+    const prepFrom = coords(await read());
+    assert.ok(
+      distance(prepFrom, coords(await waitModel(0.7))) < 0.2,
+      "PREP blocks chase velocity",
+    );
+    await set("WALK");
+    assert.ok(
+      distance(prepFrom, coords(await waitModel(1.7))) > 0.25,
+      "WALK accepts fresh chase velocity",
+    );
+    await send({ type: "resetMatch" });
+    await send(request("DAMP"), /match changed/);
+    child.stdin.end();
+    assert.equal((await closed)[0], 0);
+  },
+);
+
+test(
   "Managed K1 field edits survive real physics steps without a second telemetry source",
   { timeout: 60000 },
   async (t) => {
@@ -176,7 +313,7 @@ test(
     assert.deepEqual(initial.robotCount, { min: 1, max: 6 });
     assert.deepEqual(
       initial.presets.map((p) => p.id),
-      ["kickoff", "defense", "attack"],
+      ["kickoff", "defense", "attack", "blue-attack"],
     );
     assert.equal(initial.robots.length, 1);
     near(initial.ball, 0, 0);
@@ -275,6 +412,27 @@ test(
       working: "all",
     });
     assert.equal(all.robots.length, 6);
+    await send({ type: "setPaused", paused: true });
+    const blueAttack = await send({ type: "applyPreset", id: "blue-attack" });
+    assert.deepEqual(blueAttack.presets.at(-1), {
+      id: "blue-attack",
+      label: "Атака синих",
+    });
+    near(blueAttack.ball, 0.06, 0);
+    for (const [id, x, y, facing] of [
+      ["blue-1", -0.75, 0, 1],
+      ["blue-2", -1.75, 1.6, 1],
+      ["blue-3", -6.45, 0, 1],
+      ["red-1", 3, -0.6, -1],
+      ["red-2", 3.6, 1.6, -1],
+      ["red-3", 6.45, 0, -1],
+    ]) {
+      const player = blueAttack.robots.find((robot) => robot.id === id);
+      near(player, x, y);
+      assert.ok(Math.abs(Math.cos(player.yaw) - facing) < 0.001);
+    }
+    await send({ type: "applyPreset", id: "kickoff" });
+    await send({ type: "setPaused", paused: false });
     const rosterClock = clock;
     let active;
     do {

@@ -1,3 +1,4 @@
+import { k1ControlMarkup } from "./k1-control";
 import { chart } from "./chart";
 import { behaviorMapPanel } from "./behavior-map";
 import type { Panel } from "./layout";
@@ -96,7 +97,8 @@ export function panelContent(
   status: StatusTab,
   snapshot: K1Snapshot | null,
 ): string {
-  if (id === "simulator") return "";
+  if (id === "k1control") return k1ControlMarkup();
+  if (id === "simulator" || id === "audio" || id === "robocup") return "";
   if (id === "behavior") return behaviorMapPanel(demo);
   if (id === "motors") return '<div class="mi"></div>';
   if (id === "joints") {

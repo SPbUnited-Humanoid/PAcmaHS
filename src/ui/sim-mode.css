@@ -222,3 +222,53 @@
   color: var(--warning);
   font-size: 12px;
 }
+
+#simulator-match [hidden] {
+  display: none !important;
+}
+#simulator-match .sim-model-heading {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+#simulator-match .sim-model-help {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+#simulator-match .sim-model-help button {
+  flex: none;
+  padding: 0;
+  width: 23px;
+  min-height: 23px;
+  border-radius: 50%;
+  font-size: 13px;
+}
+#sim-model-tip {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  inset-inline-start: -64px;
+  z-index: 1;
+  width: min(295px, 72vw);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input);
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.sim-model-help:hover #sim-model-tip,
+.sim-model-help:focus-within #sim-model-tip {
+  display: block;
+}
+#simulator-match #sim-model-note {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+#sim-light-match {
+  margin-top: 12px;
+}

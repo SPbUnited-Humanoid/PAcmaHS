@@ -24,7 +24,7 @@ export type K1Snapshot = {
     reason?: string | null;
     source?: string | null;
   };
-  profile?: { id: string; label: string };
+  profile?: K1Profile;
   stockPreviewAtMs?: number;
   simulatorPlayer?: SimulatorPlayer;
   simulatorCameraSession?: number;
@@ -121,3 +121,49 @@ export const connectK1Profile = (
   invoke("k1_connect_pinned", ssh ? { robotId, ssh } : { robotId });
 export const currentK1Snapshot = (): Promise<K1Snapshot> =>
   invoke("k1_get_snapshot");
+
+export type K1AgentInventory = {
+  agents: { id: string; name: string }[];
+  activeAgentId: string | null;
+};
+
+export const readK1Agents = (robotId: string): Promise<K1AgentInventory> =>
+  invoke("k1_read_agents", { robotId });
+
+export type LiveK1Mode = "DAMP" | "PREP" | "WALK" | "SOCCER" | "CUSTOM";
+export type LiveK1Action = "stand" | "wave" | "dance";
+export type LiveK1Status = {
+  mode: LiveK1Mode | null;
+  modes: LiveK1Mode[];
+  actions: LiveK1Action[];
+  walk: boolean;
+  head: boolean;
+};
+export type LiveK1Axes = {
+  walk?: { x: number; y: number; turn: number };
+  head?: { x: number; y: number };
+};
+export type LiveK1Command =
+  | { type: "status" }
+  | { type: "stop"; centerHead?: boolean }
+  | { type: "mode"; mode: LiveK1Mode; expectedMode: LiveK1Mode }
+  | { type: "action"; action: LiveK1Action; expectedMode: LiveK1Mode }
+  | ({ type: "axes"; expectedMode: LiveK1Mode } & LiveK1Axes);
+export type LiveK1Session = {
+  sessionId: string;
+  serial: string;
+  firmware: string;
+  status: LiveK1Status;
+};
+export const openLiveK1 = (
+  robotId: string,
+  ssh?: K1SshRequest,
+): Promise<LiveK1Session> =>
+  invoke("k1_motion_open", ssh ? { robotId, ssh } : { robotId });
+export const exchangeLiveK1 = (
+  sessionId: string,
+  command: LiveK1Command,
+): Promise<{ status: LiveK1Status; accepted: boolean; refusal?: string }> =>
+  invoke("k1_motion_exchange", { sessionId, command });
+export const closeLiveK1 = (sessionId: string): Promise<void> =>
+  invoke("k1_motion_close", { sessionId });

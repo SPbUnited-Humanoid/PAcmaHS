@@ -1,5 +1,7 @@
 export const panels = {
+  k1control: { title: "K1 · Управление", min: [280, 270] },
   simulator: { title: "Поле симулятора", min: [278, 316] },
+  robocup: { title: "RoboCup Demo", min: [300, 235] },
   behavior: { title: "Игровые развилки", min: [300, 240] },
   motors: { title: "Приводы K1", min: [338, 328] },
   joints: { title: "Состояние робота", min: [306, 226] },
@@ -8,11 +10,13 @@ export const panels = {
   head: { title: "Голова", min: [204, 176] },
   battery: { title: "Заряд батареи", min: [278, 156] },
   temperatures: { title: "Температура приводов", min: [290, 156] },
+  audio: { title: "Звуки", min: [290, 204] },
 } as const;
 
 export type Panel = keyof typeof panels;
 
 export const hiddenInSimulator: readonly Panel[] = [
+  "audio",
   "battery",
   "temperatures",
   "motors",

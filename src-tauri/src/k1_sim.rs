@@ -1,5 +1,7 @@
 //! One local, app-owned K1 simulator. Telemetry still uses the read-only
 //! simulator profile; world edits travel only over this child's private stdin.
+#[cfg(unix)]
+mod automation;
 mod build_progress;
 mod runtime;
 pub mod scene;
@@ -36,6 +38,8 @@ pub struct Status {
     session_id: Option<String>,
     message: Option<String>,
     needs_build: bool,
+    #[serde(skip)]
+    read_only: bool,
     build_progress: Option<build_progress::Progress>,
 }
 
@@ -46,6 +50,7 @@ impl Status {
             session_id: None,
             message: message.into(),
             needs_build: false,
+            read_only: false,
             build_progress: None,
         }
     }
@@ -53,6 +58,14 @@ impl Status {
     fn error(error: impl Into<String>) -> Self {
         Self::new(Phase::Error, Some(error.into()))
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ControllerModel {
+    #[default]
+    Light,
+    Snapshot,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -105,9 +118,39 @@ pub enum RobotMode {
     Active,
 }
 
+// These simulator-only modes are not the roster's active/static selector
+// and are not passed to any hardware command interface.
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum BodyMode {
+    Damp,
+    Prep,
+    Walk,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum Request {
+    #[serde(skip_deserializing)]
+    DemoStatus {
+        target: crate::demo_run::Target,
+    },
+    #[serde(skip_deserializing)]
+    DemoStart {
+        target: crate::demo_run::Target,
+        sha: String,
+        source: std::path::PathBuf,
+    },
+    #[serde(skip_deserializing)]
+    DemoStop {
+        target: crate::demo_run::Target,
+        run_id: String,
+    },
     Snapshot {},
     SetTiming {
         #[serde(rename = "cameraFps")]
@@ -145,6 +188,12 @@ pub enum Request {
         id: String,
         mode: RobotMode,
     },
+    SetBodyMode {
+        id: String,
+        mode: BodyMode,
+        #[serde(rename = "expectedBodyModeRevision")]
+        expected_body_mode_revision: u64,
+    },
     MoveRobot {
         id: String,
         x: f64,
@@ -171,6 +220,7 @@ impl Request {
             )
         };
         match self {
+            Self::DemoStatus { .. } | Self::DemoStart { .. } | Self::DemoStop { .. } => false,
             Self::SetTiming {
                 camera_fps,
                 speed_percent,
@@ -198,7 +248,17 @@ impl Request {
             }
             Self::MoveRobot { id, x, y } => robot(id) && x.abs() <= 6.7 && y.abs() <= 4.2,
             Self::MoveBall { x, y } => x.abs() <= 6.85 && y.abs() <= 4.4,
-            Self::ApplyPreset { id } => matches!(id.as_str(), "attack" | "defense" | "kickoff"),
+            Self::ApplyPreset { id } => {
+                matches!(
+                    id.as_str(),
+                    "attack" | "defense" | "kickoff" | "blue-attack"
+                )
+            }
+            Self::SetBodyMode {
+                id,
+                expected_body_mode_revision,
+                ..
+            } => robot(id) && *expected_body_mode_revision <= (1 << 53) - 1,
             Self::RemoveRobot { id } | Self::SetRobotMode { id, .. } | Self::ResetRobot { id } => {
                 robot(id)
             }
@@ -227,7 +287,13 @@ impl FieldRequest {
             return false;
         }
         let unguarded = self.match_epoch.is_none() && self.expected_generation.is_none();
+        if self.requires_owned_session() && (label != "main" || unguarded) {
+            return false;
+        }
         let robot_edit = match &self.action {
+            Request::DemoStatus { .. } | Request::DemoStart { .. } | Request::DemoStop { .. } => {
+                return false;
+            }
             Request::Snapshot {} | Request::Scene3dSnapshot {} => return unguarded,
             Request::SetPaused { .. }
             | Request::SetSpeed { .. }
@@ -242,6 +308,7 @@ impl FieldRequest {
             | Request::MoveRobot { .. }
             | Request::ResetRobot { .. }
             | Request::SetRobotMode { .. }
+            | Request::SetBodyMode { .. }
             | Request::RemoveRobot { .. } => true,
         };
         // The original 2D field sends unversioned commands.
@@ -254,6 +321,10 @@ impl FieldRequest {
                 None => !robot_edit,
                 _ => false,
             }
+    }
+
+    fn requires_owned_session(&self) -> bool {
+        matches!(self.action, Request::SetBodyMode { .. })
     }
 
     #[cfg(test)]
@@ -313,7 +384,7 @@ impl Simulator {
         if !config.valid() {
             return Status::error("Такой состав не подходит для выбранного формата матча.");
         }
-        self.launch(move |session| runtime::run(session, prepare, config))
+        self.launch(move |session| runtime::run(session, prepare, config, false))
     }
 
     fn launch(
@@ -339,6 +410,7 @@ impl Simulator {
             cancel: cancel.clone(),
             calls: receiver,
             cleanup: self.cleanup.clone(),
+            read_only: false,
         };
         match thread::Builder::new()
             .name("k1-simulator".into())
@@ -363,6 +435,10 @@ impl Simulator {
 
     pub fn stop(&self) -> Status {
         let mut slot = self.worker.write().unwrap_or_else(|e| e.into_inner());
+        self.stop_worker(&mut slot)
+    }
+
+    fn stop_worker(&self, slot: &mut Option<Worker>) -> Status {
         if let Some(task) = slot.take() {
             task.cancel.store(true, Ordering::Release);
             let active = {
@@ -416,6 +492,18 @@ impl Simulator {
         if !request.valid(label) {
             return Err("Недопустимая команда поля.".into());
         }
+        self.enqueue_bound(label, session_id, request)
+    }
+
+    fn enqueue_bound(
+        &self,
+        label: &str,
+        session_id: Option<&str>,
+        request: FieldRequest,
+    ) -> Result<oneshot::Receiver<Result<Value, String>>, String> {
+        if request.requires_owned_session() && session_id.is_none() {
+            return Err("Для смены виртуального режима нужна сессия своего симулятора.".into());
+        }
         let (reply, result) = oneshot::channel();
         // Check the binding under the same lock used to choose the sender:
         // a stop/restart cannot route a stale edit to a replacement worker.
@@ -438,6 +526,27 @@ impl Simulator {
             })
             .map_err(|_| "Симулятор занят, повтори команду.")?;
         Ok(result)
+    }
+
+    pub(crate) async fn demo_request(
+        &self,
+        session_id: &str,
+        action: Request,
+    ) -> Result<Value, String> {
+        let result = self.enqueue_bound(
+            "main",
+            Some(session_id),
+            FieldRequest {
+                action,
+                match_epoch: None,
+                expected_generation: None,
+            },
+        )?;
+        let response = tokio::time::timeout(REQUEST_TIMEOUT, result).await;
+        scene::check_request("main", Some(session_id), &self.status())?;
+        response
+            .map_err(|_| "Симулятор не ответил вовремя.")?
+            .map_err(|_| OFFLINE)?
     }
 
     async fn request_from(
@@ -467,12 +576,21 @@ pub fn k1_sim_start(
     updates: State<'_, crate::app_update::Updates>,
     prepare: Option<bool>,
     match_config: Option<MatchConfig>,
+    controller_model: Option<ControllerModel>,
 ) -> Status {
     let gate = updates.installing.lock();
     if let Ok(installing) = gate
         && !*installing
     {
-        return sim.start(prepare.unwrap_or(false), match_config.unwrap_or_default());
+        let prepare = prepare.unwrap_or(false);
+        let config = match_config.unwrap_or_default();
+        if controller_model == Some(ControllerModel::Snapshot) {
+            if config != MatchConfig::default() {
+                return Status::error("Модель с кодом K1 пока поддерживает только одного робота.");
+            }
+            return sim.launch(move |session| runtime::run(session, prepare, config, true));
+        }
+        return sim.start(prepare, config);
     }
     Status::error("Дождись завершения обновления приложения.")
 }

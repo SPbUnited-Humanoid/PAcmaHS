@@ -105,6 +105,7 @@ fn scene_mutations_must_target_the_observed_match_and_player_incarnation() {
         json!({"type":"addRobot","team":"blue","mode":"active"}),
         json!({"type":"moveBall","x":0.0,"y":0.0}),
         json!({"type":"applyPreset","id":"kickoff"}),
+        json!({"type":"applyPreset","id":"blue-attack"}),
         json!({"type":"applyForce","id":"ball","fx":0.0,"fy":0.0,"fz":0.0}),
         json!({"type":"rotateRobot","id":"red-1","yaw":0.0}),
         json!({"type":"applyForce","id":"red-1","fx":1.0,"fy":0.0,"fz":0.0}),
@@ -140,6 +141,54 @@ fn scene_mutations_must_target_the_observed_match_and_player_incarnation() {
         json!({"type":"removeRobot","id":"blue-1","expectedGeneration":12}),
     ] {
         assert!(!serde_json::from_value::<FieldRequest>(input).is_ok_and(|r| r.valid(&scene)));
+    }
+}
+
+#[test]
+fn body_mode_never_uses_legacy_unbound_field_ipc() {
+    for mode in ["DAMP", "PREP", "WALK"] {
+        let data = json!({
+            "type":"setBodyMode","id":"blue-1","mode": mode,
+            "matchEpoch":0,"expectedGeneration":1,"expectedBodyModeRevision":0
+        });
+        let parse = |value: Value| serde_json::from_value::<FieldRequest>(value);
+        let request = parse(data.clone()).unwrap();
+        assert!(request.valid("main"));
+        assert!(!request.valid(&format!("simulator-3d-{}", Uuid::new_v4())));
+        assert_eq!(serde_json::to_value(request).unwrap(), data);
+        for key in ["matchEpoch", "expectedGeneration"] {
+            let mut missing = data.clone();
+            missing.as_object_mut().unwrap().remove(key);
+            assert!(!parse(missing).unwrap().valid("main"));
+        }
+        let mut missing_revision = data.clone();
+        missing_revision
+            .as_object_mut()
+            .unwrap()
+            .remove("expectedBodyModeRevision");
+        assert!(parse(missing_revision).is_err());
+        let mut invalid_revision = data.clone();
+        invalid_revision["expectedBodyModeRevision"] = json!(9007199254740992u64);
+        assert!(!parse(invalid_revision).unwrap().valid("main"));
+        let sim = Simulator::default();
+        assert!(
+            sim.enqueue("main", None, parse(data.clone()).unwrap())
+                .unwrap_err()
+                .contains("сессия")
+        );
+        assert!(
+            sim.enqueue("main", Some("elsewhere"), parse(data).unwrap())
+                .is_err()
+        );
+    }
+    for value in [
+        json!({"type":"setBodyMode","id":"blue-1","mode":"CUSTOM"}),
+        json!({"type":"setBodyMode","id":"blue-1","mode":"active"}),
+        json!({"type":"setBodyMode","id":"blue-1","mode":"PREP","host":"remote"}),
+        json!({"type":"setBodyMode","id":"10.0.0.1","mode":"PREP"}),
+        json!({"type":"setBodyMode","id":"blue-1","mode":"PREP","matchEpoch":0,"expectedGeneration":0}),
+    ] {
+        assert!(!serde_json::from_value::<FieldRequest>(value).is_ok_and(|r| r.valid("main")));
     }
 }
 
@@ -527,6 +576,7 @@ esac
         cancel: Default::default(),
         calls: mpsc::channel().1,
         cleanup: Default::default(),
+        read_only: false,
     };
     let status = rt.prepare(&session, false, &dir).unwrap_err();
     assert!(status.needs_build);
@@ -663,7 +713,7 @@ async fn managed_telemetry_and_world() {
     let unavailable = tempfile::tempdir().unwrap();
     let (docker, id) = {
         let mut ticket = lock(&sim.cleanup.0);
-        let owned = ticket.as_mut().unwrap();
+        let owned = ticket.first_mut().unwrap();
         let id = owned.lookup().unwrap().expect("missing live session label");
         let binary = std::mem::replace(
             &mut owned.runtime.docker,
@@ -676,7 +726,7 @@ async fn managed_telemetry_and_world() {
     assert!(sim.active());
     {
         let mut ticket = lock(&sim.cleanup.0);
-        let owned = ticket.as_mut().unwrap();
+        let owned = ticket.first_mut().unwrap();
         owned.runtime.docker = docker;
         assert_eq!(
             owned.id.as_ref(),
@@ -723,6 +773,48 @@ async fn managed_telemetry_and_world() {
         r["generation"].as_u64().unwrap() > 0 && !r["links"].as_object().unwrap().is_empty()
     }));
     let target = &scene["robots"][0];
+    let virtual_body = |mode: &str, revision: u64| {
+        json!({
+            "type":"setBodyMode","id":target["id"],"mode":mode,
+            "matchEpoch":epoch,"expectedGeneration":target["generation"],
+            "expectedBodyModeRevision":revision
+        })
+    };
+    let parse = |input| serde_json::from_value(input).unwrap();
+    let main = |input| sim.request_from("main", Some(&id), parse(input));
+    assert!(
+        sim.request_from("main", None, parse(virtual_body("DAMP", 0)))
+            .await
+            .is_err()
+    );
+    assert!(
+        sim.request_from("main", Some("elsewhere"), parse(virtual_body("DAMP", 0)))
+            .await
+            .is_err()
+    );
+    assert!(send(virtual_body("DAMP", 0)).await.is_err());
+    main(virtual_body("DAMP", 0)).await.unwrap();
+    let observed = main(json!({"type":"snapshot"})).await.unwrap();
+    assert_eq!(observed["robots"][0]["bodyMode"], "DAMP");
+    assert_eq!(observed["robots"][0]["bodyModeRevision"], 1);
+    assert_eq!(observed["simTime"], field["simTime"]);
+    assert!(
+        main(virtual_body("PREP", 0))
+            .await
+            .unwrap_err()
+            .contains("mode changed")
+    );
+    assert!(
+        main(virtual_body("WALK", 1))
+            .await
+            .unwrap_err()
+            .contains("not allowed")
+    );
+    main(virtual_body("PREP", 1)).await.unwrap();
+    assert_eq!(
+        main(json!({"type":"snapshot"})).await.unwrap()["robots"][0]["bodyMode"],
+        "PREP"
+    );
     let stale = json!({
         "type":"removeRobot", "id":target["id"], "matchEpoch":epoch,
         "expectedGeneration":target["generation"].as_u64().unwrap() + 1
@@ -876,4 +968,26 @@ esac
         assert!(calls.contains(&format!("rm -f {ID}")));
         assert!(calls.contains(&format!("id={ID}")));
     }
+}
+
+#[tokio::test]
+async fn snapshot_runtime_refuses_field_edits() {
+    let sim = Simulator::default();
+    sim.launch(|mut session| {
+        session.read_only = true;
+        serve(
+            &session,
+            fake_program("console.log('K1-SIM mine'); process.stdin.resume()"),
+            "mine",
+        )
+    });
+    wait_for(&sim, Phase::Running);
+    assert!(sim.status().session_id.is_none());
+    assert_eq!(
+        sim.request(Request::MoveBall { x: 1.0, y: 1.0 })
+            .await
+            .unwrap_err(),
+        "Поле и 3D доступны в облегчённой модели."
+    );
+    assert_eq!(sim.stop().phase, Phase::Stopped);
 }

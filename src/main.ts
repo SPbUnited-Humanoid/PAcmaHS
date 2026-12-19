@@ -1,7 +1,17 @@
+import { bindK1Control } from "./k1-control";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  mountAudioPanel,
+  type AudioAction,
+  type AudioProgress,
+  type AudioState,
+} from "./ui/audio-panel";
 import { initializeAppearance } from "./ui/appearance";
 import { shellMarkup } from "./ui/shell";
 import { createPanelFrame } from "./ui/panel-frame";
 import "./workspace.css";
+import { bindDemoPanel } from "./ui/demo-panel";
 import { bindSimulator } from "./ui/sim-mode";
 import { dockAutoScroll } from "./dock-auto-scroll";
 import "./dock-rails.css";
@@ -16,6 +26,7 @@ import { renderLiveCamera } from "./live-camera";
 import { SimulatorCameraFeed, type SimulatorCameraView } from "./sim-camera";
 import { startAppUpdates } from "./app-update";
 import { watchDualSense } from "./dualsense";
+import { createLiveK1Control } from "./k1-live-control";
 import {
   animateDockPanel,
   asDockTransform,
@@ -173,6 +184,28 @@ let liveEpoch = 0;
 let liveTimer: number | undefined;
 let sampleExpiry: number | undefined;
 let sessionMessage = "";
+const k1ControlViews = new WeakMap<
+  HTMLElement,
+  (snapshot: K1Snapshot | null) => void
+>();
+const liveK1Control = createLiveK1Control({
+  target: () =>
+    !demo &&
+    snapshot?.connection.source === "stock_sdk" &&
+    snapshot.connection.status === "connected" &&
+    snapshot.profile?.canPrepareBridges
+      ? snapshot.profile
+      : undefined,
+  panel: () => panelElements.get("k1control"),
+  joystick: (kind) => panelElements.get(kind),
+  cancelGestures: () => finishJoystickGestures(canvas),
+  render: () => {
+    const panel = panelElements.get("k1control");
+    if (panel) k1ControlViews.get(panel)?.(snapshot);
+  },
+  confirm: confirmChange,
+  credentials: askForMotionSsh,
+});
 const motorsView = new WeakMap<
   HTMLElement,
   (snapshot: K1Snapshot | null) => void
@@ -479,6 +512,7 @@ const sshSubmit = element<HTMLButtonElement>("k1-ssh-submit");
 const sshCancel = element<HTMLButtonElement>("k1-ssh-cancel");
 let sshTarget: string | undefined;
 let sshSwitchEpoch: number | undefined;
+let motionSshResult: ((request?: K1SshRequest) => void) | undefined;
 const robotList = element("k1-robots");
 const newDialog = element<HTMLDialogElement>("k1-new-dialog");
 const newForm = element<HTMLFormElement>("k1-new-form");
@@ -818,12 +852,22 @@ function askForSsh(id: string, username: string, message: string) {
   element("k1-ssh-target").textContent = listedLabels.get(id) ?? id;
   if (!sshDialog.open) sshDialog.showModal();
 }
+function askForMotionSsh(id: string, username: string, message: string) {
+  if (sshDialog.open || demoButton.disabled) return Promise.resolve(undefined);
+  return new Promise<K1SshRequest | undefined>((resolve) => {
+    motionSshResult = resolve;
+    askForSsh(id, username, message);
+  });
+}
 sshDialog.addEventListener("cancel", (event) => {
   if (demoButton.disabled) event.preventDefault();
 });
 sshDialog.addEventListener("close", () => {
   sshTarget = undefined;
   sshPassword.value = "";
+  const resolve = motionSshResult;
+  motionSshResult = undefined;
+  resolve?.();
 });
 sshCancel.addEventListener("click", () => {
   if (!demoButton.disabled) sshDialog.close();
@@ -927,6 +971,10 @@ function applyLive(next: K1Snapshot | null): void {
     };
   }
   snapshot = next;
+  liveK1Control.update();
+  const control = panelElements.get("k1control");
+  if (control) k1ControlViews.get(control)?.(next);
+  syncAudioPanel();
   simCamera.update(next?.simulatorCameraSession, next?.simulatorPlayer);
   simulator.telemetry(
     !!next &&
@@ -935,6 +983,7 @@ function applyLive(next: K1Snapshot | null): void {
         (next.connection.status === "connecting" && !!next.simulatorPlayer)),
   );
   updateBridgeForm();
+  updateDemoSource();
   const now = Date.now();
   liveBatteryHistory.update(next, now);
   liveTemperatureHistory.update(next, now);
@@ -991,6 +1040,7 @@ function leaveDisplayedSource(): void {
   demo = false;
   demoButton.setAttribute("aria-pressed", "false");
   if (wasDemo) {
+    disposeAudioPanel();
     panelElements.clear();
     snapshot = null;
     draw();
@@ -1365,13 +1415,20 @@ sshConnect.addEventListener(
 sshForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!sshTarget || demoButton.disabled || !sshPassword.value) return;
-  const password = sshPassword.value;
-  sshPassword.value = "";
-  void startK1(sshTarget, {
+  const request: K1SshRequest = {
     kind: "password",
     username: sshUser.value.trim(),
-    password,
-  });
+    password: sshPassword.value,
+  };
+  sshPassword.value = "";
+  if (motionSshResult) {
+    const resolve = motionSshResult;
+    motionSshResult = undefined;
+    sshDialog.close();
+    resolve(request);
+    return;
+  }
+  void startK1(sshTarget, request);
 });
 
 const simulator = bindSimulator({
@@ -1383,11 +1440,33 @@ const simulator = bindSimulator({
   connect: () => startK1(null),
   clear: leaveDisplayedSource,
   refreshTelemetry: () => applyLive(snapshot),
+  demoSourceChanged: () => queueMicrotask(updateDemoSource),
   status: sessionStatus,
   palette: setSimulator,
   dashboard: () => switchPage("dashboard"),
   workspace: setSimulatorWorkspace,
 });
+
+const demoRepository = bindDemoPanel(() => simulator.demoTarget());
+function updateDemoSource() {
+  const simulated =
+    snapshot?.connection.source === "simulator" && !snapshot.profile;
+  if (simulated || simulator.demoSession !== null) {
+    demoRepository.setSource({
+      kind: "sim",
+      session: simulator.demoSession,
+      playerId: simulator.demoPlayer ?? snapshot?.simulatorPlayer?.id,
+      ...simulator.demoWorldIdentity,
+    });
+  } else if (
+    snapshot?.profile &&
+    ["connected", "connecting"].includes(snapshot.connection.status)
+  ) {
+    demoRepository.setSource({ kind: "robot", ...snapshot.profile });
+  } else {
+    demoRepository.setSource({ kind: "offline" });
+  }
+}
 
 disconnect.addEventListener("click", () => void setDemo(false));
 
@@ -1400,6 +1479,7 @@ function switchPage(page: string): void {
   if (page === "behavior-map") bindBehaviorMap(element(page));
   for (const id of ["dashboard", "behavior-map"])
     element(id).hidden = id !== page;
+  liveK1Control.update();
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "[data-page]",
   )) {
@@ -1423,7 +1503,9 @@ async function setDemo(on: boolean): Promise<void> {
     snapshot = on ? next : null;
     demo = on;
     disconnect.hidden = !on;
+    disposeAudioPanel();
     panelElements.clear();
+    updateDemoSource();
     demoButton.setAttribute("aria-pressed", String(on));
     const charge = valueOf(snapshot?.battery)?.percent;
     sessionStatus(
@@ -1796,6 +1878,190 @@ function beginDockDrag(
   canvas.addEventListener("lostpointercapture", cancel);
 }
 
+function currentAudioRobot() {
+  const target = snapshot?.profile;
+  if (
+    demo ||
+    snapshot?.connection.source !== "stock_sdk" ||
+    snapshot.connection.status !== "connected" ||
+    !target
+  )
+    return null;
+  return { id: target.id, label: target.label, epoch: liveEpoch };
+}
+
+type AudioRobot = NonNullable<ReturnType<typeof currentAudioRobot>>;
+let audioView: ReturnType<typeof mountAudioPanel> | undefined;
+let audioCredentials:
+  | { dialog: HTMLDialogElement; target: AudioRobot; operationId?: string }
+  | undefined;
+
+function sameAudioRobot(target: AudioRobot): boolean {
+  const next = currentAudioRobot();
+  return next?.id === target.id && next.epoch === target.epoch;
+}
+function syncAudioPanel() {
+  const target = currentAudioRobot();
+  if (audioCredentials && !sameAudioRobot(audioCredentials.target))
+    audioCredentials.dialog.close();
+  audioView?.setConnected(
+    !!target,
+    target ? target.id + ":" + target.epoch : undefined,
+  );
+}
+
+async function invokeAudio(action: AudioAction, operationId?: string) {
+  const target = currentAudioRobot();
+  if (!target)
+    throw { kind: "connection", message: "Подключи физического Booster K1." };
+  const state = await invoke<AudioState>("k1_audio", {
+    robotId: target.id,
+    action,
+    ...(operationId ? { operationId } : {}),
+  });
+  if (!sameAudioRobot(target))
+    throw { kind: "connection", message: "Подключение K1 изменилось." };
+  return state;
+}
+
+function requestAudioCredentials(
+  action: AudioAction,
+  cause: unknown,
+  operationId?: string,
+): Promise<AudioState> {
+  const target = currentAudioRobot();
+  if (
+    (action.type !== "install" &&
+      action.type !== "connect" &&
+      action.type !== "update") ||
+    !target ||
+    document.querySelector("dialog[open]")
+  )
+    return Promise.reject(cause);
+  const credentials = cause as { username?: string; message?: string };
+  return new Promise((resolve, reject) => {
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("aria-label", "SSH для модуля звуков");
+    const install = action.type === "install" || action.type === "update";
+    const submitLabel =
+      action.type === "update"
+        ? "Обновить"
+        : install
+          ? "Установить"
+          : "Подключиться";
+    dialog.innerHTML = `<form>
+      <h2>SSH для модуля звуков</h2><p data-target></p>
+      <label>Имя пользователя <input name="username" autocomplete="username" required maxlength="32"></label>
+      <label>Пароль <input type="password" name="password" autocomplete="current-password" maxlength="256" required></label>
+      <p role="alert"></p>
+      <p data-audio-ssh-progress role="status" hidden></p>
+      <div><button type="button" data-cancel>Отмена</button><button type="submit" class="primary">${submitLabel}</button></div>
+    </form>`;
+    const form = dialog.querySelector("form")!;
+    const user = form.querySelector<HTMLInputElement>('[name="username"]')!;
+    const password = form.querySelector<HTMLInputElement>('[name="password"]')!;
+    const submit = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
+    const cancel = form.querySelector<HTMLButtonElement>("[data-cancel]")!;
+    const error = form.querySelector<HTMLElement>('[role="alert"]')!;
+    dialog.querySelector("[data-target]")!.textContent = target.label;
+    user.value = credentials.username || "booster";
+    error.textContent = credentials.message ?? "";
+    let accepted = false;
+    audioCredentials = { dialog, target, operationId };
+    dialog.addEventListener(
+      "close",
+      () => {
+        password.value = "";
+        if (audioCredentials?.dialog === dialog) audioCredentials = undefined;
+        dialog.remove();
+        if (!accepted) reject(new Error("Установка отменена."));
+      },
+      { once: true },
+    );
+    cancel.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("cancel", (event) => {
+      if (submit.disabled) event.preventDefault();
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (submit.disabled || !sameAudioRobot(target)) return;
+      const ssh = {
+        kind: "password",
+        username: user.value.trim(),
+        password: password.value,
+      };
+      password.value = "";
+      submit.disabled =
+        cancel.disabled =
+        user.disabled =
+        password.disabled =
+          true;
+      submit.textContent = install ? "Устанавливаю…" : "Подключаюсь…";
+      error.textContent = "";
+      const progress = dialog.querySelector<HTMLElement>(
+        "[data-audio-ssh-progress]",
+      )!;
+      progress.hidden = !operationId;
+      progress.textContent = operationId ? "Подготовка…" : "";
+      void invoke<AudioState>("k1_audio", {
+        robotId: target.id,
+        action,
+        ssh,
+        ...(operationId ? { operationId } : {}),
+      })
+        .then((state) => {
+          if (!dialog.open || !sameAudioRobot(target)) return;
+          accepted = true;
+          resolve(state);
+          dialog.close();
+        })
+        .catch((failure: unknown) => {
+          if (!dialog.open || !sameAudioRobot(target)) return;
+          if (
+            !install &&
+            typeof failure === "object" &&
+            failure &&
+            "kind" in failure &&
+            (failure.kind === "not_installed" ||
+              failure.kind === "version_mismatch")
+          ) {
+            accepted = true;
+            reject(failure);
+            dialog.close();
+            return;
+          }
+          error.textContent =
+            typeof failure === "object" && failure && "message" in failure
+              ? String(failure.message)
+              : "Не удалось подключиться к аудиомодулю.";
+          progress.hidden = true;
+          password.focus();
+        })
+        .finally(() => {
+          submit.disabled =
+            cancel.disabled =
+            user.disabled =
+            password.disabled =
+              false;
+          submit.textContent = submitLabel;
+          if (dialog.open) password.focus();
+        });
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    password.focus();
+  });
+}
+
+let audioProgressUnlisten: (() => void) | undefined;
+function disposeAudioPanel() {
+  audioProgressUnlisten?.();
+  audioProgressUnlisten = undefined;
+  audioCredentials?.dialog.close();
+  audioView?.dispose();
+  audioView = undefined;
+}
+
 function renderPanel(id: Panel): HTMLElement {
   const existing = panelElements.get(id);
   if (existing) return existing;
@@ -1806,13 +2072,91 @@ function renderPanel(id: Panel): HTMLElement {
   );
   if (id === "simulator")
     card.querySelector(".panel-content")!.append(simulator.panel);
+  if (id === "robocup")
+    card.querySelector(".panel-content")!.append(demoRepository.view);
+  if (id === "audio") {
+    disposeAudioPanel();
+    audioView = mountAudioPanel(
+      card.querySelector<HTMLElement>(".panel-content")!,
+      {
+        invoke: invokeAudio,
+        requestCredentials: requestAudioCredentials,
+      },
+    );
+    const mounted = audioView;
+    void listen<AudioProgress & { robotId: string }>(
+      "k1-audio-progress",
+      ({ payload }) => {
+        if (
+          audioView === mounted &&
+          currentAudioRobot()?.id === payload.robotId
+        )
+          mounted.setProgress(payload);
+        const prompt = audioCredentials;
+        if (
+          prompt?.dialog.open &&
+          prompt.operationId === payload.operationId &&
+          prompt.target.id === payload.robotId &&
+          sameAudioRobot(prompt.target)
+        ) {
+          const label = prompt.dialog.querySelector<HTMLElement>(
+            "[data-audio-ssh-progress]",
+          );
+          if (label) {
+            label.hidden = false;
+            const stage =
+              payload.stage === "finishing"
+                ? "Проверка и сохранение…"
+                : payload.stage === "uploading"
+                  ? "Передача…"
+                  : "Подготовка…";
+            label.textContent =
+              payload.total > 0
+                ? `${stage} ${payload.received.toLocaleString("ru-RU")} / ${payload.total.toLocaleString("ru-RU")} байт`
+                : stage;
+          }
+        }
+      },
+    )
+      .then((unlisten) => {
+        if (audioView !== mounted) unlisten();
+        else audioProgressUnlisten = unlisten;
+      })
+      .catch(() => undefined);
+    syncAudioPanel();
+  }
   if (id === "camera") renderLiveCamera(card, snapshot, simCamera.view);
+  if (id === "k1control") {
+    const update = bindK1Control(
+      card.querySelector<HTMLElement>("[data-k1-control]")!,
+      demo,
+      () => simulator.bodyModeSession(),
+      liveK1Control,
+    );
+    k1ControlViews.set(card, update);
+    update(snapshot);
+  }
   if (id === "motors")
     motorsView.set(
       card,
       bindMotors(card.querySelector<HTMLElement>(".mi")!, demo, snapshot),
     );
-  bindJoystick(card);
+  bindJoystick(card, () => {
+    if (liveK1Control.active()) {
+      const state = liveK1Control.status();
+      if (id === "motion" && !state?.walk)
+        notice("Ходьба недоступна в текущем состоянии K1.");
+      if (id === "head" && !state?.head)
+        notice("Управление головой недоступно в текущем состоянии K1.");
+      return;
+    }
+    if (
+      !demo &&
+      snapshot?.connection.status === "connected" &&
+      snapshot.profile
+    )
+      notice("Джойстик работает только на экране. Команда K1 не отправлена.");
+  });
   repaintHistory(id, card);
   handle.addEventListener("pointerdown", (event) =>
     beginDockDrag(event, id, card),
@@ -1933,7 +2277,9 @@ function draw(): void {
   canvas.dataset.compact = String(compact);
   canvas.classList.toggle("empty", !workspace.active);
   if (!workspace.active) {
+    disposeAudioPanel();
     panelElements.clear();
+    liveK1Control.update();
     canvas.style.minWidth = "";
     canvas.style.minHeight = "";
     canvas.textContent =
@@ -1948,8 +2294,14 @@ function draw(): void {
   }
   const visible = compact && compactTree ? compactTree : workspace.active;
   mountDockLayout(visible, compact);
-  for (const [id, card] of panelElements)
-    if (!canvas.contains(card)) panelElements.delete(id);
+  updateDemoSource();
+  for (const [id, card] of panelElements) {
+    if (!canvas.contains(card)) {
+      if (id === "audio") disposeAudioPanel();
+      panelElements.delete(id);
+    }
+  }
+  liveK1Control.update();
   simulator.refreshField();
   simCamera.refresh();
 }
@@ -1977,9 +2329,11 @@ function mountDockLayout(
 }
 
 function snapshotDockScroll(root: HTMLElement) {
-  return [...root.querySelectorAll<HTMLElement>(".table-scroll")].map(
-    (el) => [el, el.scrollTop, el.scrollLeft] as const,
-  );
+  return [
+    ...root.querySelectorAll<HTMLElement>(
+      ".table-scroll, .robocup-panel, .robocup-commits",
+    ),
+  ].map((el) => [el, el.scrollTop, el.scrollLeft] as const);
 }
 function restoreDockScroll(scrollers: ReturnType<typeof snapshotDockScroll>) {
   for (const [el, top, left] of scrollers)

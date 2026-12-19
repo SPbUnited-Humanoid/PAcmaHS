@@ -1016,3 +1016,36 @@ test("the 3D button uses only the owned running session and never starts another
   await page.locator("#simulator-stop").click();
   await button.waitFor({ state: "hidden" });
 });
+
+test("K1 snapshot mode has accessible help and requests a single robot", async (t) => {
+  const page = await openDialog(t);
+  const help = page.getByRole("button", { name: "Чем отличаются модели" });
+  await help.hover();
+  await page.getByRole("tooltip").waitFor();
+  assert.match(await page.getByRole("tooltip").textContent(), /MuJoCo/);
+  await choice(page, "Формат", "3 на 3").click();
+  await choice(page, "Модель", "Реальная · код K1").click();
+  assert.equal(await page.locator("#sim-formats").isVisible(), false);
+  await page.locator("#sim-model-note").waitFor();
+  await choice(page, "Модель", "Облегчённая").click();
+  assert.equal(
+    await choice(page, "Формат", "3 на 3").getAttribute("aria-pressed"),
+    "true",
+  );
+  await choice(page, "Модель", "Реальная · код K1").click();
+  await page.locator("#simulator-start").click();
+  await page.waitForFunction(() =>
+    window.calls.some(([m]) => m === "k1_sim_start"),
+  );
+  assert.deepEqual(await launches(page), [
+    {
+      matchConfig: { format: "solo", working: "one" },
+      controllerModel: "snapshot",
+    },
+  ]);
+  await page.evaluate(() => (window.phase = "running"));
+  await page.locator("html[data-simulator]").waitFor();
+  assert.equal(await page.locator("#simulator-panel").isVisible(), false);
+  await page.locator("#simulator-stop").click();
+  await stopped(page);
+});
