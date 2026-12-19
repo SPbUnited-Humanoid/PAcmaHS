@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_update;
+#[cfg(unix)]
+mod automation_api;
 mod demo_deploy;
 mod demo_repo;
 mod demo_run;
@@ -363,6 +365,8 @@ fn main() {
             }
             layout_menu::install(app)?;
             app.state::<DualSense>().start();
+            #[cfg(unix)]
+            automation_api::setup(app.handle());
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -410,6 +414,8 @@ fn main() {
                 k1_sim::scene::close_views(app);
             }
             if main_closed || matches!(event, RunEvent::Exit) {
+                #[cfg(unix)]
+                automation_api::shutdown(app);
                 app.state::<k1_sim::Simulator>().shutdown();
                 app.state::<K1Core>().disconnect();
             }

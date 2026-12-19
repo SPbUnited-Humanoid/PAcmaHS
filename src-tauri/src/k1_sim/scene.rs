@@ -84,7 +84,7 @@ pub fn close_views(app: &AppHandle) {
     }
 }
 
-pub(super) fn close_match(app: &AppHandle, id: &str) {
+pub(crate) fn close_match(app: &AppHandle, id: &str) {
     if let Some(view) = app.get_webview_window(&format!("{PREFIX}{id}")) {
         let _ = view.destroy();
     }

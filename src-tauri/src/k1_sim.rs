@@ -1,5 +1,7 @@
 //! One local, app-owned K1 simulator. Telemetry still uses the read-only
 //! simulator profile; world edits travel only over this child's private stdin.
+#[cfg(unix)]
+mod automation;
 mod build_progress;
 mod runtime;
 pub mod scene;
@@ -404,6 +406,10 @@ impl Simulator {
 
     pub fn stop(&self) -> Status {
         let mut slot = self.worker.write().unwrap_or_else(|e| e.into_inner());
+        self.stop_worker(&mut slot)
+    }
+
+    fn stop_worker(&self, slot: &mut Option<Worker>) -> Status {
         if let Some(task) = slot.take() {
             task.cancel.store(true, Ordering::Release);
             let active = {
