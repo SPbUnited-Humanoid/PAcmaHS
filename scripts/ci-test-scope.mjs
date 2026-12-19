@@ -19,7 +19,8 @@ const browserSections = ["ui", ...rustSections];
 export function testScope(name) {
   if (/^(k1-sim|sim[-3]|world\.)/.test(name)) return "sim";
   if (/^(dualsense|k1-joystick)/.test(name)) return "dualsense";
-  if (/^k1-(bootstrap|profile|live-preview)/.test(name)) return "k1";
+  if (/^k1-(audio|bootstrap|control|profile|live-preview)/.test(name))
+    return "k1";
   if (/^(app-update|release-|update-release)/.test(name)) return "release";
   if (/^(installer-|webview-doctor)/.test(name)) return "installer";
   if (
@@ -32,13 +33,19 @@ export function testScope(name) {
   return all; // New or cross-cutting test files are never silently dropped.
 }
 
+function testScopes(name) {
+  // The K1 panel and the managed simulator both feed this browser regression.
+  if (name === "k1-control-simulator.browser.mjs") return ["k1", "sim"];
+  return [testScope(name)];
+}
+
 export function changedScopes(paths) {
   const relevant = new Set();
   for (const path of paths) {
     if (/\.md$/i.test(path)) continue;
     let scopes;
     if (/^tests\/[^/]+\.(test|browser)\.mjs$/.test(path))
-      scopes = [testScope(path.slice("tests/".length))];
+      scopes = testScopes(path.slice("tests/".length));
     else if (/^tests\/browser-fixture\.mjs$/.test(path)) scopes = [all];
     else if (/^src\/.*-LICENSE\.txt$/.test(path)) scopes = ["installer"];
     else if (path === "src/ui/sim-mode.ts") scopes = ["ui", "sim"];
@@ -55,7 +62,9 @@ export function changedScopes(paths) {
     )
       scopes = ["dualsense"];
     else if (
-      /^src-tauri\/src\/k1_(?:bootstrap|credentials|start_bridges)/.test(path)
+      /^(?:robot\/k1-audio\/|src\/(?:ui\/audio-panel|k1-control)\.|src-tauri\/src\/k1_(?:audio|bootstrap|credentials|start_bridges|velocity))/.test(
+        path,
+      )
     )
       scopes = ["k1"];
     else if (
@@ -311,13 +320,16 @@ export function scopedFiles(names, kind, scopes) {
   const suffix = kind === "unit" ? ".test.mjs" : ".browser.mjs";
   return names
     .filter((name) => {
-      const section = testScope(name);
+      const sections = testScopes(name);
       return (
         name.endsWith(suffix) &&
         (scopes.includes(all) ||
-          section === all ||
-          scopes.includes(section) ||
-          (section === "ui" && scopes.includes("nativeUi")))
+          sections.some(
+            (section) =>
+              section === all ||
+              scopes.includes(section) ||
+              (section === "ui" && scopes.includes("nativeUi")),
+          ))
       );
     })
     .sort();
@@ -338,6 +350,7 @@ export function rustSuites(scopes) {
   if (scopes.includes("k1")) {
     suites.push(
       ["--lib", "k1::"],
+      ["--lib", "k1_velocity::"],
       ["--bin", "pacmahs", "k1_"],
       ["--test", "k1_contract"],
     );

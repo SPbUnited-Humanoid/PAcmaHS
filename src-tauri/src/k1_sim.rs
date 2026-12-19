@@ -118,6 +118,16 @@ pub enum RobotMode {
     Active,
 }
 
+// These simulator-only modes are not the roster's active/static selector
+// and are not passed to any hardware command interface.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum BodyMode {
+    Damp,
+    Prep,
+    Walk,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(
     tag = "type",
@@ -177,6 +187,12 @@ pub enum Request {
     SetRobotMode {
         id: String,
         mode: RobotMode,
+    },
+    SetBodyMode {
+        id: String,
+        mode: BodyMode,
+        #[serde(rename = "expectedBodyModeRevision")]
+        expected_body_mode_revision: u64,
     },
     MoveRobot {
         id: String,
@@ -238,6 +254,11 @@ impl Request {
                     "attack" | "defense" | "kickoff" | "blue-attack"
                 )
             }
+            Self::SetBodyMode {
+                id,
+                expected_body_mode_revision,
+                ..
+            } => robot(id) && *expected_body_mode_revision <= (1 << 53) - 1,
             Self::RemoveRobot { id } | Self::SetRobotMode { id, .. } | Self::ResetRobot { id } => {
                 robot(id)
             }
@@ -266,6 +287,9 @@ impl FieldRequest {
             return false;
         }
         let unguarded = self.match_epoch.is_none() && self.expected_generation.is_none();
+        if self.requires_owned_session() && (label != "main" || unguarded) {
+            return false;
+        }
         let robot_edit = match &self.action {
             Request::DemoStatus { .. } | Request::DemoStart { .. } | Request::DemoStop { .. } => {
                 return false;
@@ -284,6 +308,7 @@ impl FieldRequest {
             | Request::MoveRobot { .. }
             | Request::ResetRobot { .. }
             | Request::SetRobotMode { .. }
+            | Request::SetBodyMode { .. }
             | Request::RemoveRobot { .. } => true,
         };
         // The original 2D field sends unversioned commands.
@@ -296,6 +321,10 @@ impl FieldRequest {
                 None => !robot_edit,
                 _ => false,
             }
+    }
+
+    fn requires_owned_session(&self) -> bool {
+        matches!(self.action, Request::SetBodyMode { .. })
     }
 
     #[cfg(test)]
@@ -472,6 +501,9 @@ impl Simulator {
         session_id: Option<&str>,
         request: FieldRequest,
     ) -> Result<oneshot::Receiver<Result<Value, String>>, String> {
+        if request.requires_owned_session() && session_id.is_none() {
+            return Err("Для смены виртуального режима нужна сессия своего симулятора.".into());
+        }
         let (reply, result) = oneshot::channel();
         // Check the binding under the same lock used to choose the sender:
         // a stop/restart cannot route a stale edit to a replacement worker.

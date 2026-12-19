@@ -98,7 +98,7 @@ test("explain a job that never acquired a runner using its check run, without fe
     [
       {
         ...job,
-        name: "Code · macos-26",
+        name: "Code · macos-15",
         conclusion: "cancelled",
         steps: [],
         runner_id: 0,

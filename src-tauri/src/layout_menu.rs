@@ -168,6 +168,7 @@ pub fn sync_layout_menu(
                         | "head"
                         | "battery"
                         | "temperatures"
+                        | "audio"
                         | "behavior"
                         | "simulator"
                         | "robocup"

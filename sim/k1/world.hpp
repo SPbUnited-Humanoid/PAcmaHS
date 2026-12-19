@@ -47,12 +47,26 @@ class World {
         {"blue-attack", "Атака синих", {0.06, 0}, {{{-0.75, 0}, {-1.75, 1.6}, {-6.45, 0}, {3, -0.6}, {3.6, 1.6}, {6.45, 0}}}},
     };
 
+    // A virtual velocity gate, not a reconstruction of Booster firmware.
+    // DAMP and PREP both use the same zero-input MuJoCo gait hold.
+    enum class BodyMode { Damp, Prep, Walk };
+    static const char* body_mode_name(BodyMode mode) {
+        switch (mode) {
+            case BodyMode::Damp: return "DAMP";
+            case BodyMode::Prep: return "PREP";
+            case BodyMode::Walk: return "WALK";
+        }
+        throw std::logic_error("Invalid virtual body mode");
+    }
+
     // Index zero is unused: NUSim uses 1-based robot IDs internally. Logical
     // IDs never move when a different slot is removed and reused.
     struct Slot {
         bool present = false, working = false, crashed = false;
         bool external = false, demo_sensors = false;
         uint64_t generation = 0, last_tick = 0, last_head_tick = 0;
+        BodyMode body_mode = BodyMode::Walk;
+        uint64_t body_mode_revision = 0, body_mode_enter_tick = 0;
         MoveInput::Velocity desired{};
         std::shared_ptr<BoosterWalk> walker;
     };
@@ -161,6 +175,8 @@ class World {
         slot.generation = ++generation_;
         slot.last_tick = slot.last_head_tick = 0;
         slot.demo_sensors = false;
+        slot.body_mode_revision = 0;
+        slot.body_mode_enter_tick = managed_tick_;
         slot.crashed = false;
         slot.desired = {};
         if (slot.walker) slot.walker->reset();
@@ -171,6 +187,7 @@ class World {
         auto& slot = slots_[id];
         slot.present = present;
         slot.working = present && working;
+        slot.body_mode = BodyMode::Walk;
         slot.external = false;
         if (slot.working && !slot.walker)
             slot.walker = std::make_shared<BoosterWalk>(core_->model_map(id), true);
@@ -322,6 +339,10 @@ class World {
                               {"mode", slot.working ? "active" : "static"}, {"generation", slot.generation},
                               {"fallen", BoosterWalk::fallen(base.z, base.quat.data())},
                               {"x", base.x}, {"y", base.y}, {"yaw", yaw_of(base.quat)}});
+            if (slot.working) {
+                robots.back()["bodyMode"] = body_mode_name(slot.body_mode);
+                robots.back()["bodyModeRevision"] = slot.body_mode_revision;
+            }
         }
         return {{"robots", std::move(robots)}, {"ball", {{"x", state.ball_centre[0]}, {"y", state.ball_centre[1]}}}};
     }
@@ -395,14 +416,18 @@ class World {
     // thread, not just at the caller: a slot may have been reused in transit.
     // Older unversioned 2D edits still use the same strict command shapes.
     void check_edit(Json& request) const {
-        if (!request.contains("matchEpoch") && !request.contains("expectedGeneration")) return;
+        if (!request.contains("matchEpoch") && !request.contains("expectedGeneration")) {
+            if (request["type"] == "setBodyMode")
+                throw std::invalid_argument("Virtual body-mode commands require a match and robot generation");
+            return;
+        }
         if (!request.contains("matchEpoch") || !request["matchEpoch"].is_number_integer() ||
             request["matchEpoch"] != match_epoch_)
             throw std::invalid_argument("Simulation match changed; refresh the scene");
         request.erase("matchEpoch");
         const auto& type = request["type"];
         if (type == "moveRobot" || type == "resetRobot" || type == "setDemoSlot" || type == "removeRobot" ||
-            type == "setRobotMode" || type == "rotateRobot" ||
+            type == "setRobotMode" || type == "setBodyMode" || type == "rotateRobot" ||
             (type == "applyForce" && request.contains("id") && request["id"] != "ball")) {
             const int id = request.contains("id") ? find(request["id"]) : 0;
             if (!id || !request.contains("expectedGeneration") ||
@@ -411,6 +436,37 @@ class World {
                 throw std::invalid_argument("Simulated robot changed; refresh the scene");
             request.erase("expectedGeneration");
         }
+    }
+
+    void set_body_mode(const Json& request) {
+        const int id = robot_id(request);
+        auto& slot = slots_[id];
+        if (!slot.working)
+            throw std::invalid_argument("Only a working virtual robot has a body mode");
+        if (id != source_)
+            throw std::invalid_argument("The virtual telemetry robot changed; refresh the scene");
+        if (!request.contains("expectedBodyModeRevision") ||
+            !request["expectedBodyModeRevision"].is_number_integer() ||
+            request["expectedBodyModeRevision"] != slot.body_mode_revision)
+            throw std::invalid_argument("Virtual body mode changed; refresh the scene");
+        const auto value = request.value("mode", Json(nullptr));
+        const auto next = value == "DAMP" ? BodyMode::Damp :
+                          value == "PREP" ? BodyMode::Prep :
+                          value == "WALK" ? BodyMode::Walk :
+                          throw std::invalid_argument("Unsupported virtual body mode");
+        if (next == slot.body_mode) return;
+        if (slot.body_mode == BodyMode::Damp && next == BodyMode::Walk)
+            throw std::invalid_argument("DAMP to WALK is not allowed; select PREP first");
+        if (next != BodyMode::Damp) {
+            const auto pose = core_->capture_states().robots[id - 1].base;
+            if (BoosterWalk::fallen(pose.z, pose.quat.data()))
+                throw std::invalid_argument("Reset the fallen virtual robot on the field first");
+        }
+        slot.body_mode = next;
+        ++slot.body_mode_revision;
+        slot.body_mode_enter_tick = managed_tick_;
+        slot.desired = {};
+        slot.walker->move({});
     }
 
     static bool working_mode(const Json& request) {
@@ -590,6 +646,7 @@ public:
                                           message["vyaw"].get<double>()};
         if (!(desired[0] >= -.3 && desired[0] <= 1.6 && std::abs(desired[1]) <= .3 &&
               std::abs(desired[2]) <= 1.8)) return false;
+        if (slot.body_mode != BodyMode::Walk || at <= slot.body_mode_enter_tick) return false;
         slot.desired = desired;
         slot.last_tick = at;
         return true;
@@ -599,7 +656,7 @@ public:
         for (auto& slot : slots_) {
             if (!slot.working) continue;
             if (number - slot.last_tick > max_delay) slot.desired = {};
-            slot.walker->move(slot.desired);
+            slot.walker->move(slot.body_mode == BodyMode::Walk ? slot.desired : MoveInput::Velocity{});
         }
     }
 
@@ -678,6 +735,8 @@ public:
             add(request["team"] == "blue" ? 1 : team_size + 1, working_mode(request));
         } else if (type == "removeRobot" && request.size() == 2) {
             remove(robot_id(request));
+        } else if (type == "setBodyMode" && request.size() == 4 && request.contains("mode")) {
+            set_body_mode(request);
         } else if (type == "setRobotMode" && request.size() == 3) {
             const auto id = robot_id(request);
             const bool working = working_mode(request);

@@ -37,7 +37,7 @@ const app = spawn(process.execPath, ["run.mjs", "--control", "--camera"], {
     ...dockerEnv,
     PACMAHS_SIM_NAME: name,
     PACMAHS_SIM_DIAGNOSTIC: "1",
-    PACMAHS_SIM_IMAGE: "pacmahs-k1:desktop-control-v11",
+    PACMAHS_SIM_IMAGE: "pacmahs-k1:desktop-control-v12",
     PACMAHS_SIM_MATCH: '{"format":"solo","working":"one"}',
   },
   stdio: ["pipe", "pipe", "inherit"],

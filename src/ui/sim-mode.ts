@@ -637,6 +637,11 @@ export function bindSimulator(session: Session) {
     panel,
     telemetry,
     refreshField,
+    bodyModeSession() {
+      return phase === "running" && fresh && !dashboard.hidden
+        ? sceneSession
+        : null;
+    },
     acceptsTelemetry(source: SimulatorPlayer | undefined) {
       return (
         !expectedPlayer ||

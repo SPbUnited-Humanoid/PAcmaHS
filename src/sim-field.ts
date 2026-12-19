@@ -1,3 +1,4 @@
+import type { SimBodyMode } from "./sim-body-mode";
 import {
   simulatorPlayerLabel,
   type MatchConfig,
@@ -15,6 +16,8 @@ type Robot = Point & {
   active: boolean; // Telemetry source, not the mode of its simulator process.
   team: Team;
   mode: Mode;
+  bodyMode?: SimBodyMode;
+  bodyModeRevision?: number;
   fallen: boolean;
   codeStatus: "inactive" | "starting" | "running" | "delayed" | "crashed";
 };
