@@ -1,9 +1,9 @@
 """Run unmodified RoboCup Demo nodes in an isolated ROS graph."""
 from contextlib import contextmanager, ExitStack
 import json
+import os
 from pathlib import Path
 import socket
-import struct
 import subprocess
 import time
 import sys
@@ -14,10 +14,12 @@ from game_controller_interface.msg import GameControlData
 from std_msgs.msg import String
 from vision_interface.msg import DetectedObject, Detections
 
+from referee import TEAM, packet
+
 ROOT = Path("/soccer")
-TEAM = 66
 PLAY, END = 3, 4
 SINK = "/sim/requests"
+SNAPSHOT = os.getenv("K1_ROBOT_SNAPSHOT") == "1"
 
 
 @contextmanager
@@ -40,18 +42,6 @@ def process(package, *args):
                 proc.wait()
 
 
-def packet(number, state, free_kick_stop=False):
-    # RoboCupGameControlDataV20 from the very same game_controller checkout.
-    stopped = int(free_kick_stop)
-    set_play = 1 if free_kick_stop else 0  # SET_PLAY_DIRECT_FREE_KICK
-    header = struct.pack("<4s10Bhh", b"RGme", 20, number % 256, 5, 0, stopped, 0,
-                         state, set_play, 1, TEAM, 300, 0)
-    teams = b"".join(struct.pack("<6BHH", team, color, 2, 1, 0, 0, 0, 1000)
-                     + bytes(3 * 20) for color, team in enumerate([TEAM, TEAM + 1]))
-    assert len(header + teams) == 158, f"GameController: expected 158 bytes; got {len(header + teams)}"
-    return header + teams
-
-
 class Scenario:
     def __init__(self, node, gc, processes):
         self.node = node
@@ -59,12 +49,21 @@ class Scenario:
         self.processes = processes
         self.number = 0
         self.states, self.decisions, self.velocities = [], [], []
-        node.create_subscription(GameControlData, "/robocup/game_controller",
-                                 lambda m: self.states.append((m.state, m.stopped, m.set_play)), 10)
+        node.create_subscription(GameControlData,
+                                 "/booster_soccer/game_controller" if SNAPSHOT else "/robocup/game_controller",
+                                 self.game_state, 10)
         node.create_subscription(String, "/booster_soccer/player_decision",
                                  lambda m: self.decisions.append(m.data), 10)
         node.create_subscription(RpcReqMsg, SINK, self.output, 10)
         self.detections = None
+
+    def game_state(self, message):
+        if SNAPSHOT:
+            free_kick = message.secondary_state == 4
+            stopped = free_kick and message.secondary_state_info[1] in (0, b"\0")
+            self.states.append((message.state, int(stopped), int(free_kick)))
+        else:
+            self.states.append((message.state, message.stopped, message.set_play))
 
     def output(self, message):
         if json.loads(message.header)["api_id"] == 2001:  # Booster Move
@@ -72,7 +71,7 @@ class Scenario:
             self.velocities.append((body["vx"], body["vy"], body["vyaw"]))
 
     def referee(self, state, stop=False):
-        self.gc.sendto(packet(self.number, state, stop), ("127.0.0.1", 3838))
+        self.gc.sendto(packet(self.number, state, stop, snapshot=SNAPSHOT), ("127.0.0.1", 3838))
         self.number += 1
 
     def reset_observations(self):
@@ -151,7 +150,7 @@ if __name__ == "__main__":
         receiver = stack.enter_context(process("game_controller"))
         brain = stack.enter_context(process("brain", "--ros-args",
             "--params-file", "src/brain/config/config.yaml",
-            "-p", "enable_com:=false", "-p", "game_control_ip:=127.0.0.1",
+            "-p", f"game.team_id:={TEAM}", "-p", "enable_com:=false", "-p", "game_control_ip:=127.0.0.1",
             "-p", "RLVisionKick.enableAutoVisualKick:=false",
             "-p", "tree_file_path:=/soccer/src/brain/behavior_trees/game.xml",
             "-p", "vision_config_path:=" + str(ROOT / config),

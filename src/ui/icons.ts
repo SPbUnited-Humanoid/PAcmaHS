@@ -8,6 +8,8 @@ const strokes = {
   simulator:
     "M2 4h16v12H2z M10 4v12 M2 8h2v4H2 M18 8h-2v4h2 M13 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   demo: "M5 3l12 7-12 7z",
+  robocup:
+    "M5 2v12m10-11v4c0 3-3 5-6 5H5m2-8a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm10 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM7 16a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
   joints: "M3 4h2m3 0h9M3 10h2m3 0h9M3 16h2m3 0h9",
   camera: "M2 5h11v10H2z M13 9l5-3v8l-5-3",
   motion: "M10 2v16M2 10h16M7 5l3-3 3 3M5 7l-3 3 3 3M15 7l3 3-3 3M7 15l3 3 3-3",

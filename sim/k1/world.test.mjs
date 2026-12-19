@@ -176,7 +176,7 @@ test(
     assert.deepEqual(initial.robotCount, { min: 1, max: 6 });
     assert.deepEqual(
       initial.presets.map((p) => p.id),
-      ["kickoff", "defense", "attack"],
+      ["kickoff", "defense", "attack", "blue-attack"],
     );
     assert.equal(initial.robots.length, 1);
     near(initial.ball, 0, 0);
@@ -275,6 +275,27 @@ test(
       working: "all",
     });
     assert.equal(all.robots.length, 6);
+    await send({ type: "setPaused", paused: true });
+    const blueAttack = await send({ type: "applyPreset", id: "blue-attack" });
+    assert.deepEqual(blueAttack.presets.at(-1), {
+      id: "blue-attack",
+      label: "Атака синих",
+    });
+    near(blueAttack.ball, 0.06, 0);
+    for (const [id, x, y, facing] of [
+      ["blue-1", -0.75, 0, 1],
+      ["blue-2", -1.75, 1.6, 1],
+      ["blue-3", -6.45, 0, 1],
+      ["red-1", 3, -0.6, -1],
+      ["red-2", 3.6, 1.6, -1],
+      ["red-3", 6.45, 0, -1],
+    ]) {
+      const player = blueAttack.robots.find((robot) => robot.id === id);
+      near(player, x, y);
+      assert.ok(Math.abs(Math.cos(player.yaw) - facing) < 0.001);
+    }
+    await send({ type: "applyPreset", id: "kickoff" });
+    await send({ type: "setPaused", paused: false });
     const rosterClock = clock;
     let active;
     do {

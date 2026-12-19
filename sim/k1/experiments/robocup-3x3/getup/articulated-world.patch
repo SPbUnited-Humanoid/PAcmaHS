@@ -1,0 +1,127 @@
+--- a/sim/k1/world.hpp
++++ b/sim/k1/world.hpp
+@@ -5,6 +5,7 @@
+ #include <cerrno>
+ #include <chrono>
+ #include <cmath>
++#include <cstdlib>
+ #include <fcntl.h>
+ #include <iostream>
+ #include <memory>
+@@ -23,6 +24,7 @@
+ #include "odometry.hpp"
+ #include "timing.hpp"
+ #include "walk.hpp"
++#include "getup_walker.hpp"
+ 
+ // One MuJoCo world, one clock and one desktop camera/telemetry feed. World
+ // observations and worker commands stay on the private managed process pipe.
+@@ -53,7 +55,9 @@
+         uint64_t generation = 0, last_tick = 0, last_head_tick = 0;
+         MoveInput::Velocity desired{};
+         std::shared_ptr<BoosterWalk> walker;
++        std::shared_ptr<GetUpWalker> getup;
+     };
++    std::unique_ptr<k1sim_getup::Model> getup_model_;
+     std::array<Slot, max_count + 1> slots_{};
+     uint64_t generation_ = 0;
+     int source_ = 1;
+@@ -162,7 +166,8 @@
+         slot.last_head_tick = 0;
+         slot.crashed = false;
+         slot.desired = {};
+-        if (slot.walker) slot.walker->reset();
++        if (slot.getup) slot.getup->reset();
++        else if (slot.walker) slot.walker->reset();
+     }
+ 
+     void set_slot(int id, bool present, bool working) {
+@@ -172,8 +177,13 @@
+         slot.working = present && working;
+         if (slot.working && !slot.walker)
+             slot.walker = std::make_shared<BoosterWalk>(core_->model_map(id), true);
++        if (slot.working && getup_model_ && !slot.getup)
++            slot.getup = std::make_shared<GetUpWalker>(core_->model(), core_->model_map(id),
++                                                      slot.walker, *getup_model_);
+         invalidate(slot);
+-        core_->set_robot_controller(id, slot.working ? slot.walker : nullptr);
++        std::shared_ptr<k1sim::StepController> controller;
++        if (slot.working) controller = slot.getup ? std::static_pointer_cast<k1sim::StepController>(slot.getup) : slot.walker;
++        core_->set_robot_controller(id, std::move(controller));
+     }
+ 
+     // NUSim clears velocities, actuator commands, forces and solver caches for
+@@ -319,6 +329,7 @@
+                               {"mode", slot.working ? "active" : "static"}, {"generation", slot.generation},
+                               {"fallen", BoosterWalk::fallen(base.z, base.quat.data())},
+                               {"x", base.x}, {"y", base.y}, {"yaw", yaw_of(base.quat)}});
++            if (slot.getup) robots.back()["articulatedRecovery"] = slot.getup->status();
+         }
+         return {{"robots", std::move(robots)}, {"ball", {{"x", state.ball_centre[0]}, {"y", state.ball_centre[1]}}}};
+     }
+@@ -360,6 +371,7 @@
+         result["matchEpoch"] = match_epoch_;
+         result["speed"] = timing_.speed() / 100.;
+         result["paused"] = paused_;
++        if (getup_model_) result["articulatedGetUp"] = true;
+         if (scene) attach_poses(result);
+         result["telemetrySource"] = telemetry_source();
+         result["field"] = {{"length", 14}, {"width", 9}};
+@@ -392,13 +404,14 @@
+     // thread, not just at the caller: a slot may have been reused in transit.
+     // Older unversioned 2D edits still use the same strict command shapes.
+     void check_edit(Json& request) const {
+-        if (!request.contains("matchEpoch") && !request.contains("expectedGeneration")) return;
++        if (!request.contains("matchEpoch") && !request.contains("expectedGeneration") &&
++            request["type"] != "getUpRobot") return;
+         if (!request.contains("matchEpoch") || !request["matchEpoch"].is_number_integer() ||
+             request["matchEpoch"] != match_epoch_)
+             throw std::invalid_argument("Simulation match changed; refresh the scene");
+         request.erase("matchEpoch");
+         const auto& type = request["type"];
+-        if (type == "moveRobot" || type == "resetRobot" || type == "removeRobot" ||
++        if (type == "moveRobot" || type == "resetRobot" || type == "removeRobot" || type == "getUpRobot" ||
+             type == "setRobotMode" || type == "rotateRobot" ||
+             (type == "applyForce" && request.contains("id") && request["id"] != "ball")) {
+             const int id = request.contains("id") ? find(request["id"]) : 0;
+@@ -441,6 +454,8 @@
+             }
+         }
+         core_ = load(config);
++        if (const char* weights = std::getenv("PACMAHS_SIM_GETUP_MODEL"); demo_head_ && weights && *weights)
++            getup_model_ = std::make_unique<k1sim_getup::Model>(weights);
+         reset_odometry();
+         if (camera) head_ = std::make_unique<HeadCamera>(core_->model());
+         if (managed) {
+@@ -537,10 +552,12 @@
+         if (status == "crashed") {
+             slot.desired = {};
+             slot.crashed = true;
++            if (slot.getup) slot.getup->reset();
+             if (demo_head_) slot.walker->center_head();
+             return true;
+         }
+-        if (slot.crashed || at <= slot.last_tick || now - at > max_delay) return false;
++        if (slot.crashed || (slot.getup && slot.getup->active()) || at <= slot.last_tick || now - at > max_delay)
++            return false;
+         if (status == "starting") {
+             slot.desired = {};
+             return true;
+@@ -610,7 +627,16 @@
+         if (type == "snapshot" && request.size() == 1) return snapshot();
+         if (type == "scene3dSnapshot" && request.size() == 1) return snapshot(true);
+         check_edit(request);
+-        if (type == "setPaused" && request.size() == 2 && request.contains("paused") &&
++        if (type == "getUpRobot" && request.size() == 2) {
++            auto& slot = slots_[robot_id(request)];
++            if (!slot.getup || !slot.working || slot.crashed || paused_)
++                throw std::invalid_argument("Articulated get-up is unavailable for this slot");
++            std::lock_guard lock(core_->mutex());
++            if (!slot.getup->start(core_->model(), core_->data()))
++                throw std::invalid_argument("Get-up needs a fallen K1 and no pending lift");
++            slot.desired = {};
++            slot.last_tick = managed_tick_;
++        } else if (type == "setPaused" && request.size() == 2 && request.contains("paused") &&
+             request["paused"].is_boolean()) {
+             const bool next = request["paused"].get<bool>();
+             if (paused_ != next) {

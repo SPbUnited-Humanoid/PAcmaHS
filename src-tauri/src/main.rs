@@ -1,6 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_update;
+#[cfg(unix)]
+mod automation_api;
+mod demo_deploy;
+mod demo_repo;
+mod demo_run;
 mod dualsense;
 mod k1_bootstrap;
 mod k1_credentials;
@@ -360,6 +365,8 @@ fn main() {
             }
             layout_menu::install(app)?;
             app.state::<DualSense>().start();
+            #[cfg(unix)]
+            automation_api::setup(app.handle());
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -373,6 +380,13 @@ fn main() {
             k1_sim::k1_sim_status,
             k1_sim::k1_sim_stop,
             k1_sim::k1_sim_request,
+            demo_repo::demo_repo_catalog,
+            demo_repo::demo_repo_history,
+            demo_repo::demo_repo_prepare,
+            demo_repo::demo_repo_open_vscode,
+            demo_run::demo_run_status,
+            demo_run::demo_run_start,
+            demo_run::demo_run_stop,
             k1_get_snapshot,
             k1_next_simulator_camera,
             k1_connect,
@@ -400,6 +414,8 @@ fn main() {
                 k1_sim::scene::close_views(app);
             }
             if main_closed || matches!(event, RunEvent::Exit) {
+                #[cfg(unix)]
+                automation_api::shutdown(app);
                 app.state::<k1_sim::Simulator>().shutdown();
                 app.state::<K1Core>().disconnect();
             }

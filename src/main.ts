@@ -2,6 +2,7 @@ import { initializeAppearance } from "./ui/appearance";
 import { shellMarkup } from "./ui/shell";
 import { createPanelFrame } from "./ui/panel-frame";
 import "./workspace.css";
+import { bindDemoPanel } from "./ui/demo-panel";
 import { bindSimulator } from "./ui/sim-mode";
 import { dockAutoScroll } from "./dock-auto-scroll";
 import "./dock-rails.css";
@@ -935,6 +936,7 @@ function applyLive(next: K1Snapshot | null): void {
         (next.connection.status === "connecting" && !!next.simulatorPlayer)),
   );
   updateBridgeForm();
+  updateDemoSource();
   const now = Date.now();
   liveBatteryHistory.update(next, now);
   liveTemperatureHistory.update(next, now);
@@ -1383,11 +1385,33 @@ const simulator = bindSimulator({
   connect: () => startK1(null),
   clear: leaveDisplayedSource,
   refreshTelemetry: () => applyLive(snapshot),
+  demoSourceChanged: () => queueMicrotask(updateDemoSource),
   status: sessionStatus,
   palette: setSimulator,
   dashboard: () => switchPage("dashboard"),
   workspace: setSimulatorWorkspace,
 });
+
+const demoRepository = bindDemoPanel(() => simulator.demoTarget());
+function updateDemoSource() {
+  const simulated =
+    snapshot?.connection.source === "simulator" && !snapshot.profile;
+  if (simulated || simulator.demoSession !== null) {
+    demoRepository.setSource({
+      kind: "sim",
+      session: simulator.demoSession,
+      playerId: simulator.demoPlayer ?? snapshot?.simulatorPlayer?.id,
+      ...simulator.demoWorldIdentity,
+    });
+  } else if (
+    snapshot?.profile &&
+    ["connected", "connecting"].includes(snapshot.connection.status)
+  ) {
+    demoRepository.setSource({ kind: "robot", ...snapshot.profile });
+  } else {
+    demoRepository.setSource({ kind: "offline" });
+  }
+}
 
 disconnect.addEventListener("click", () => void setDemo(false));
 
@@ -1424,6 +1448,7 @@ async function setDemo(on: boolean): Promise<void> {
     demo = on;
     disconnect.hidden = !on;
     panelElements.clear();
+    updateDemoSource();
     demoButton.setAttribute("aria-pressed", String(on));
     const charge = valueOf(snapshot?.battery)?.percent;
     sessionStatus(
@@ -1806,6 +1831,8 @@ function renderPanel(id: Panel): HTMLElement {
   );
   if (id === "simulator")
     card.querySelector(".panel-content")!.append(simulator.panel);
+  if (id === "robocup")
+    card.querySelector(".panel-content")!.append(demoRepository.view);
   if (id === "camera") renderLiveCamera(card, snapshot, simCamera.view);
   if (id === "motors")
     motorsView.set(
@@ -1948,6 +1975,7 @@ function draw(): void {
   }
   const visible = compact && compactTree ? compactTree : workspace.active;
   mountDockLayout(visible, compact);
+  updateDemoSource();
   for (const [id, card] of panelElements)
     if (!canvas.contains(card)) panelElements.delete(id);
   simulator.refreshField();
@@ -1977,9 +2005,11 @@ function mountDockLayout(
 }
 
 function snapshotDockScroll(root: HTMLElement) {
-  return [...root.querySelectorAll<HTMLElement>(".table-scroll")].map(
-    (el) => [el, el.scrollTop, el.scrollLeft] as const,
-  );
+  return [
+    ...root.querySelectorAll<HTMLElement>(
+      ".table-scroll, .robocup-panel, .robocup-commits",
+    ),
+  ].map((el) => [el, el.scrollTop, el.scrollLeft] as const);
 }
 function restoreDockScroll(scrollers: ReturnType<typeof snapshotDockScroll>) {
   for (const [el, top, left] of scrollers)
