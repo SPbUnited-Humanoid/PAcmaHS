@@ -117,8 +117,28 @@ pub enum RobotMode {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum Request {
+    #[serde(skip_deserializing)]
+    DemoStatus {
+        target: crate::demo_run::Target,
+    },
+    #[serde(skip_deserializing)]
+    DemoStart {
+        target: crate::demo_run::Target,
+        sha: String,
+        source: std::path::PathBuf,
+    },
+    #[serde(skip_deserializing)]
+    DemoStop {
+        target: crate::demo_run::Target,
+        run_id: String,
+    },
     Snapshot {},
     SetTiming {
         #[serde(rename = "cameraFps")]
@@ -182,6 +202,7 @@ impl Request {
             )
         };
         match self {
+            Self::DemoStatus { .. } | Self::DemoStart { .. } | Self::DemoStop { .. } => false,
             Self::SetTiming {
                 camera_fps,
                 speed_percent,
@@ -244,6 +265,9 @@ impl FieldRequest {
         }
         let unguarded = self.match_epoch.is_none() && self.expected_generation.is_none();
         let robot_edit = match &self.action {
+            Request::DemoStatus { .. } | Request::DemoStart { .. } | Request::DemoStop { .. } => {
+                return false;
+            }
             Request::Snapshot {} | Request::Scene3dSnapshot {} => return unguarded,
             Request::SetPaused { .. }
             | Request::SetSpeed { .. }
@@ -433,6 +457,15 @@ impl Simulator {
         if !request.valid(label) {
             return Err("Недопустимая команда поля.".into());
         }
+        self.enqueue_bound(label, session_id, request)
+    }
+
+    fn enqueue_bound(
+        &self,
+        label: &str,
+        session_id: Option<&str>,
+        request: FieldRequest,
+    ) -> Result<oneshot::Receiver<Result<Value, String>>, String> {
         let (reply, result) = oneshot::channel();
         // Check the binding under the same lock used to choose the sender:
         // a stop/restart cannot route a stale edit to a replacement worker.
@@ -455,6 +488,27 @@ impl Simulator {
             })
             .map_err(|_| "Симулятор занят, повтори команду.")?;
         Ok(result)
+    }
+
+    pub(crate) async fn demo_request(
+        &self,
+        session_id: &str,
+        action: Request,
+    ) -> Result<Value, String> {
+        let result = self.enqueue_bound(
+            "main",
+            Some(session_id),
+            FieldRequest {
+                action,
+                match_epoch: None,
+                expected_generation: None,
+            },
+        )?;
+        let response = tokio::time::timeout(REQUEST_TIMEOUT, result).await;
+        scene::check_request("main", Some(session_id), &self.status())?;
+        response
+            .map_err(|_| "Симулятор не ответил вовремя.")?
+            .map_err(|_| OFFLINE)?
     }
 
     async fn request_from(

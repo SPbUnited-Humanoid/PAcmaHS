@@ -51,7 +51,8 @@ class World {
     // IDs never move when a different slot is removed and reused.
     struct Slot {
         bool present = false, working = false, crashed = false;
-        uint64_t generation = 0, last_tick = 0;
+        bool external = false, demo_sensors = false;
+        uint64_t generation = 0, last_tick = 0, last_head_tick = 0;
         MoveInput::Velocity desired{};
         std::shared_ptr<BoosterWalk> walker;
     };
@@ -61,6 +62,8 @@ class World {
     uint64_t source_epoch_ = 1;
     std::unique_ptr<Core> core_;
     std::unique_ptr<ContactOdometry> odometry_;
+    std::array<std::unique_ptr<ContactOdometry>, max_count + 1> demo_odometry_{};
+    std::array<uint64_t, max_count + 1> demo_generation_{};
     std::unique_ptr<HeadCamera> head_;
     SimTiming timing_;
     std::string paused_jpeg_;
@@ -156,7 +159,8 @@ class World {
 
     void invalidate(Slot& slot) {
         slot.generation = ++generation_;
-        slot.last_tick = 0;
+        slot.last_tick = slot.last_head_tick = 0;
+        slot.demo_sensors = false;
         slot.crashed = false;
         slot.desired = {};
         if (slot.walker) slot.walker->reset();
@@ -167,6 +171,7 @@ class World {
         auto& slot = slots_[id];
         slot.present = present;
         slot.working = present && working;
+        slot.external = false;
         if (slot.working && !slot.walker)
             slot.walker = std::make_shared<BoosterWalk>(core_->model_map(id), true);
         invalidate(slot);
@@ -259,6 +264,7 @@ class World {
         // Rewinding mjData would break source timestamps and stale guards.
         // Reset each body, the ball and the walking policy in the same model.
         release();
+        for (auto& slot : slots_) slot.external = false;
         apply(formations[0]);
         for (int id = 1; id <= max_count; ++id)
             if (!slots_[id].present) place_robot(id, parking(id), 0);
@@ -395,7 +401,7 @@ class World {
             throw std::invalid_argument("Simulation match changed; refresh the scene");
         request.erase("matchEpoch");
         const auto& type = request["type"];
-        if (type == "moveRobot" || type == "resetRobot" || type == "removeRobot" ||
+        if (type == "moveRobot" || type == "resetRobot" || type == "setDemoSlot" || type == "removeRobot" ||
             type == "setRobotMode" || type == "rotateRobot" ||
             (type == "applyForce" && request.contains("id") && request["id"] != "ball")) {
             const int id = request.contains("id") ? find(request["id"]) : 0;
@@ -449,6 +455,74 @@ public:
     Core& core() { return *core_; }
     ContactOdometry& odometry() { return *odometry_; }
     int source() const { return source_; }
+    Json capture_demo_sensors(const Batch& state, uint64_t tick) {
+        auto robots = Json::array();
+        if (!head_ || !std::any_of(slots_.begin(), slots_.end(),
+                                    [](const Slot& s) { return s.demo_sensors; })) return nullptr;
+        std::unique_lock lock(core_->mutex());
+        for (int id = 1; id <= max_count; ++id) {
+            const auto& slot = slots_[id];
+            if (!slot.working || !slot.demo_sensors) continue;
+            const auto& sensor = state.robots[id - 1];
+            if (!sensor.head.valid) continue;
+            const auto prefix = k1sim::robot_prefix(id - 1);
+            if (!demo_odometry_[id] || demo_generation_[id] != slot.generation) {
+                const auto& map = core_->model_map(id);
+                demo_odometry_[id] = std::make_unique<ContactOdometry>(
+                    core_->model(), map.qpos_adr, map.dof_adr, prefix);
+                demo_generation_[id] = slot.generation;
+            }
+            const auto& imu = sensor.imu;
+            Json sample = {
+                {"ns", sensor.step_count * 1000000ULL},
+                {"rpy", imu.rpy}, {"gyro", imu.gyro}, {"acc", imu.acc},
+                {"head_pos", sensor.head.position}, {"head_quat", sensor.head.quat},
+                {"odom", demo_odometry_[id]->update(sensor.sim_time, imu, sensor.joints, core_->data())}
+            };
+            for (const auto& joint : sensor.joints) {
+                sample["q"].push_back(joint.q);
+                sample["dq"].push_back(joint.dq);
+            }
+            if (tick % 10 == 0) {
+                head_->select(core_->model(), prefix);
+                sample["jpeg"] = head_->capture(core_->model(), core_->data());
+            }
+            robots.push_back({{"id", name(id)}, {"generation", slot.generation},
+                {"fallen", BoosterWalk::fallen(sensor.base.z, sensor.base.quat.data())},
+                {"sample", std::move(sample)}});
+        }
+        if (tick % 10 == 0) head_->select(core_->model(), k1sim::robot_prefix(source_ - 1));
+        return {{"kind", "demo-sensors"}, {"tick", tick}, {"matchEpoch", match_epoch_},
+                {"matchTime", (state.robots.front().step_count - match_start_) * .001},
+                {"robots", std::move(robots)}};
+    }
+
+    bool demo_head(const Json& message, uint64_t now) {
+        if (paused_ || message.size() != 6 || !message.contains("id") || !message.contains("generation") ||
+            !message["generation"].is_number_unsigned() || !message.contains("tick") || !message["tick"].is_number_unsigned() ||
+            !message.contains("pitch") || !message["pitch"].is_number() ||
+            !message.contains("yaw") || !message["yaw"].is_number()) return false;
+        const int id = find(message["id"]);
+        if (!id) return false;
+        auto& slot = slots_[id];
+        const auto at = message["tick"].get<uint64_t>();
+        const double pitch = message["pitch"].get<double>(), yaw = message["yaw"].get<double>();
+        if (!slot.working || !slot.demo_sensors || slot.crashed || message["generation"] != slot.generation ||
+            !at || at >= now || now - at > max_delay || at <= slot.last_head_tick ||
+            !std::isfinite(pitch) || !std::isfinite(yaw) ||
+            std::abs(pitch) > std::numbers::pi_v<double> || std::abs(yaw) > std::numbers::pi_v<double>)
+            return false;
+        {
+            std::lock_guard lock(core_->mutex());
+            const auto& map = core_->model_map(id);
+            const auto* root = core_->data()->qpos + map.root_qpos_adr;
+            if (BoosterWalk::fallen(root[2], root + 3)) return false;
+        }
+        slot.walker->head_position(pitch, yaw);
+        slot.last_head_tick = at;
+        return true;
+    }
+
     bool paused() const { return paused_; }
     uint64_t managed_tick() const { return managed_tick_; }
     uint64_t pacing_epoch() const { return pacing_epoch_; }
@@ -492,12 +566,15 @@ public:
         const int id = find(message["id"]);
         if (!id) return false;
         auto& slot = slots_[id];
-        if (!slot.working || message["generation"] != slot.generation) return false;
+        const bool demo = message.value("kind", "") == "pacmahs-sim-demo-control";
+        if (!slot.working || message["generation"] != slot.generation ||
+            (slot.external ? (!demo || !slot.demo_sensors) : demo)) return false;
         const auto at = message["tick"].get<uint64_t>();
         const auto& status = message["codeStatus"];
         if (!at || at >= now) return false;
         if (status == "crashed") {
             slot.desired = {};
+            slot.walker->head_position(0., 0.);
             slot.crashed = true;
             return true;
         }
@@ -543,8 +620,19 @@ public:
         const auto& type = request["type"];
         if (type == "snapshot" && request.size() == 1) return snapshot();
         if (type == "scene3dSnapshot" && request.size() == 1) return snapshot(true);
+        const bool expect_demo = request.contains("matchEpoch") && request.contains("expectedGeneration");
         check_edit(request);
-        if (type == "setPaused" && request.size() == 2 && request.contains("paused") &&
+        if (type == "setDemoSlot" && expect_demo && request.size() == 3 && request.contains("receive") &&
+            request["receive"].is_boolean()) {
+            auto& slot = slots_[robot_id(request)];
+            if (!slot.working || !head_) throw std::invalid_argument("Select a working simulated K1");
+            slot.external = true;
+            slot.demo_sensors = request["receive"].get<bool>();
+            slot.desired = {};
+            slot.crashed = false;
+            slot.last_tick = slot.last_head_tick = 0;
+            slot.walker->head_position(0., 0.);
+        } else if (type == "setPaused" && request.size() == 2 && request.contains("paused") &&
             request["paused"].is_boolean()) {
             const bool next = request["paused"].get<bool>();
             if (paused_ != next) {
@@ -632,9 +720,15 @@ class WorldInput {
         using Json = nlohmann::json;
         const auto message = Json::parse(pending_, nullptr, false);
         if (!message.is_object() || !message.contains("id")) return;
-        if (message.contains("kind") && message["kind"] == "pacmahs-sim-control") {
-            world.control(message, tick);
-            return;
+        if (message.contains("kind")) {
+            if (message["kind"] == "pacmahs-sim-control" || message["kind"] == "pacmahs-sim-demo-control") {
+                world.control(message, tick);
+                return;
+            }
+            if (message["kind"] == "pacmahs-sim-demo-head-position") {
+                world.demo_head(message, tick);
+                return;
+            }
         }
         const auto& id = message["id"];
         if (!id.is_number_integer() || id < 1 || id > 2147483647) return;

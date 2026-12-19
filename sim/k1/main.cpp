@@ -370,6 +370,10 @@ int main(int argc, char** argv) try {
             for (int i = 0; i < 20; ++i) sim.step_once();
         }
         const auto batch = sim.capture_states();
+        if (control && tick != previous) {
+            const auto demo = world.capture_demo_sensors(batch, tick);
+            if (!demo.is_null()) std::cout << demo.dump() << '\n';
+        }
         if (control && tick != previous && tick % 2 == 0)
             std::cout << world.tick(batch, tick).dump() << '\n';
         const auto& robot = batch.robots.at(world.source() - 1);

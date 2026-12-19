@@ -23,7 +23,7 @@ export function testScope(name) {
   if (/^(app-update|release-|update-release)/.test(name)) return "release";
   if (/^(installer-|webview-doctor)/.test(name)) return "installer";
   if (
-    /^k1-(battery-history|behavior-map|chart|dock-auto-scroll|layout|motors|native-layout-menu|workspace)/.test(
+    /^k1-(battery-history|behavior-map|chart|demo-panel|dock-auto-scroll|layout|motors|native-layout-menu|workspace)/.test(
       name,
     )
   )
@@ -41,6 +41,7 @@ export function changedScopes(paths) {
       scopes = [testScope(path.slice("tests/".length))];
     else if (/^tests\/browser-fixture\.mjs$/.test(path)) scopes = [all];
     else if (/^src\/.*-LICENSE\.txt$/.test(path)) scopes = ["installer"];
+    else if (path === "src/ui/sim-mode.ts") scopes = ["ui", "sim"];
     else if (
       /^(simulator-3d\.html$|sim\/|public\/sim-3d\/|src\/(sim[-/]|sim3d\/|ui\/sim-)|src-tauri\/src\/(k1_sim[./]|k1\/simulator_contract\.rs)|tests\/k1-simulator\.panels\.mjs$)/.test(
         path,

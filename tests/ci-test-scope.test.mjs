@@ -26,6 +26,9 @@ import {
 test("isolated UI, simulator, DualSense, robot and package changes have bounded scope", () => {
   for (const [file, expected] of [
     ["src/workspace.css", ["ui"]],
+    ["src/ui/demo-panel.ts", ["ui"]],
+    ["src/ui/sim-mode.ts", ["ui", "sim"]],
+    ["tests/k1-demo-panel.browser.mjs", ["ui"]],
     ["src/sim-field.ts", ["sim"]],
     ["src/sim3d/window.ts", ["sim"]],
     ["src/sim3d/Three-LICENSE.txt", ["installer"]],

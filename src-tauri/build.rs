@@ -21,6 +21,10 @@ fn main() {
     .into_iter()
     .map(String::from)
     .collect();
+    files.extend(
+        ["demo-runtime.mjs", "demo-actor.py", "demo-build.Dockerfile"]
+            .map(|file| format!("sim/k1/{file}")),
+    );
     let ignore = fs::read_to_string("../sim/k1/.dockerignore").expect("K1 build context");
     for name in ignore.lines().filter_map(|s| s.strip_prefix('!')) {
         assert!(

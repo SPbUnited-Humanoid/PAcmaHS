@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { bridge } from "./bridge.mjs";
 import { measure } from "./measure.mjs";
 import { supervise } from "./controllers.mjs";
+import { demoRuntime } from "./demo-runtime.mjs";
 
 const measuring = process.argv[2] === "--measure" && process.argv.length === 3;
 const args = measuring ? ["--camera", "--scenario"] : process.argv.slice(2);
@@ -17,7 +18,7 @@ const camera = args.includes("--camera");
 const managed = args.includes("--control");
 const image =
   process.env.PACMAHS_SIM_IMAGE ||
-  (managed ? "pacmahs-k1:desktop-control-v10" : "pacmahs-k1:sim");
+  (managed ? "pacmahs-k1:desktop-control-v11" : "pacmahs-k1:sim");
 if (!/^[a-z0-9][a-z0-9._/-]*:[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(image))
   throw new Error("PACMAHS_SIM_IMAGE must name a tagged local image");
 const name =
@@ -90,12 +91,59 @@ let configuring = false;
 const startupId = 2147483647;
 const requests = [];
 const controls = new Map();
+const worldCalls = new Map();
+let worldRequestId = startupId - 1;
+const demoReply = (id, value, error) =>
+  console.log(
+    JSON.stringify({
+      kind: "pacmahs-sim-response",
+      id,
+      snapshot: value,
+      error,
+    }),
+  );
+const queueControl = (message) => {
+  controls.set(message.id + ":" + message.kind, message);
+  flush();
+};
+const demo = managed
+  ? demoRuntime({
+      session: name.slice("pacmahs-sim-".length),
+      name,
+      requestWorld(target, receive) {
+        return new Promise((resolve, reject) => {
+          if (stopping) return reject(new Error("Симулятор отключён."));
+          const id = worldRequestId--;
+          const timer = setTimeout(() => {
+            worldCalls.delete(id);
+            reject(
+              new Error("Симулятор не подтвердил подключение RoboCup Demo."),
+            );
+          }, 2400);
+          worldCalls.set(id, { resolve, reject, timer });
+          enqueue({
+            id,
+            request: {
+              type: "setDemoSlot",
+              id: target.playerId,
+              expectedGeneration: target.generation,
+              matchEpoch: target.matchEpoch,
+              receive,
+            },
+          });
+        });
+      },
+      sendControl: queueControl,
+    })
+  : null;
 let writing = false;
 const agents = managed
-  ? supervise((control) => {
-      controls.set(control.id, control);
-      flush();
-    })
+  ? supervise(
+      (control) => {
+        if (!demo.owns(control.id)) queueControl(control);
+      },
+      { excluded: (id) => demo.owns(id) },
+    )
   : null;
 
 // One writer owns this pipe. Never splice an IPC response into an unfinished
@@ -156,6 +204,12 @@ function stop() {
   process.stdin.pause();
   requests.length = 0;
   controls.clear();
+  for (const { reject, timer } of worldCalls.values()) {
+    clearTimeout(timer);
+    reject(new Error("Симулятор отключён."));
+  }
+  worldCalls.clear();
+  void demo.stop();
   void agents.stop();
   sim.stdin.end();
   fallback = setTimeout(stopContainer, 2000);
@@ -181,6 +235,14 @@ if (managed) {
         typeof request !== "object"
       )
         throw new Error();
+      if (["demoStatus", "demoStart", "demoStop"].includes(request.type)) {
+        try {
+          demoReply(id, demo.call(request));
+        } catch (error) {
+          demoReply(id, undefined, error.message);
+        }
+        return;
+      }
       enqueue({ id, request });
     } catch {
       console.error("K1-SIM: invalid private edit envelope");
@@ -198,6 +260,7 @@ try {
   for await (const line of lines) {
     const sample = JSON.parse(line);
     if (managed && sample.kind === "pacmahs-sim-ready" && sample.snapshot) {
+      demo.snapshot(sample.snapshot);
       agents.snapshot(sample.snapshot);
       initialized = true;
       if (startup && !stopping) {
@@ -212,19 +275,41 @@ try {
     if (!initialized)
       throw new Error("Incompatible K1 image: rebuild with --control support");
     if (managed && sample.kind === "pacmahs-sim-response") {
+      if (sample.id !== startupId && sample.id > 1_000_000_000) {
+        const call = worldCalls.get(sample.id);
+        if (call) {
+          worldCalls.delete(sample.id);
+          clearTimeout(call.timer);
+          if (sample.snapshot) {
+            demo.snapshot(sample.snapshot);
+            call.resolve(sample.snapshot);
+          } else
+            call.reject(
+              new Error(sample.error || "Не удалось подключить датчики."),
+            );
+        }
+        continue;
+      }
       if (configuring) {
         if (sample.id !== startupId || !sample.snapshot)
           throw new Error("K1 simulator rejected the initial roster");
         configuring = false;
+        demo.snapshot(sample.snapshot);
         agents.snapshot(sample.snapshot);
         continue;
       }
-      if (sample.snapshot) sample.snapshot = agents.snapshot(sample.snapshot);
+      if (sample.snapshot)
+        sample.snapshot = demo.snapshot(agents.snapshot(sample.snapshot));
       console.log(JSON.stringify(sample));
       continue;
     }
     if (configuring || stopping) continue;
+    if (managed && sample.kind === "demo-sensors") {
+      demo.samples(sample);
+      continue;
+    }
     if (managed && sample.kind === "pacmahs-sim-tick") {
+      demo.roster(sample.robots);
       agents.tick(sample);
       continue;
     }
@@ -273,7 +358,7 @@ try {
   if (managed) {
     input?.close();
     process.stdin.pause();
-    await agents.stop();
+    await Promise.all([agents.stop(), demo.stop()]);
   }
   await done;
   clearTimeout(fallback);

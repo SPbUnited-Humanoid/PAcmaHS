@@ -21,7 +21,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 const ASSETS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sim_assets.rs"));
-const IMAGE: &str = "pacmahs-k1:desktop-control-v10";
+const IMAGE: &str = "pacmahs-k1:desktop-control-v11";
 const TICK: Duration = Duration::from_millis(40);
 const DOCKER_ERROR: &str =
     "Не удалось связаться с локальным Docker. Запусти Docker в режиме Linux-контейнеров.";
@@ -379,6 +379,7 @@ impl Cleanup {
         !self.0.try_lock().is_ok_and(|owned| owned.is_empty())
     }
 
+    #[cfg(test)]
     fn track(&self, runtime: Runtime, name: String) -> Result<(), Status> {
         self.track_all(runtime, vec![name])
     }
@@ -498,7 +499,13 @@ pub(super) fn run(
             .track_all(runtime, vec![name.clone(), format!("{name}-soccer")])?;
     } else {
         command.args(["run.mjs", "--camera", "--scenario", "--control"]);
-        session.cleanup.track(runtime, name.clone())?;
+        let mut names = vec![name.clone()];
+        for team in ["blue", "red"] {
+            for player in 1..=3 {
+                names.push(format!("{name}-demo-{team}-{player}"));
+            }
+        }
+        session.cleanup.track_all(runtime, names)?;
     }
     let result = serve(&session, command, &name);
     if let Ok(file) = fs::symlink_metadata(&cid_file)
@@ -600,7 +607,7 @@ fn exchange(
         if session.cancelled() || call.reply.is_closed() || Instant::now() >= call.expires {
             continue;
         }
-        id = id % i32::MAX as u32 + 1;
+        id = id % 1_000_000_000 + 1;
         let envelope = json!({"id":id, "request":call.request});
         writeln!(child.stdin.as_mut().unwrap(), "{envelope}").map_err(|_| Status::error(EXITED))?;
         let reply = loop {

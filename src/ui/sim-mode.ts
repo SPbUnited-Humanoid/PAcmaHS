@@ -5,6 +5,7 @@ import {
   type SimFieldHandle,
   type WorldSnapshot,
 } from "../sim-field";
+import type { DemoTarget } from "./demo-panel";
 import type { MatchConfig, SimulatorPlayer } from "../sim-match";
 import "./sim-mode.css";
 
@@ -67,6 +68,7 @@ type Session = {
   connect(): Promise<void>;
   clear(): void;
   refreshTelemetry(): void;
+  demoSourceChanged(): void;
   status(message: string): void;
   palette(active: boolean): void;
   dashboard(): void;
@@ -336,7 +338,33 @@ export function bindSimulator(session: Session) {
   let needsBuild = false;
   let fresh = false;
   let expectedPlayer: SimulatorPlayer | undefined;
+  let demoWorld: { value: WorldSnapshot; received: number } | undefined;
   const dashboard = document.getElementById("dashboard")!;
+
+  function noteWorld(world: WorldSnapshot) {
+    if (!Array.isArray(world?.robots)) return world;
+    const before = demoWorld?.value;
+    if (
+      (before?.matchEpoch ?? -1) > (world.matchEpoch ?? -1) ||
+      (expectedPlayer?.epoch ?? -1) > (world.telemetrySource?.epoch ?? -1)
+    )
+      return world;
+    demoWorld = { value: world, received: performance.now() };
+    const previous = before?.robots.find((robot) => robot.active);
+    const active = world.robots.find((robot) => robot.active);
+    if (
+      previous?.id !== active?.id ||
+      previous?.generation !== active?.generation ||
+      before?.matchEpoch !== world.matchEpoch
+    )
+      session.demoSourceChanged();
+    const source = world.telemetrySource;
+    if (source && (!expectedPlayer || source.epoch > expectedPlayer.epoch)) {
+      expectedPlayer = source;
+      session.refreshTelemetry();
+    }
+    return world;
+  }
 
   function refreshField() {
     const active = phase === "running" && fresh && model === "light";
@@ -363,18 +391,9 @@ export function bindSimulator(session: Session) {
           return invoke<WorldSnapshot>("k1_sim_request", {
             request,
             ...(sceneSession ? { sessionId: sceneSession } : {}),
-          }).then((world) => {
-            const source = world.telemetrySource;
-            if (
-              current === generation &&
-              source &&
-              (!expectedPlayer || source.epoch > expectedPlayer.epoch)
-            ) {
-              expectedPlayer = source;
-              session.refreshTelemetry();
-            }
-            return world;
-          });
+          }).then((world) =>
+            current === generation ? noteWorld(world) : world,
+          );
         },
         async () => {
           if (
@@ -407,7 +426,9 @@ export function bindSimulator(session: Session) {
   function setPhase(next: typeof phase) {
     phase = next;
     if (next !== "running") sceneSession = null;
+    if (next !== "running") demoWorld = undefined;
     if (next === "idle" || next === "starting") expectedPlayer = undefined;
+    session.demoSourceChanged();
     if (next === "idle") delete document.body.dataset.simSession;
     else document.body.dataset.simSession = next;
     launch.hidden = !session.available || next !== "idle";
@@ -517,7 +538,12 @@ export function bindSimulator(session: Session) {
             : state.message || "Запускаем симулятор…",
         );
       } else if (state.phase === "running") {
-        sceneSession = state.sessionId ?? null;
+        const nextScene = state.sessionId ?? null;
+        if (sceneSession !== nextScene) {
+          sceneSession = nextScene;
+          demoWorld = undefined;
+          if (phase === "running") session.demoSourceChanged();
+        }
         refreshField();
         if (phase === "starting") {
           if (downloadDialog.open) {
@@ -619,6 +645,56 @@ export function bindSimulator(session: Session) {
             (source.epoch === expectedPlayer.epoch &&
               source.id === expectedPlayer.id)))
       );
+    },
+    get demoSession() {
+      return phase === "running" && fresh && model === "light"
+        ? sceneSession
+        : null;
+    },
+    get demoPlayer() {
+      return expectedPlayer?.id;
+    },
+    get demoWorldIdentity() {
+      const current = demoWorld?.value;
+      const active = current?.robots.find((robot) => robot.active);
+      return {
+        generation: active?.generation,
+        matchEpoch: current?.matchEpoch,
+      };
+    },
+    async demoTarget(): Promise<DemoTarget | null> {
+      const sessionId = this.demoSession;
+      if (!sessionId) return null;
+      const current = generation;
+      const cached = demoWorld;
+      const world =
+        cached && performance.now() - cached.received < 500
+          ? cached.value
+          : await invoke<WorldSnapshot>("k1_sim_request", {
+              request: { type: "snapshot" },
+              sessionId,
+            });
+      if (current !== generation || this.demoSession !== sessionId) return null;
+      if (!Array.isArray(world?.robots)) return null;
+      if (world !== cached?.value) noteWorld(world);
+      if (demoWorld?.value !== world) return null;
+      const active = world.robots.find((robot) => robot.active);
+      const matchEpoch = world.matchEpoch;
+      if (
+        !active ||
+        matchEpoch === undefined ||
+        !Number.isSafeInteger(matchEpoch) ||
+        active.generation === undefined ||
+        !Number.isSafeInteger(active.generation) ||
+        (world.telemetrySource && active.id !== world.telemetrySource.id)
+      )
+        return null;
+      return {
+        sessionId,
+        matchEpoch,
+        playerId: active.id,
+        generation: active.generation,
+      };
     },
     get managed() {
       return phase !== "idle";
