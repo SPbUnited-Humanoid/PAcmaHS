@@ -23,10 +23,10 @@ SNAPSHOT = os.getenv("K1_ROBOT_SNAPSHOT") == "1"
 
 
 @contextmanager
-def process(package, *args):
+def process(package, *args, env=None):
     binary = ROOT / f"install/{package}/lib/{package}/{package}_node"
     with open(f"/tmp/{package}.log", "w+") as log:
-        proc = subprocess.Popen([binary, *args], stdout=log, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen([binary, *args], stdout=log, stderr=subprocess.STDOUT, env=env)
         try:
             yield proc
         except Exception:

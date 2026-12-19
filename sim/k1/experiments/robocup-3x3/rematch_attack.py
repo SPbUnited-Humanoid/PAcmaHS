@@ -1,20 +1,43 @@
 import asyncio
 from collections import Counter, OrderedDict
 import json
+from hashlib import sha256
 from pathlib import Path
 import math
+import os
 from recovery_brain import Recovery, OdometryContinuity
 import sys
 import time
+import uuid
+
+if sys.version_info < (3, 11):
+    raise SystemExit("RoboCup 3×3 experiment requires Python 3.11 or newer")
 
 root = Path(__file__).resolve().parent
-K1 = "pacmahs-k1:robocup-3v3-iZ2nOs"
+sys.path.insert(0, str(root / "harness-rematch"))
+from head_protocol import head_message
+from getup.supervisor import ArticulatedRecovery
+from team_network import TeamNetworks
+K1 = os.getenv("PACMAHS_EXPERIMENT_WORLD_IMAGE", "pacmahs-k1:robocup-3v3-iZ2nOs")
 DEMO = "pacmahs-k1:vision"
+team_networks = TeamNetworks() if os.getenv("PACMAHS_SIM_TEAM_UDP") == "1" else None
 players = [f"{team}-{i}" for team in ("blue", "red") for i in range(1,4)]
 duration = float(sys.argv[1]) if len(sys.argv)>1 else 120.
+if not math.isfinite(duration) or not 1 <= duration <= 600:
+    raise SystemExit("Expected 1–600 seconds of model time")
 out = Path(sys.argv[2]).resolve()
 out.mkdir()
-recovery = Recovery()
+getup_model = os.getenv("PACMAHS_SIM_GETUP_MODEL_FILE")
+getup_options = []
+if getup_model:
+    model = Path(getup_model).resolve(strict=True)
+    if not model.is_file() or model.stat().st_size != 284760 or sha256(model.read_bytes()).hexdigest() != (
+        "19d3e756674fd97c3c7b86572b1c297cdfd65a7a05a8be456196bbe4331ea4ab"
+    ):
+        raise SystemExit("Articulated get-up requires the pinned B-Human K1 tensor file")
+    getup_options = ["--mount", f"type=bind,src={model},dst=/sim/getup.f32,readonly",
+                     "-e", "PACMAHS_SIM_GETUP_MODEL=/sim/getup.f32"]
+recovery = ArticulatedRecovery() if getup_model else Recovery()
 odom = OdometryContinuity()
 origin_pose = {}
 sent = {id: OrderedDict() for id in players}
@@ -22,6 +45,7 @@ children, tasks = [], []
 latest = {}
 moves = Counter()
 last_move = {}
+last_head = {}
 states = {}
 failure = asyncio.Event()
 ready = {id: asyncio.Event() for id in players}
@@ -38,11 +62,14 @@ async def send_world(msg):
         world.stdin.write(j(msg))
         await world.stdin.drain()
 
-def name(p): return "pacmahs-qaiZ2nOs-rematch-" + p
+run_id = uuid.uuid4().hex[:12]
+
+def name(p): return f"pacmahs-rematch-{run_id}-{p}"
 async def docker(id, command):
+    net = team_networks.options(id) if team_networks else ["--network", "none"]
     p = await asyncio.create_subprocess_exec("docker","run","--rm","--pull=never","--init","-i",
-         "--network","none","--read-only","--cap-drop","ALL",
-         "--security-opt","no-new-privileges","--name",name(id), "--tmpfs","/tmp:rw,size=180m",
+         *net,"--read-only","--cap-drop","ALL",
+         "--security-opt","no-new-privileges","--label",f"local.pacmahs.rematch={run_id}","--name",name(id), "--tmpfs","/tmp:rw,exec,size=180m" if team_networks and id != "world" else "/tmp:rw,size=180m",
          *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
          stderr=(out / f"{id}.stderr").open("wb"), limit=4*1024*1024)
     children.append((id,p))
@@ -58,7 +85,7 @@ async def read_actor(id, p):
         if data.get("stats") or data.get("done"):
             states[id] = data
             with (out / f"{id}.jsonl").open("a") as event_log: print(json.dumps(data), file=event_log)
-        if ("move" in data or data.get("get_up") is True) and id in latest and world and phase == 3:
+        if ("move" in data or "head" in data or data.get("get_up") is True) and id in latest and world and phase == 3:
             at, generation, _ = latest[id]
             source = sent[id].get(data["ns"])
             if at - data["ns"] > 180_000_000 or not source or source[0] != generation:
@@ -70,6 +97,11 @@ async def read_actor(id, p):
                     await send_world({"id":rid,"request":payload})
                 continue
             _, tick = source
+            if "head" in data:
+                if tick > last_head.get(id, 0) and recovery.permit(id,generation,data["ns"]):
+                    last_head[id] = tick
+                    await send_world(head_message(id,generation,tick,data["head"]))
+                continue
             if (tick <= last_move.get(id,0) or
                 not recovery.permit(id,generation,data["ns"])):
                 continue
@@ -93,12 +125,19 @@ async def execute():
              "-e","PYTHONPATH=/h","-e","PYTHONDONTWRITEBYTECODE=1","--entrypoint","bash",DEMO,
              "-ec",'source /opt/ros/humble/setup.bash && source install/setup.bash && exec python3 /h/roster.py "$@"',"k1-test","66" if team=="blue" else "67",player])
         tasks.append(asyncio.create_task(read_actor(id, actor)))
-    done, _ = await asyncio.wait([children_ready, asyncio.create_task(failure.wait())],timeout=66,return_when=asyncio.FIRST_COMPLETED)
-    if children_ready not in done or failure.is_set(): raise RuntimeError("Not every genuine demo stack started; check logs")
-    await children_ready
+    startup_failed = asyncio.create_task(failure.wait())
+    try:
+        done, _ = await asyncio.wait([children_ready, startup_failed], timeout=66, return_when=asyncio.FIRST_COMPLETED)
+        if children_ready not in done or failure.is_set():
+            raise RuntimeError("Not every genuine demo stack started; check logs")
+        await children_ready
+    finally:
+        for task in (children_ready, startup_failed):
+            if not task.done(): task.cancel()
+        await asyncio.gather(children_ready, startup_failed, return_exceptions=True)
     print("Six isolated vision+brain+GC processes ready.",flush=True)
     links = {id:p for id,p in children}
-    world = await docker("world",["-e","LP_NUM_THREADS=3",K1,"--demo-match"])
+    world = await docker("world",[*getup_options,"-e","LP_NUM_THREADS=3",K1,"--demo-match"])
     start = time.monotonic()
     sent_snap = 0
     moved = set()
@@ -112,6 +151,8 @@ async def execute():
             d = json.loads(line)
             k = d["kind"]
             if k == "pacmahs-sim-ready":
+                if getup_model and not d["snapshot"].get("articulatedGetUp"):
+                    raise RuntimeError("The chosen physics image lacks articulated get-up; no pose-reset fallback")
                 await send_world(request(1,type="setPaused",paused=True))
                 await send_world(request(2,type="configureMatch",format="teams",working="all"))
                 await send_world(request(3,type="setSpeed",speed=.5))
@@ -168,9 +209,10 @@ async def execute():
                         id = robot["id"]
                         robot["codeStatus"] = "running" if latest.get(id) and states.get(id,{}).get("detections",0) else "starting"
                     trace.write(json.dumps(snap,separators=(",",":"))+"\n")
+                    for event in recovery.inspect(snap) or ():
+                        record(dict(kind="recovery", **event))
                     if snap["matchTime"] >= duration:
                         break
-                    recovery.inspect(snap)
                 continue
             if k != "demo-sensors" or not started: continue
             tick=d["tick"]
@@ -195,7 +237,9 @@ async def execute():
     print(json.dumps(dict(simSeconds=last_ns/1e9,wallSeconds=time.monotonic()-start,nonzeroMoves=dict(moves),actors=states)),flush=True)
 
 async def main():
-    try: await asyncio.wait_for(execute(),timeout=1200)
+    try:
+        if team_networks: await team_networks.open()
+        await asyncio.wait_for(execute(), timeout=max(1200, duration * 30))
     finally:
         global phase
         phase=4
@@ -207,5 +251,6 @@ async def main():
                 cleanup = await asyncio.create_subprocess_exec("docker","rm","-f",name(id),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
                 await cleanup.wait()
                 await p.wait()
+        if team_networks: await team_networks.close()
 
 asyncio.run(main())

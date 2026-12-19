@@ -1,6 +1,17 @@
+diff --git a/sim/k1/world.hpp b/sim/k1/world.hpp
+index 7722714..5ccad59 100644
 --- a/sim/k1/world.hpp
 +++ b/sim/k1/world.hpp
-@@ -60,6 +60,8 @@
+@@ -51,7 +51,7 @@ class World {
+     // IDs never move when a different slot is removed and reused.
+     struct Slot {
+         bool present = false, working = false, crashed = false;
+-        uint64_t generation = 0, last_tick = 0;
++        uint64_t generation = 0, last_tick = 0, last_head_tick = 0;
+         MoveInput::Velocity desired{};
+         std::shared_ptr<BoosterWalk> walker;
+     };
+@@ -61,12 +61,15 @@ class World {
      uint64_t source_epoch_ = 1;
      std::unique_ptr<Core> core_;
      std::unique_ptr<ContactOdometry> odometry_;
@@ -9,7 +20,31 @@
      std::unique_ptr<HeadCamera> head_;
      SimTiming timing_;
      std::string paused_jpeg_;
-@@ -448,6 +450,41 @@
+     Clock::time_point camera_renewal_{};
+     const Formation* formation_ = &formations[0];
+     bool paused_ = false;
++    const bool demo_head_;
+     uint64_t managed_tick_ = 0, match_epoch_ = 0, match_start_ = 0, pacing_epoch_ = 0;
+
+     // At most one operator drag on this managed world. Both clocks are
+@@ -157,6 +160,7 @@ class World {
+     void invalidate(Slot& slot) {
+         slot.generation = ++generation_;
+         slot.last_tick = 0;
++        slot.last_head_tick = 0;
+         slot.crashed = false;
+         slot.desired = {};
+         if (slot.walker) slot.walker->reset();
+@@ -427,7 +431,7 @@ class World {
+ public:
+     SimTiming& timing() { return timing_; }
+
+-    World(Core::Config config, bool camera, bool managed) {
++    World(Core::Config config, bool camera, bool managed, bool demo_head = false) : demo_head_(demo_head) {
+         if (managed) {
+             const auto pos = formation_->robots[0];
+             config.robots = max_count;
+@@ -449,6 +453,41 @@ public:
      Core& core() { return *core_; }
      ContactOdometry& odometry() { return *odometry_; }
      int source() const { return source_; }
@@ -51,3 +86,56 @@
      bool paused() const { return paused_; }
      uint64_t managed_tick() const { return managed_tick_; }
      uint64_t pacing_epoch() const { return pacing_epoch_; }
+@@ -499,6 +538,7 @@ public:
+         if (status == "crashed") {
+             slot.desired = {};
+             slot.crashed = true;
++            if (demo_head_) slot.walker->center_head();
+             return true;
+         }
+         if (slot.crashed || at <= slot.last_tick || now - at > max_delay) return false;
+@@ -518,6 +558,33 @@ public:
+         return true;
+     }
+
++    bool head_position(const Json& message, uint64_t now) {
++        if (!demo_head_ || paused_ || message.size() != 6 ||
++            !message.contains("id") || !message.contains("generation") ||
++            !message["generation"].is_number_unsigned() ||
++            !message.contains("tick") || !message["tick"].is_number_unsigned() ||
++            !message.contains("pitch") || !message["pitch"].is_number() ||
++            !message.contains("yaw") || !message["yaw"].is_number()) return false;
++        const int id = find(message["id"]);
++        if (!id) return false;
++        auto& slot = slots_[id];
++        const auto at = message["tick"].get<uint64_t>();
++        if (!slot.working || slot.crashed || message["generation"] != slot.generation ||
++            !at || at >= now || now - at > max_delay || at <= slot.last_head_tick) return false;
++        const double pitch = message["pitch"].get<double>(), yaw = message["yaw"].get<double>();
++        if (!std::isfinite(pitch) || !std::isfinite(yaw)) return false;
++        {
++            // Validate against the same physical body before accepting a new
++            // target. A fall or generation change never inherits an old aim.
++            std::lock_guard lock(core_->mutex());
++            const auto* root = core_->data()->qpos + core_->model_map(id).root_qpos_adr;
++            if (BoosterWalk::fallen(root[2], root + 3)) return false;
++            slot.walker->head_position(core_->model(), yaw, pitch);
++        }
++        slot.last_head_tick = at;
++        return true;
++    }
++
+     void advance_agents(uint64_t number) {
+         for (auto& slot : slots_) {
+             if (!slot.working) continue;
+@@ -632,6 +699,10 @@ class WorldInput {
+         using Json = nlohmann::json;
+         const auto message = Json::parse(pending_, nullptr, false);
+         if (!message.is_object() || !message.contains("id")) return;
++        if (message.contains("kind") && message["kind"] == "pacmahs-sim-head-position") {
++            world.head_position(message, tick);
++            return;
++        }
+         if (message.contains("kind") && message["kind"] == "pacmahs-sim-control") {
+             world.control(message, tick);
+             return;

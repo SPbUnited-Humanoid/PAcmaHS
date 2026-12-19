@@ -82,36 +82,16 @@
       "initial_distance_m": 0.81,
       "min_first_3_s_m": 0.285,
       "early_decisions": [
-        [
-          1.04,
-          [
-            "striker-kick"
-          ]
-        ],
-        [
-          2.04,
-          [
-            "striker-kick"
-          ]
-        ]
+        [1.04, ["striker-kick"]],
+        [2.04, ["striker-kick"]]
       ]
     },
     "red-1": {
       "initial_distance_m": 3.001,
       "min_first_3_s_m": 2.986,
       "early_decisions": [
-        [
-          1.04,
-          [
-            "striker-find"
-          ]
-        ],
-        [
-          2.04,
-          [
-            "striker-find"
-          ]
-        ]
+        [1.04, ["striker-find"]],
+        [2.04, ["striker-find"]]
       ]
     }
   },
@@ -129,10 +109,7 @@
   "wall_seconds_after_ready": 762.6404312920058,
   "first_ball_motion": {
     "time": 3.4,
-    "position": [
-      0.21792053905842895,
-      -0.02868247754120031
-    ],
+    "position": [0.21792053905842895, -0.02868247754120031],
     "nearest_player": "blue-1",
     "nearest_body_distance_m": 0.393501372451338
   }
