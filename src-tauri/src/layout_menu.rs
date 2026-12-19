@@ -171,6 +171,7 @@ pub fn sync_layout_menu(
                         | "audio"
                         | "behavior"
                         | "simulator"
+                        | "robocup"
                 )
         })
     {

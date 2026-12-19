@@ -18,12 +18,12 @@ RUN source /opt/ros/humble/setup.bash && source install/setup.bash && \
     colcon build --packages-select brain --cmake-args -DBUILD_TESTING=OFF -DCMAKE_CXX_FLAGS=-I/soccer/sdk/include
 
 FROM soccer AS fixtures
-COPY scenario.py .
+COPY scenario.py referee.py .
 ENV HOME=/tmp ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=73
 USER 65534:65534
 ENTRYPOINT ["bash", "-ec", "source /opt/ros/humble/setup.bash && source install/setup.bash && exec python3 scenario.py \"$@\"", "k1-test"]
 
-FROM soccer AS camera
+FROM soccer AS vision_runtime
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libpcl-dev && rm -rf /var/lib/apt/lists/*
 RUN tar -xzf /tmp/demo.tar.gz --strip-components=1 --wildcards '*/src/vision/src/*' '*/src/vision/include/*' '*/src/vision/launch/*' '*/src/vision/CMakeLists.txt' '*/src/vision/package.xml' '*/src/vision/thirdparty/include/*' && \
@@ -44,7 +44,19 @@ RUN source /opt/ros/humble/setup.bash && source install/setup.bash && \
     colcon build --packages-select vision --cmake-args -DNO_CUDA=ON -DBUILD_TESTING=OFF
 
 RUN chmod 644 src/vision/model/*.onnx
-COPY scenario.py camera.py live.py ./
+FROM vision_runtime AS camera
+COPY scenario.py camera.py live.py referee.py ./
 ENV HOME=/tmp ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=73
+USER 65534:65534
+ENTRYPOINT ["bash", "-ec", "source /opt/ros/humble/setup.bash && source install/setup.bash && exec python3 scenario.py \"$@\"", "k1-test"]
+
+# Snapshot sources are an explicit local context, never part of the checkout.
+FROM vision_runtime AS robot_snapshot
+RUN mv src/vision/model /opt/k1-sim-models && rm -rf src build install log sdk
+COPY --from=k1snapshot /src/ ./src/
+COPY --from=k1snapshot /sdk/include/ ./sdk/include/
+RUN mv /opt/k1-sim-models src/vision/model &&     sed -i 's/^set(BOOSTER_ROBOTICS_SDK_DEPENDENCIES .*)$/set(BOOSTER_ROBOTICS_SDK_DEPENDENCIES)/' src/vision/src/CMakeLists.txt &&     source /opt/ros/humble/setup.bash &&     colcon build --executor sequential --packages-select booster_interface booster_msgs game_controller_interface vision_interface game_controller       --cmake-args -DBUILD_TESTING=OFF &&     source install/setup.bash &&     colcon build --executor sequential --packages-select brain vision       --cmake-args -DNO_CUDA=ON -DBUILD_TESTING=OFF -DCMAKE_CXX_FLAGS=-I/soccer/sdk/include
+COPY scenario.py camera.py live.py referee.py ./
+ENV HOME=/tmp ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=73 K1_ROBOT_SNAPSHOT=1
 USER 65534:65534
 ENTRYPOINT ["bash", "-ec", "source /opt/ros/humble/setup.bash && source install/setup.bash && exec python3 scenario.py \"$@\"", "k1-test"]

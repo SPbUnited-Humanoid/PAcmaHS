@@ -100,9 +100,11 @@ public:
         targets_ = neutral_;
         actions_.fill(0);
         move_ = {};
+        head_ = {};
     }
 
     void move(MoveInput::Velocity desired) { move_ = desired; }
+    void head_position(double pitch, double yaw) { head_ = {yaw, pitch}; }
 
     static bool fallen(double height, const double* quat) {
         // A trunk tilted at least 60° from upright, or already on the ground.
@@ -119,6 +121,12 @@ public:
             return;
         }
         if (steps_++ % 20 == 0) infer(model, data);  // 20 × 1 ms physics, 50 Hz policy.
+        for (int i = 0; i < 2; ++i) {
+            const int joint = model->actuator_trnid[2 * map_.act_id[i]];
+            targets_[i] = joint >= 0 && model->jnt_limited[joint]
+                ? std::clamp(head_[i], model->jnt_range[2 * joint], model->jnt_range[2 * joint + 1])
+                : neutral_[i];
+        }
         pd_.apply(model, data, map_, targets_);
         // The NUSim MJCF has higher catalog leg limits than this actor's
         // deployment config. Keep the smaller of the two limits.
@@ -133,6 +141,8 @@ public:
     bool getting_up() const override { return false; }
 
 private:
+    std::array<double, 2> head_{};
+
     static void load(std::ifstream& input, std::vector<float>& values) {
         if (!input.read(reinterpret_cast<char*>(values.data()), values.size() * sizeof(float)))
             throw std::runtime_error("truncated K1 actor weights");

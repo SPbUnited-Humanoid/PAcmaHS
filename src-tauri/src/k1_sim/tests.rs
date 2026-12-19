@@ -105,6 +105,7 @@ fn scene_mutations_must_target_the_observed_match_and_player_incarnation() {
         json!({"type":"addRobot","team":"blue","mode":"active"}),
         json!({"type":"moveBall","x":0.0,"y":0.0}),
         json!({"type":"applyPreset","id":"kickoff"}),
+        json!({"type":"applyPreset","id":"blue-attack"}),
         json!({"type":"applyForce","id":"ball","fx":0.0,"fy":0.0,"fz":0.0}),
         json!({"type":"rotateRobot","id":"red-1","yaw":0.0}),
         json!({"type":"applyForce","id":"red-1","fx":1.0,"fy":0.0,"fz":0.0}),
@@ -575,6 +576,7 @@ esac
         cancel: Default::default(),
         calls: mpsc::channel().1,
         cleanup: Default::default(),
+        read_only: false,
     };
     let status = rt.prepare(&session, false, &dir).unwrap_err();
     assert!(status.needs_build);
@@ -711,7 +713,7 @@ async fn managed_telemetry_and_world() {
     let unavailable = tempfile::tempdir().unwrap();
     let (docker, id) = {
         let mut ticket = lock(&sim.cleanup.0);
-        let owned = ticket.as_mut().unwrap();
+        let owned = ticket.first_mut().unwrap();
         let id = owned.lookup().unwrap().expect("missing live session label");
         let binary = std::mem::replace(
             &mut owned.runtime.docker,
@@ -724,7 +726,7 @@ async fn managed_telemetry_and_world() {
     assert!(sim.active());
     {
         let mut ticket = lock(&sim.cleanup.0);
-        let owned = ticket.as_mut().unwrap();
+        let owned = ticket.first_mut().unwrap();
         owned.runtime.docker = docker;
         assert_eq!(
             owned.id.as_ref(),
@@ -966,4 +968,26 @@ esac
         assert!(calls.contains(&format!("rm -f {ID}")));
         assert!(calls.contains(&format!("id={ID}")));
     }
+}
+
+#[tokio::test]
+async fn snapshot_runtime_refuses_field_edits() {
+    let sim = Simulator::default();
+    sim.launch(|mut session| {
+        session.read_only = true;
+        serve(
+            &session,
+            fake_program("console.log('K1-SIM mine'); process.stdin.resume()"),
+            "mine",
+        )
+    });
+    wait_for(&sim, Phase::Running);
+    assert!(sim.status().session_id.is_none());
+    assert_eq!(
+        sim.request(Request::MoveBall { x: 1.0, y: 1.0 })
+            .await
+            .unwrap_err(),
+        "Поле и 3D доступны в облегчённой модели."
+    );
+    assert_eq!(sim.stop().phase, Phase::Stopped);
 }

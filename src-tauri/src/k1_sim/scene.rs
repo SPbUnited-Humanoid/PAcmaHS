@@ -47,6 +47,9 @@ pub(super) fn check_request(
     session_id: Option<&str>,
     status: &Status,
 ) -> Result<(), &'static str> {
+    if status.read_only {
+        return Err("Поле и 3D доступны в облегчённой модели.");
+    }
     // Older main-window field calls do not carry a generation. Every 3D
     // request must present the generation embedded in the native webview.
     if label == "main" && session_id.is_none() {
@@ -81,7 +84,7 @@ pub fn close_views(app: &AppHandle) {
     }
 }
 
-pub(super) fn close_match(app: &AppHandle, id: &str) {
+pub(crate) fn close_match(app: &AppHandle, id: &str) {
     if let Some(view) = app.get_webview_window(&format!("{PREFIX}{id}")) {
         let _ = view.destroy();
     }

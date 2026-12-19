@@ -1,0 +1,83 @@
+diff --git a/sim/k1/main.cpp b/sim/k1/main.cpp
+index cd876dc..468e94f 100644
+--- a/sim/k1/main.cpp
++++ b/sim/k1/main.cpp
+@@ -289,14 +289,52 @@ static void test_scene(World& world) {
+               << " bytes for 6 × 23 live links; pause, step, bounded force, rotate and reset OK" << std::endl;
+ }
+
++static void test_demo_head(World& world) {
++    auto snap = world.execute({{"type", "configureMatch"}, {"format", "teams"}, {"working", "one"}});
++    const auto generation = snap["robots"].at(0)["generation"];
++    nlohmann::json aim{{"kind", "pacmahs-sim-head-position"}, {"id", "blue-1"},
++        {"generation", generation}, {"tick", 10u}, {"yaw", 1.1}, {"pitch", 1.0}};
++    auto wrong = aim;
++    wrong["id"] = "blue-2";
++    // A static robot, a future or late tick, and a past slot generation
++    // must not acquire a target. Walk and head may share the same tick.
++    if (world.head_position(wrong, 11) || world.head_position(aim, 10) ||
++        world.head_position(aim, 26) || !world.head_position(aim, 11) ||
++        world.head_position(aim, 11)) throw std::runtime_error("invalid head tick gate");
++    nlohmann::json axes{{"kind","pacmahs-sim-control"},{"id","blue-1"},{"generation", generation},
++        {"tick",10u},{"codeStatus","running"},{"vx",0.0},{"vy",0.0},{"vyaw",0.0}};
++    if (!world.control(axes,11)) throw std::runtime_error("head interfered with same-tick body command");
++    wrong = aim;
++    wrong["tick"] = 11u;
++    wrong["pitch"] = true;
++    if (world.head_position(wrong, 12)) throw std::runtime_error("head accepted a boolean angle");
++    world.execute({{"type", "setPaused"}, {"paused", true}});
++    aim["tick"] = 11u;
++    if (world.head_position(aim, 12)) throw std::runtime_error("head accepted a paused command");
++    world.execute({{"type", "setPaused"}, {"paused", false}});
++    snap = world.execute({{"type", "resetRobot"}, {"id", "blue-1"}});
++    if (world.head_position(aim, 12)) throw std::runtime_error("head accepted an old slot generation");
++    aim["generation"] = snap["robots"].at(0)["generation"];
++    if (!world.head_position(aim, 12)) throw std::runtime_error("head rejected a fresh slot");
++    axes["generation"] = aim["generation"];
++    axes["tick"] = 12u;
++    axes["codeStatus"] = "crashed";
++    aim["tick"] = 12u;
++    if (!world.control(axes,13) || world.head_position(aim,13))
++        throw std::runtime_error("head accepted a crashed slot");
++    std::cout << "Head: freshness, static/paused/crashed slots, generation and independent channels OK" << std::endl;
++}
++
+ int main(int argc, char** argv) try {
+-    bool control = false, smoke = false, camera = false, scenario = false, loop = false, odometry_test = false;
++    bool control = false, smoke = false, camera = false, scenario = false, loop = false, odometry_test = false, demo_match = false;
+     const bool world_test = argc == 2 && std::string(argv[1]) == "--world-test";
+-    for (int i = 1; !world_test && i < argc; ++i) {
++    const bool demo_head_test = argc == 2 && std::string(argv[1]) == "--demo-head-test";
++    for (int i = 1; !world_test && !demo_head_test && i < argc; ++i) {
+         std::string arg = argv[i];
+         if (arg == "--control") control = true;
+         else if (arg == "--smoke") smoke = true;
+         else if (arg == "--camera") camera = true;
++        else if (arg == "--demo-match") control = camera = demo_match = true;
+         else if (arg == "--scenario") scenario = true;
+         else if (arg == "--loop") loop = true;
+         else if (arg == "--odometry-test") odometry_test = true;
+@@ -313,7 +351,8 @@ int main(int argc, char** argv) try {
+     const auto gains = k1sim::config::load("gains.yaml");
+     config.kp = gains["kp"].as<decltype(config.kp)>();
+     config.kd = gains["kd"].as<decltype(config.kd)>();
+-    World world(config, camera, control || world_test);
++    World world(config, camera, control || world_test || demo_head_test, demo_match || demo_head_test);
++    if (demo_head_test) { test_demo_head(world); return 0; }
+     if (world_test) {
+         test_timing();
+         test_world(world);
+@@ -370,6 +409,13 @@ int main(int argc, char** argv) try {
+             for (int i = 0; i < 20; ++i) sim.step_once();
+         }
+         const auto batch = sim.capture_states();
++        if (demo_match) {
++            if (tick != previous) {
++                std::cout << world.demo_sensors(batch, tick).dump() << std::endl;
++            }
++            deadline = world.timing().next_deadline(deadline, world.paused());
++            continue;
++        }
+         if (control && tick != previous && tick % 2 == 0)
+             std::cout << world.tick(batch, tick).dump() << '\n';
+         const auto& robot = batch.robots.at(world.source() - 1);

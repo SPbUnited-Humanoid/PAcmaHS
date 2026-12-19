@@ -1,0 +1,35 @@
+diff --git a/sim/k1/walk.hpp b/sim/k1/walk.hpp
+index b569885..c893c5b 100644
+--- a/sim/k1/walk.hpp
++++ b/sim/k1/walk.hpp
+@@ -84,7 +84,7 @@ public:
+     explicit BoosterWalk(const k1sim::ModelMap& map, bool managed = false)
+         : map_(map), managed_(managed) {
+         static_assert(std::endian::native == std::endian::little && sizeof(float) == 4);
+-        std::ifstream weights("/sim/walk_weights.f32", std::ios::binary);
++        std::ifstream weights(K1SIM_SOURCE_DIR "/walk_weights.f32", std::ios::binary);
+         for (auto& layer : layers_) {
+             load(weights, layer.weights);
+             load(weights, layer.bias);
+@@ -104,6 +104,21 @@ public:
+
+     void move(MoveInput::Velocity desired) { move_ = desired; }
+
++    // Stock RoboCup 2004 sends absolute angles in radians: yaw index 0,
++    // pitch index 1. Read limits from the same model the PD writes, not from
++    // hardware specifications or an assumed external joint order.
++    void head_position(const mjModel* model, double yaw, double pitch) {
++        const std::array<double, 2> requested{yaw, pitch};
++        for (size_t j = 0; j < requested.size(); ++j) {
++            const int joint = model->actuator_trnid[2 * map_.act_id[j]];
++            if (!model->jnt_limited[joint])
++                throw std::runtime_error("K1 experiment requires bounded head joints");
++            targets_[j] = std::clamp(requested[j], model->jnt_range[2 * joint], model->jnt_range[2 * joint + 1]);
++        }
++    }
++
++    void center_head() { targets_[0] = targets_[1] = 0; }
++
+     static bool fallen(double height, const double* quat) {
+         // A trunk tilted at least 60° from upright, or already on the ground.
+         return height < 0.35 || 1 - 2 * (quat[1] * quat[1] + quat[2] * quat[2]) <= 0.5;
