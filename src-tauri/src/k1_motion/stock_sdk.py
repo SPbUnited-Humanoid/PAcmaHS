@@ -52,10 +52,11 @@ class Booster:
         self.sdk = sdk
         self.body = self.pose = self.fall = None
         self.remote_conflict = False
-        sdk.ChannelFactory.Instance().Init(0, "127.0.0.1")
+        # Let the installed BoosterOS DDS profile select its own interface.
+        sdk.ChannelFactory.Instance().Init(0, "")
         self.client = sdk.B1LocoClient()
         self.client.Init()
-        if not self.client.WaitForService(1800, True):
+        if not self.client.WaitForService(5000, True):
             raise Refusal("sdk_unavailable")
         info = self.client.GetRobotInfo()
         self.serial, self.firmware = info.serial_number, info.version

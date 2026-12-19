@@ -1,6 +1,6 @@
 # Управление физическим Booster K1
 
-PAcmaHS открывает SSH-сеанс к выбранному K1 и вызывает установленный на роботе Booster Robotics SDK. Штатный `B1LocoClient` обращается к контроллеру движения по DDS через loopback. Такой же высокоуровневый интерфейс Booster документирует для работы с режимами, действиями и ходьбой. Настройка выполняется в PAcmaHS, файлы и конфигурацию K1 менять не требуется. [Интерфейсы движения SDK](https://docs.booster.tech/docs/developer-guide/cpp/rpc/motion/) · [Подключение в Booster Studio](https://docs.booster.tech/docs/product-manual/booster-studio/debug-robot/connect-robot/).
+PAcmaHS открывает SSH-сеанс к выбранному K1 и вызывает установленный на роботе Booster Robotics SDK. Штатный `B1LocoClient` обращается к контроллеру движения по DDS с сетевым профилем, выбранным BoosterOS. Такой же высокоуровневый интерфейс Booster документирует для работы с режимами, действиями и ходьбой. Настройка выполняется в PAcmaHS, файлы и конфигурацию K1 менять не требуется. [Интерфейсы движения SDK](https://docs.booster.tech/docs/developer-guide/cpp/rpc/motion/) · [Подключение в Booster Studio](https://docs.booster.tech/docs/product-manual/booster-studio/debug-robot/connect-robot/).
 
 ## В приложении
 
@@ -14,7 +14,7 @@ PAcmaHS открывает SSH-сеанс к выбранному K1 и вызы
 
 ## Штатный SDK на K1
 
-Интерфейсы сверены с сохранённой прошивкой K1 `1.8.4.8`, в которой SDK версии `1.6.5` находится в `/opt/booster/python3/site-packages`. PAcmaHS запускает штатный `/usr/bin/python3` в кратковременном SSH-сеансе, использует эти библиотеки и закрывает процесс при отключении. Наличие и доступность SDK проверяются при входе. Команды доступны по свежему состоянию `rt/robot_states`, `rt/low_state` и `rt/fall_down`.
+Интерфейсы сверены с сохранённой прошивкой K1 `1.8.4.8`, в которой SDK версии `1.6.5` находится в `/opt/booster/python3/site-packages`. PAcmaHS запускает штатный `/usr/bin/python3` в кратковременном SSH-сеансе, использует эти библиотеки и закрывает процесс при отключении. При подключении приложение ждёт обнаружения сервиса SDK до 5 секунд. Этот таймаут не меняет пороги свежести телеметрии. Команды доступны по свежему состоянию `rt/robot_states`, `rt/low_state` и `rt/fall_down`.
 
 На стенде PAcmaHS должен быть единственным источником команд движения. Ввод со штатного пульта прекращает текущий сеанс PAcmaHS. Штатная остановка K1 остаётся доступной оператору. [Предупреждения Booster K1](https://docs.booster.tech/docs/product-manual/k1/getting-started/safety-warnings/) · [Проверки стенда](k1-control-safety.md).
 

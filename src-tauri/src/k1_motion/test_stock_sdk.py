@@ -69,6 +69,8 @@ class StockSdkTest(unittest.TestCase):
         ):
             robot = Booster()
 
+        sdk.ChannelFactory.Instance.return_value.Init.assert_called_once_with(0, "")
+        client.WaitForService.assert_called_once_with(5000, True)
         sdk.B1FallDownStateSubscriber.assert_called_once_with(robot.on_fall)
         fall.InitChannel.assert_called_once_with()
 
