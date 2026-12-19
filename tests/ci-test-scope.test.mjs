@@ -70,8 +70,13 @@ test("K1 input safety has targeted unit, browser, and native checks on push", ()
   for (const file of [
     "src/k1-control.ts",
     "src/k1-control.css",
+    "src/k1-live-control.ts",
+    "src-tauri/src/k1_motion/stock_sdk.py",
+    "src-tauri/src/k1_motion/test_stock_sdk.py",
+    "src-tauri/src/k1_motion.rs",
     "src-tauri/src/k1_velocity.rs",
     "tests/k1-control.browser.mjs",
+    "tests/k1-control-live.browser.mjs",
     "tests/k1-control-read-only.test.mjs",
   ])
     assert.deepEqual(changedScopes([file]), ["k1"], file);
@@ -84,6 +89,11 @@ test("K1 input safety has targeted unit, browser, and native checks on push", ()
   );
   assert.ok(
     rustSuites(["k1"]).some((args) => args.join(" ") === "--lib k1_velocity::"),
+  );
+  assert.ok(
+    rustSuites(["k1"]).some(
+      (args) => args.join(" ") === "--bin pacmahs k1_motion::",
+    ),
   );
 });
 

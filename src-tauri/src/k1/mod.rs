@@ -193,12 +193,23 @@ impl K1Core {
         else {
             return None;
         };
+        let state = reader.state();
+        let last = state
+            .telemetry
+            .stock_preview
+            .as_ref()
+            .map(|sample| sample.instant)
+            .or_else(|| {
+                state
+                    .telemetry
+                    .bridge_joints
+                    .as_ref()
+                    .map(|sample| sample.instant)
+            });
         (profile.id == robot_id
-            && studio_snapshot(*started, &reader.state(), Instant::now())
-                .connection
-                .status
-                == ConnectionStatus::Connected)
-            .then_some((*host, *started))
+            && state.stopped.is_none()
+            && last.is_some_and(|instant| instant.elapsed() < LOW_STATE_TTL))
+        .then_some((*host, *started))
     }
 
     pub fn rename_selected(&self, id: &str, profile: RobotChoice) {

@@ -5,6 +5,7 @@ import {
   type K1Snapshot,
   type K1AgentInventory,
 } from "./k1-client";
+import type { LiveK1Control } from "./k1-live-control";
 import {
   bindSimBodyMode,
   isSimBodyMode,
@@ -42,6 +43,7 @@ export function k1ControlMarkup(): string {
       <span data-k1-control-current>Режим: нет данных</span>
       <span data-k1-control-target hidden></span>
       <p id="k1-control-help" data-k1-control-help></p>
+      <button type="button" data-k1-control-link hidden>Подключить управление</button>
     </div>
     <section class="k1-control-group k1-control-agent" aria-labelledby="k1-agent-title">
       <h3 id="k1-agent-title">Агент</h3>
@@ -75,6 +77,7 @@ export function bindK1Control(
   root: HTMLElement,
   demo: boolean,
   ownedSimulatorSession: () => string | null,
+  physical: LiveK1Control,
 ): (snapshot?: K1Snapshot | null) => void {
   const agent = root.querySelector<HTMLSelectElement>("[data-k1-agent]")!;
   const apply = root.querySelector<HTMLButtonElement>("[data-k1-apply]")!;
@@ -83,6 +86,7 @@ export function bindK1Control(
   const target = root.querySelector<HTMLElement>("[data-k1-control-target]")!;
   const help = root.querySelector<HTMLElement>("[data-k1-control-help]")!;
   const result = root.querySelector<HTMLElement>("[data-k1-control-result]")!;
+  const link = root.querySelector<HTMLButtonElement>("[data-k1-control-link]")!;
   const modeButtons =
     root.querySelectorAll<HTMLButtonElement>("[data-k1-mode]");
   const actionButtons =
@@ -146,22 +150,71 @@ export function bindK1Control(
   let mode: Mode = "DAMP";
   let activeAgent = "default";
   let lastSource: string | undefined;
+  let shownMessage: ReturnType<LiveK1Control["message"]>;
+  const physicalProfile = () =>
+    lastSource === "read-only" &&
+    simulatorSnapshot?.connection.source === "stock_sdk" &&
+    simulatorSnapshot.profile?.canPrepareBridges
+      ? simulatorSnapshot.profile
+      : undefined;
   if (demo) {
     agent.replaceChildren(
       ...demoAgents.map(([id, label]) => new Option(label, id)),
     );
   }
   function show() {
-    const simulated = root.dataset.source === "simulator";
-    const confirmed = demo ? mode : simulated ? virtual.mode() : undefined;
+    const simulated = lastSource === "simulator";
+    const real = physicalProfile();
+    const active = physical.active();
+    const live = real && active?.robotId === real.id ? active : undefined;
+    const confirmed = demo
+      ? mode
+      : simulated
+        ? virtual.mode()
+        : live
+          ? physical.status()?.mode
+          : undefined;
+    root.dataset.source = live ? "physical" : (lastSource ?? "offline");
+    source.textContent = demo
+      ? "Демо · команды локальные"
+      : simulated
+        ? "Симулятор"
+        : live
+          ? "K1 · управление подключено"
+          : lastSource === "read-only"
+            ? "K1 · только чтение"
+            : "Нет подключения";
+    help.textContent = demo
+      ? "Действия меняют только демо."
+      : simulated
+        ? "Режимы действуют только на виртуальный K1, который сейчас служит источником телеметрии."
+        : live
+          ? "Для движения удерживай джойстик с возвратом в центр или L1 на DualSense."
+          : real
+            ? "Управление подключается к штатному SDK K1 по SSH."
+            : lastSource === "read-only"
+              ? "Можно прочитать список агентов. Режимы и движение отключены."
+              : "Режимы и движение отключены.";
     current.textContent = confirmed
       ? `Режим: ${confirmed}`
       : "Режим: нет данных";
     const player = simulated ? simulatorBinding()?.player : undefined;
-    target.hidden = !player;
+    target.hidden = !player && !live;
     target.textContent = player
       ? `Виртуальный K1: ${simulatorPlayerLabel(player.id)}`
-      : "";
+      : live
+        ? `${real?.label} · ${live.serial} · ${live.firmware}`
+        : "";
+    link.hidden = !real;
+    link.textContent = live
+      ? "Отключить управление"
+      : physical.opening()
+        ? "Отменить подключение"
+        : "Подключить управление";
+    const message = real ? physical.message() : undefined;
+    if (message && message !== shownMessage)
+      report(message.text, message.blocked);
+    shownMessage = message;
     agentCurrent.textContent = demo
       ? "Текущий: " + demoAgents.find(([id]) => id === activeAgent)![1]
       : inventory
@@ -176,7 +229,9 @@ export function bindK1Control(
       button.setAttribute(
         "aria-disabled",
         String(
-          !demo && !(simulated && isSimBodyMode(next) && virtual.enabled(next)),
+          !demo &&
+            !(simulated && isSimBodyMode(next) && virtual.enabled(next)) &&
+            !(live && next && physical.allowed("mode", next)),
         ),
       );
       button.setAttribute("aria-pressed", String(next === confirmed));
@@ -185,7 +240,16 @@ export function bindK1Control(
       const action = actions.find(([id]) => id === button.dataset.k1Action);
       button.setAttribute(
         "aria-disabled",
-        String(!demo || !action?.[2].some((allowed) => allowed === mode)),
+        String(
+          demo
+            ? !action?.[2].some((allowed) => allowed === mode)
+            : !(
+                live &&
+                action &&
+                action[0] !== "lie" &&
+                physical.allowed("action", action[0])
+              ),
+        ),
       );
     }
   }
@@ -206,6 +270,7 @@ export function bindK1Control(
       lastConnection === connection
     ) {
       virtual.update();
+      show();
       return;
     }
     if (lastSource) report("");
@@ -213,23 +278,6 @@ export function bindK1Control(
     connectedRobotId = robotId;
     lastConnection = connection;
     root.dataset.source = state;
-    source.textContent =
-      state === "demo"
-        ? "Демо · команды локальные"
-        : state === "simulator"
-          ? "Симулятор"
-          : state === "read-only"
-            ? "K1 · только чтение"
-            : "Нет подключения";
-    help.textContent =
-      state === "demo"
-        ? "Действия меняют только демо."
-        : state === "simulator"
-          ? "Режимы действуют только на виртуальный K1, который сейчас служит источником телеметрии."
-          : state === "read-only"
-            ? "Можно прочитать список агентов. Режимы и движение отключены."
-            : "Режимы и движение отключены.";
-
     virtual.update();
     show();
   }
@@ -296,6 +344,9 @@ export function bindK1Control(
     });
   }
   agent.addEventListener("change", show);
+  link.addEventListener("click", () => {
+    if (physicalProfile()) void physical.toggle();
+  });
   apply.addEventListener("click", () => {
     const selection = demoAgents.find(([id]) => id === agent.value);
     if (!demo || !selection) return;
@@ -311,6 +362,10 @@ export function bindK1Control(
           void virtual.change(next[0]);
           return;
         }
+        if (root.dataset.source === "physical" && next) {
+          void physical.request("mode", next[0]);
+          return;
+        }
         return reportPhysicalBlock();
       }
       if (!next) return report("Неизвестный режим. Ввод отклонён.", true);
@@ -321,6 +376,10 @@ export function bindK1Control(
   for (const button of actionButtons)
     button.addEventListener("click", () => {
       const action = actions.find(([id]) => id === button.dataset.k1Action);
+      if (root.dataset.source === "physical" && action && action[0] !== "lie") {
+        void physical.request("action", action[0]);
+        return;
+      }
       if (!demo) return reportPhysicalBlock(action?.[0]);
       if (!action) return report("Неизвестное действие. Ввод отклонён.", true);
       if (!action[2].some((allowed) => allowed === mode)) {

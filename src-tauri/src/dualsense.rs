@@ -26,6 +26,7 @@ pub struct Sample {
     pub walk_y: f32,
     pub left_trigger: f32,
     pub right_trigger: f32,
+    pub left_shoulder: bool,
     pub head_x: f32,
     pub head_y: f32,
 }
@@ -96,6 +97,7 @@ fn read_dualsense(state: DualSense) {
                     walk_y: pad.value(Axis::LeftStickY),
                     left_trigger: trigger(Button::LeftTrigger2),
                     right_trigger: trigger(Button::RightTrigger2),
+                    left_shoulder: pad.is_pressed(Button::LeftTrigger),
                     head_x: pad.value(Axis::RightStickX),
                     head_y: pad.value(Axis::RightStickY),
                 }
@@ -142,6 +144,7 @@ mod tests {
             walk_y: 0.,
             left_trigger: 0.,
             right_trigger: 0.,
+            left_shoulder: false,
             head_x: 0.,
             head_y: 0.,
         };

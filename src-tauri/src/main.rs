@@ -10,6 +10,7 @@ mod dualsense;
 mod k1_audio;
 mod k1_bootstrap;
 mod k1_credentials;
+mod k1_motion;
 mod k1_sim;
 
 static K1_CONNECTION_OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -469,6 +470,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(app_update::Updates::default())
         .manage(K1Core::default())
+        .manage(k1_motion::Motion::default())
         .manage(k1_sim::Simulator::default())
         .manage(DualSense::default())
         // A reloaded/replaced renderer has lost its source identity and poll timer.
@@ -521,6 +523,9 @@ fn main() {
             k1_read_serial,
             k1_read_agents,
             k1_audio,
+            k1_motion::k1_motion_open,
+            k1_motion::k1_motion_exchange,
+            k1_motion::k1_motion_close,
             export_layout_backup,
             layout_menu::sync_layout_menu,
             dualsense_snapshot,
