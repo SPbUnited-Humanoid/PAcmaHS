@@ -21,7 +21,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 const ASSETS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sim_assets.rs"));
-const IMAGE: &str = "pacmahs-k1:desktop-control-v9";
+const IMAGE: &str = "pacmahs-k1:desktop-control-v12";
 const TICK: Duration = Duration::from_millis(40);
 const DOCKER_ERROR: &str =
     "Не удалось связаться с локальным Docker. Запусти Docker в режиме Linux-контейнеров.";
@@ -38,6 +38,7 @@ pub(super) struct Session {
     pub cancel: Arc<AtomicBool>,
     pub calls: Receiver<Call>,
     pub cleanup: Arc<Cleanup>,
+    pub read_only: bool,
 }
 
 impl Session {
@@ -46,7 +47,8 @@ impl Session {
     }
 
     fn publish(&self, mut status: Status) {
-        if status.phase == Phase::Running {
+        status.read_only = self.read_only;
+        if status.phase == Phase::Running && !self.read_only {
             status.session_id = Some(self.id.to_string());
         }
         let mut state = lock(&self.state);
@@ -116,6 +118,7 @@ fn local_daemon() -> OsString {
     }
 }
 
+#[derive(Clone)]
 struct Runtime {
     docker: PathBuf,
     node: PathBuf,
@@ -368,31 +371,36 @@ impl OwnedContainer {
 }
 
 #[derive(Default)]
-pub(super) struct Cleanup(Mutex<Option<OwnedContainer>>);
+pub(super) struct Cleanup(Mutex<Vec<OwnedContainer>>);
 
 impl Cleanup {
     pub(super) fn pending(&self) -> bool {
         // Never block the update gate on Docker I/O.
-        !self.0.try_lock().is_ok_and(|owned| owned.is_none())
+        !self.0.try_lock().is_ok_and(|owned| owned.is_empty())
     }
 
+    #[cfg(test)]
     fn track(&self, runtime: Runtime, name: String) -> Result<(), Status> {
+        self.track_all(runtime, vec![name])
+    }
+
+    fn track_all(&self, runtime: Runtime, names: Vec<String>) -> Result<(), Status> {
         let mut ticket = lock(&self.0);
-        if ticket.is_some() {
+        if !ticket.is_empty() {
             return Err(Status::error(
                 "Остановка прошлого симулятора не подтверждена.",
             ));
         }
-        *ticket = Some(OwnedContainer {
-            runtime,
+        ticket.extend(names.into_iter().map(|name| OwnedContainer {
+            runtime: runtime.clone(),
             name,
             id: None,
-        });
+        }));
         Ok(())
     }
 
     fn pin(&self, id: &str) {
-        if let Some(owned) = lock(&self.0).as_mut()
+        if let Some(owned) = lock(&self.0).first_mut()
             && valid_id(id)
             && owned.id.is_none()
         {
@@ -402,7 +410,7 @@ impl Cleanup {
 
     pub(super) fn verify(&self) -> Result<(), Status> {
         let mut ticket = lock(&self.0);
-        if let Some(owned) = ticket.as_mut() {
+        while let Some(owned) = ticket.last_mut() {
             owned.remove().map_err(|error| {
                 Status::error(format!(
                     "{} Остановка {} не подтверждена. Повтори выключение.",
@@ -410,8 +418,8 @@ impl Cleanup {
                     owned.name
                 ))
             })?;
+            ticket.pop();
         }
-        *ticket = None;
         Ok(())
     }
 }
@@ -438,10 +446,28 @@ fn terminate(child: &mut Child) {
     let _ = child.wait();
 }
 
-pub(super) fn run(session: Session, prepare: bool, config: MatchConfig) -> Result<(), Status> {
+pub(super) fn run(
+    mut session: Session,
+    prepare: bool,
+    config: MatchConfig,
+    snapshot: bool,
+) -> Result<(), Status> {
+    session.read_only = snapshot;
     let runtime = Runtime::discover()?;
     let dir = unpack().map_err(|_| Status::error("Не удалось подготовить временную папку K1."))?;
     let context = dir.path().join("sim/k1");
+    let snapshot_image = if snapshot {
+        let id = runtime.docker(
+            &["image", "inspect", "--format", "{{.Id}}", "pacmahs-k1:robot-snapshot"],
+            Duration::from_secs(8), Some(&session), None,
+        ).map_err(|_| Status::error("Образ с кодом K1 не найден. Собери его из офлайн-снимка: make sim-robot-build K1_SNAPSHOT=…"))?;
+        if !id.strip_prefix("sha256:").is_some_and(valid_id) {
+            return Err(Status::error("Docker не подтвердил образ с кодом K1."));
+        }
+        Some(id)
+    } else {
+        None
+    };
     let result = runtime.prepare(&session, prepare, &context);
     if session.cancelled() {
         return Ok(());
@@ -463,9 +489,24 @@ pub(super) fn run(session: Session, prepare: bool, config: MatchConfig) -> Resul
         .env(
             "PACMAHS_SIM_MATCH",
             serde_json::to_string(&config).expect("fixed match configuration"),
-        )
-        .args(["run.mjs", "--camera", "--scenario", "--control"]);
-    session.cleanup.track(runtime, name.clone())?;
+        );
+    if let Some(image) = snapshot_image {
+        command
+            .env("PACMAHS_ROBOT_IMAGE_ID", image)
+            .arg("run-snapshot.mjs");
+        session
+            .cleanup
+            .track_all(runtime, vec![name.clone(), format!("{name}-soccer")])?;
+    } else {
+        command.args(["run.mjs", "--camera", "--scenario", "--control"]);
+        let mut names = vec![name.clone()];
+        for team in ["blue", "red"] {
+            for player in 1..=3 {
+                names.push(format!("{name}-demo-{team}-{player}"));
+            }
+        }
+        session.cleanup.track_all(runtime, names)?;
+    }
     let result = serve(&session, command, &name);
     if let Ok(file) = fs::symlink_metadata(&cid_file)
         && file.is_file()
@@ -566,7 +607,7 @@ fn exchange(
         if session.cancelled() || call.reply.is_closed() || Instant::now() >= call.expires {
             continue;
         }
-        id = id % i32::MAX as u32 + 1;
+        id = id % 1_000_000_000 + 1;
         let envelope = json!({"id":id, "request":call.request});
         writeln!(child.stdin.as_mut().unwrap(), "{envelope}").map_err(|_| Status::error(EXITED))?;
         let reply = loop {

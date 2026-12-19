@@ -60,16 +60,30 @@ export const shellMarkup = `
   <dialog id="simulator-dialog" aria-labelledby="simulator-title">
     <form method="dialog">
       <h2 id="simulator-title">${icon("simulator")}Симулятор K1</h2>
-      <p id="simulator-intro">Локальный стенд с камерой и полем работает до выхода из PAcmaHS.</p>
+      <p id="simulator-intro">Локальный стенд работает до выхода из PAcmaHS.</p>
       <p id="simulator-build" hidden>Docker загрузит ориентировочно 200–300 МБ и соберёт образ. Нужен интернет. С кэшем объём загрузки меньше.</p>
       <p id="simulator-busy" hidden>Чтобы начать локальный матч, отключи текущий источник.</p>
       <p id="simulator-demo" hidden>Для настройки матча нужно выйти из демо. Симулятор останется выключенным.</p>
       <div id="simulator-match">
+        <div class="sim-model-heading">
+          <span id="sim-model-label">Модель</span>
+          <span class="sim-model-help">
+            <button type="button" aria-label="Чем отличаются модели" aria-describedby="sim-model-tip">?</button>
+            <span id="sim-model-tip" role="tooltip"><strong>Облегчённая:</strong> встроенный контроллер знает положение мяча; подходит для 1×1 и 3×3. <strong>Реальная:</strong> vision, brain и GameController со снимка K1. Мяч ищется по виртуальной камере, а походка и физика остаются в MuJoCo. Сейчас один робот, нужен локальный образ RoboCup. Ориентир на Mac: +0,6 ядра и +184 МиБ при 5 кадрах/с.</span>
+          </span>
+        </div>
+        <div id="sim-models" role="group" aria-labelledby="sim-model-label">
+          <button type="button" id="sim-model-light" aria-pressed="true">Облегчённая</button>
+          <button type="button" id="sim-model-snapshot" aria-pressed="false">Реальная · код K1</button>
+        </div>
+        <p id="sim-model-note" hidden>Один робот. Камера и телеметрия доступны; поле и 3D пока только в облегчённой модели.</p>
+        <div id="sim-light-match">
         <p id="sim-format-label">Формат</p>
         <div id="sim-formats" role="group" aria-labelledby="sim-format-label"></div>
         <p><span id="sim-workers-label">Роботы с контроллером</span><span id="sim-lineup" aria-hidden="true"></span><output id="sim-worker-count" aria-label="Количество роботов с контроллером"></output></p>
         <div id="sim-workers" role="group" aria-labelledby="sim-workers-label"></div>
         <small>Остальные роботы удерживают позу.</small>
+        </div>
       </div>
       <div>
         <button id="simulator-cancel" value="cancel">Отмена</button>

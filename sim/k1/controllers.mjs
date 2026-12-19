@@ -56,7 +56,7 @@ function validReply(reply, sent) {
 
 export function supervise(
   publish,
-  { launch = launchController, timeout = 1500 } = {},
+  { launch = launchController, timeout = 1500, excluded = () => false } = {},
 ) {
   const slots = new Map();
   const closing = new Map();
@@ -165,7 +165,7 @@ export function supervise(
     if (!validRoster(robots)) throw new Error("Invalid K1 simulator roster");
     for (const [id, slot] of slots) {
       const current = robots.find((r) => r.id === id && r.mode === "active");
-      if (!current) {
+      if (!current || excluded(id)) {
         slots.delete(id);
         retire(slot);
       } else if (current.generation !== slot.generation) {
@@ -215,7 +215,7 @@ export function supervise(
       lastTime = simTime;
       reconcile(robots);
       for (const robot of robots) {
-        if (robot.mode !== "active") continue;
+        if (robot.mode !== "active" || excluded(robot.id)) continue;
         const { id, generation, team, x, y, yaw, fallen } = robot;
         let slot = slots.get(id);
         if (!slot) {

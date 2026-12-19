@@ -18,6 +18,7 @@ const PANEL_IDS: &[&str] = &[
     "battery",
     "temperatures",
     "audio",
+    "robocup",
 ];
 
 pub struct LayoutMenu {

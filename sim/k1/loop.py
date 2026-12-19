@@ -120,7 +120,7 @@ def verify(status, physics, vision_only):
         raise AssertionError("MuJoCo before loss: did not cut the stream while a nonzero Move was applied")
 
 
-def run(vision_only, stream):
+def run(vision_only, stream, play=False):
     events = Queue()
     diagnostic = deque(maxlen=18)
     status, physics = defaultdict(list), defaultdict(list)
@@ -148,13 +148,15 @@ def run(vision_only, stream):
         else:
             raise RuntimeError(f"vision startup timeout; {list(diagnostic)}")
         flags = [] if vision_only else ["--loop"]
+        if not play:
+            flags.append("--scenario")
         sim = stack.enter_context(container(os.getenv("PACMAHS_SIM_IMAGE", "pacmahs-k1:sim"),
-                                            "--camera", "--scenario", *flags))
+                                            "--camera", *flags))
         attach(sim, "sim", events)
         ns = 0
         loss_ns = 9_480_000_000 if vision_only else None
         deadline = time.monotonic() + 65
-        while time.monotonic() < deadline:
+        while play or time.monotonic() < deadline:
             channel, line = receive(5.)
             if line is None:
                 raise RuntimeError(f"{channel} closed during {phase}; {list(diagnostic)}")
@@ -163,8 +165,8 @@ def run(vision_only, stream):
                 if sample["ns"] <= ns:
                     raise RuntimeError(f"MuJoCo {phase}: bad stamp {sample['ns']} after {ns}")
                 ns = sample["ns"]
-                next_phase = phase_at(ns, loss_ns)
-                if next_phase != "lost" and loss_ns is None and ns >= 9_500_000_000:
+                next_phase = "play" if play else phase_at(ns, loss_ns)
+                if not play and next_phase != "lost" and loss_ns is None and ns >= 9_500_000_000:
                     raise AssertionError("MuJoCo restart: no nonzero applied Move by 9.5 s; cannot test stream loss")
                 if next_phase is None and (vision_only or (physics["lost"] and
                                                            physics["lost"][-1]["ns"] >= ns - 80_000_000)):
@@ -181,11 +183,13 @@ def run(vision_only, stream):
                 if "move" in msg:
                     if not vision_only:
                         send(sim, msg["move"])
-                else:
+                elif not play:
                     status[msg["phase"]].append(msg)
             elif channel == "sim/error" and line.startswith('{"'):
                 msg = json.loads(line)
                 if {"ns", "pose", "move", "odom"} <= msg.keys():
+                    if play:
+                        continue
                     step = msg["ns"]
                     physics[phase_at(step, loss_ns)].append(msg)
                     if loss_ns is None and 8_500_000_000 <= step < 9_480_000_000 and msg["move"] != ZERO:
@@ -207,5 +211,13 @@ if __name__ == "__main__":
                         help="diagnose real ROS inputs with the original standing image; skip dynamics")
     parser.add_argument("--stream", action="store_true",
                         help="also emit ordinary simulator telemetry on stdout, never pose truth")
+    parser.add_argument("--play", action="store_true",
+                        help="run one simulated robot continuously without test ball resets")
     options = parser.parse_args()
-    run(options.vision_only, options.stream)
+    if options.play and (options.vision_only or not options.stream):
+        parser.error("--play requires --stream and is incompatible with --vision-only")
+    try:
+        run(options.vision_only, options.stream, options.play)
+    except KeyboardInterrupt:
+        if not options.play:
+            raise

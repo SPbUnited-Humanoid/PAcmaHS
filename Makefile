@@ -129,3 +129,15 @@ graph:
 
 graph-update:
 	@if test -s graphify-out/graph.json; then graphify update .; else $(MAKE) graph; fi
+
+.PHONY: sim-robot-build sim-robot-loop sim-robot-match
+PACMAHS_ROBOT_IMAGE ?= pacmahs-k1:robot-snapshot
+sim-robot-build:
+	@test -n "$(K1_SNAPSHOT)" || { echo "Set K1_SNAPSHOT to the offline Booster K1 snapshot directory." >&2; exit 2; }
+	bash sim/k1/brain/build-robot-snapshot.sh "$(K1_SNAPSHOT)" "$(PACMAHS_ROBOT_IMAGE)"
+
+sim-robot-loop: sim-build sim-robot-build
+	PACMAHS_VISION_IMAGE="$(PACMAHS_ROBOT_IMAGE)" python3 sim/k1/loop.py
+
+sim-robot-match: sim-build sim-robot-build
+	PACMAHS_VISION_IMAGE="$(PACMAHS_ROBOT_IMAGE)" bash -o pipefail -c 'python3 sim/k1/loop.py --play --stream | node sim/k1/watch.mjs'

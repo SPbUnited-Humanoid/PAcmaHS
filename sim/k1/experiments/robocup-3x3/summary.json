@@ -1,0 +1,116 @@
+{
+  "first": 0.0,
+  "last": 120.0,
+  "frames": 1201,
+  "play_confirmed": {
+    "blue-1": true,
+    "blue-2": true,
+    "blue-3": true,
+    "red-1": true,
+    "red-2": true,
+    "red-3": true
+  },
+  "camera_and_vision": {
+    "blue-1": {
+      "jpeg": 600,
+      "detections": 599
+    },
+    "blue-2": {
+      "jpeg": 600,
+      "detections": 599
+    },
+    "blue-3": {
+      "jpeg": 600,
+      "detections": 599
+    },
+    "red-1": {
+      "jpeg": 600,
+      "detections": 599
+    },
+    "red-2": {
+      "jpeg": 600,
+      "detections": 599
+    },
+    "red-3": {
+      "jpeg": 600,
+      "detections": 599
+    }
+  },
+  "all_stacks_closed": true,
+  "actual_brain_triggered_recoveries": 17,
+  "by_player": {
+    "blue-2": 4,
+    "blue-1": 4,
+    "red-1": 5,
+    "blue-3": 2,
+    "red-2": 2
+  },
+  "recoveries_confirmed_in_next_3d": 17,
+  "observed_falls": {
+    "blue-1": 5,
+    "blue-2": 4,
+    "blue-3": 2,
+    "red-1": 5,
+    "red-2": 2,
+    "red-3": 0
+  },
+  "final_fallen": [],
+  "rejected_recovery": [],
+  "actual_ball_edits": [],
+  "keepers": {
+    "blue-3": {
+      "x0": -6.45,
+      "x_at_8": -4.884,
+      "later_max_behind_line": -0.545,
+      "max_abs_y": 1.094,
+      "x_end": 2.6,
+      "y_end": -0.598,
+      "early_brain_x_team_local": -6.297
+    },
+    "red-3": {
+      "x0": 6.45,
+      "x_at_8": 3.142,
+      "later_max_behind_line": -0.545,
+      "max_abs_y": 0.491,
+      "x_end": 4.264,
+      "y_end": -0.114,
+      "early_brain_x_team_local": -6.307
+    }
+  },
+  "attack": {
+    "blue-1": {
+      "initial_distance_m": 0.81,
+      "min_first_3_s_m": 0.285,
+      "early_decisions": [
+        [1.04, ["striker-kick"]],
+        [2.04, ["striker-kick"]]
+      ]
+    },
+    "red-1": {
+      "initial_distance_m": 3.001,
+      "min_first_3_s_m": 2.986,
+      "early_decisions": [
+        [1.04, ["striker-find"]],
+        [2.04, ["striker-find"]]
+      ]
+    }
+  },
+  "early_ball_displacement_over_10cm_s": null,
+  "max_displacement_m": {
+    "blue-1": 5.42,
+    "blue-2": 7.349,
+    "blue-3": 9.069,
+    "red-1": 8.301,
+    "red-2": 10.266,
+    "red-3": 5.215
+  },
+  "trace_sha256": "12d9dda46e373b7e541480e897cad71708d95893587070338014cbd7b6b42c1e",
+  "simulated_physics_seconds": 120.02,
+  "wall_seconds_after_ready": 762.6404312920058,
+  "first_ball_motion": {
+    "time": 3.4,
+    "position": [0.21792053905842895, -0.02868247754120031],
+    "nearest_player": "blue-1",
+    "nearest_body_distance_m": 0.393501372451338
+  }
+}

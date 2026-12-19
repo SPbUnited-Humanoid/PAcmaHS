@@ -1,6 +1,7 @@
 export const panels = {
   k1control: { title: "K1 · Управление", min: [280, 270] },
   simulator: { title: "Поле симулятора", min: [278, 316] },
+  robocup: { title: "RoboCup Demo", min: [300, 235] },
   behavior: { title: "Игровые развилки", min: [300, 240] },
   motors: { title: "Приводы K1", min: [338, 328] },
   joints: { title: "Состояние робота", min: [306, 226] },

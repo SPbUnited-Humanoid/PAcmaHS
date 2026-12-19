@@ -59,7 +59,10 @@ async function openScene(t, expired = false) {
         [1, 2, 3].map((n) => robot(team, n)),
       ),
       ball: { ...pose, x: 0, y: 0 },
-      presets: [{ id: "kickoff", label: "Стартовые позиции" }],
+      presets: [
+        { id: "kickoff", label: "Стартовые позиции" },
+        { id: "blue-attack", label: "Атака синих" },
+      ],
       simTime: 65.2,
       matchTime: 65.2,
       paused: false,
@@ -310,13 +313,14 @@ test("3D handles a full roster, frees the right team and applies a formation", a
     ["blue-1", "blue-2", "blue-3", "red-1", "red-2", "red-3", "ball"],
   );
   await query(page, "mode").selectOption("static");
+  await query(page, "preset").selectOption({ label: "Атака синих" });
   await query(page, "apply").click();
   await page.waitForFunction(() => window.scene.editable);
   assert.deepEqual(await edits(page), [
     { type: "removeRobot", id: "blue-3" },
     { type: "addRobot", team: "blue", mode: "active" },
     { type: "setRobotMode", id: "blue-3", mode: "static" },
-    { type: "applyPreset", id: "kickoff" },
+    { type: "applyPreset", id: "blue-attack" },
   ]);
 });
 
