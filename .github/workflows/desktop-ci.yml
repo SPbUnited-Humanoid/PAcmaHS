@@ -209,11 +209,11 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         env:
-          APP_BUNDLE_DIR: src-tauri/target/${{ matrix.target }}/release/bundle/macos
+          PACKAGE_DIR: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}
           PACMAHS_REQUIRE_APPLE_TRUST: ${{ vars.PACMAHS_REQUIRE_APPLE_TRUST }}
         run: |
           set -euo pipefail
-          bash scripts/package-macos-app.sh "$APP_BUNDLE_DIR/PAcmaHS.app" "$RUNNER_TEMP/PAcmaHS.app.zip"
+          bash scripts/package-macos-app.sh "$PACKAGE_DIR" "$RUNNER_TEMP/PAcmaHS.app.zip"
 
       - name: Upload verified macOS app ZIP
         if: runner.os == 'macOS'

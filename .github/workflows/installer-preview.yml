@@ -75,6 +75,12 @@ jobs:
       - name: Test Mac DMG layout and installed launch
         if: runner.os == 'macOS'
         run: bash scripts/installers/smoke-preview.sh 'src-tauri/target/${{ matrix.target }}/release/bundle/dmg'
+      - name: Test macOS app ZIP from the DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          PACKAGE_DIR: src-tauri/target/${{ matrix.target }}/release/bundle/dmg
+        run: bash scripts/package-macos-app.sh "$PACKAGE_DIR" "$RUNNER_TEMP/PAcmaHS.app.zip"
       - name: Upload tested preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
